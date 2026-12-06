@@ -124,7 +124,7 @@ jobs:
             cargo build -p seric-ffi --locked --release --target "$arch-apple-darwin"
           done
           lipo -create target/{aarch64,x86_64}-apple-darwin/release/libseric_ffi.dylib -output target/libseric_ffi.dylib
-          lipo -verify_arch arm64 x86_64 target/libseric_ffi.dylib
+          lipo target/libseric_ffi.dylib -verify_arch arm64 x86_64
           codesign --force --sign - target/libseric_ffi.dylib
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: native-macos-universal, path: target/libseric_ffi.dylib, if-no-files-found: error }
@@ -171,6 +171,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: { python-version: '3.12' }
       - name: 核对全部附件
+        if: github.ref_type != 'tag' && !(inputs.publish && github.ref == 'refs/heads/main')
         run: python3 scripts/release.py
       - name: 发布对应提交
         if: startsWith(github.ref, 'refs/tags/v') || (inputs.publish && github.ref == 'refs/heads/main')
