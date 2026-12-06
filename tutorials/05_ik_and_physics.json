@@ -1,0 +1,343 @@
+{
+  "pack_id": "seric.official.05_ik_and_physics",
+  "name": "IK 与物理",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch05_ribbon_physics",
+      "category": "五、绑定与物理",
+      "difficulty": "intermediate",
+      "order": 50,
+      "icon": "physics",
+      "title": "第 5A 课 · 从固定端到自由端制作丝带",
+      "summary": "用一张连续的丝带网格，亲手添加中段和梢端弹簧，调节每一节骨骼的反应。",
+      "sandbox": "ribbon_rigging",
+      "complete_cheer": "丝带的两节弹簧分别控制中段和自由端。",
+      "steps": [
+        {
+          "id": "anchor",
+          "title": "认识固定端和自由端",
+          "instruction": "这块 soft_ribbon 是一张连续网格。展开大纲，沿 root → seg_1 → seg_2 → seg_3 找到三节骨，选中中段 seg_2。",
+          "hint": "在自己的工程里，把第一根骨放在衣领或发扣，沿布条从根到梢逐节创建子骨，再把贴图转为网格。第 4 课可亲手给它刷权重。",
+          "highlight_target": "outliner_panel",
+          "goal": {
+            "type": "bone_selected",
+            "bone": "seg_2"
+          }
+        },
+        {
+          "id": "panel",
+          "title": "打开物理参数",
+          "instruction": "按 {OpenPhysicsPanel}，或在右侧骨骼属性点「物理参数」。固定端 seg_1 由动画带动，先只给 seg_2 添加弹簧。",
+          "hint": "影响范围由约束卡片的「受影响骨骼」决定。子骨继承父骨的运动，只有单独添加约束的骨骼才有自己的弹簧。",
+          "highlight_target": "prop_tab_physics",
+          "goal": {
+            "type": "open_property_tab",
+            "tab": "physics"
+          }
+        },
+        {
+          "id": "middle",
+          "title": "给中段添加一条约束",
+          "instruction": "确认页首显示 seg_2，点「添加单骨物理」。卡片的「受影响骨骼」应为 seg_2。",
+          "hint": "选择「仅当前骨骼」可以只看这一节。后面每个滑杆都能单独改，预设和整链生成都是可选工具。",
+          "highlight_target": "single_physics",
+          "goal": {
+            "type": "physics_on_bone",
+            "bone": "seg_2"
+          }
+        },
+        {
+          "id": "stiff",
+          "title": "让中段支撑住布条",
+          "instruction": "在 seg_2 的卡片把「回弹强度」调到 60～70。可拖滑杆，也可以点数值直接输入 65。",
+          "hint": "强度决定回到动画姿态的快慢。同样质量下，数值越高，受推后回正越快。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_2",
+            "field": "strength",
+            "min": 60,
+            "max": 70
+          }
+        },
+        {
+          "id": "tip",
+          "title": "给自由端单独加弹簧",
+          "instruction": "在大纲选 seg_3，打开「物理参数」，再点「添加单骨物理」。现在中段和末端各有一条约束。",
+          "hint": "若当前卡片仍是 seg_2，先看页首骨名。不要使用同步全部参数，后面要保留两节之间的差别。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_on_bone",
+            "bone": "seg_3"
+          }
+        },
+        {
+          "id": "soft",
+          "title": "让末端比中段更软",
+          "instruction": "将 seg_3 的「回弹强度」调到 16～24，建议 20。保留中段约 65 的设置。",
+          "hint": "相同的根部动作会较快带动中段，自由端稍晚追上。两节使用相同数值时层次会减弱。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "strength",
+            "min": 16,
+            "max": 24
+          }
+        },
+        {
+          "id": "damping",
+          "title": "调末端停下来的速度",
+          "instruction": "将 seg_3 的「阻尼」设为 0.45～0.55。按播放观察末端回摆，再逐渐加高比较。",
+          "hint": "低阻尼会多摆几下，高阻尼更快消掉振荡。回弹强度决定回正速度，阻尼决定摆动多久消失。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "damping",
+            "min": 0.45,
+            "max": 0.55
+          }
+        },
+        {
+          "id": "inertia",
+          "title": "让丝带跟得慢一点",
+          "instruction": "将 seg_3 的「惯性」调到 1.1～1.3。播放时观察固定端换向的瞬间。",
+          "hint": "惯性控制父骨运动给弹簧的激励。数值越大，突然移动或转身时拖尾越明显。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "inertia",
+            "min": 1.1,
+            "max": 1.3
+          }
+        },
+        {
+          "id": "mass",
+          "title": "比较轻布和厚布",
+          "instruction": "将 seg_3 的「质量」设为 1.4～1.6。保持强度、风力不变，看同一动作下末端的反应。",
+          "hint": "质量越大，同一外力造成的加速度越小，回弹也更慢。想做轻薄丝带，可以在练习结束后改回 1。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "mass",
+            "min": 1.4,
+            "max": 1.6
+          }
+        },
+        {
+          "id": "wind",
+          "title": "加入明确方向的风",
+          "instruction": "把 seg_3 的「风力」调到 0.8～1.2，将风向罗盘指向上方或侧面。风向沿带身时，可改成横吹来观察偏转。",
+          "hint": "风力是沿罗盘方向的持续外力，负值反向。「环境与解算」里的阵风扰动让风力随时间变化。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "wind",
+            "min": 0.8,
+            "max": 1.2
+          }
+        },
+        {
+          "id": "gravity",
+          "title": "设置布梢下垂",
+          "instruction": "把 seg_3 的「重力」调到 0.7～0.9，在「环境与解算」确认重力方向朝下。",
+          "hint": "重力是持续拉力，零表示不受该项影响。过软或过重时容易垂下，可提高中段回弹强度。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "gravity",
+            "min": 0.7,
+            "max": 0.9
+          }
+        },
+        {
+          "id": "channels",
+          "title": "限制物理影响的变换",
+          "instruction": "展开「影响通道」。保留旋转，先把位移 X 和 Y 调为 0，观察布条是否还贴着衣领。再少量加入位移比较。",
+          "hint": "旋转控制摆角，位移控制可滑动的距离。缩放 X 会沿骨长伸缩，斜切 X 会改变形状。窄丝带可先让这两项为 0。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "click_next"
+          }
+        },
+        {
+          "id": "mix",
+          "title": "比较动画和物理的占比",
+          "instruction": "先把 seg_3 的「混合权重」拉到 0 观察，再回到 0.65～0.75。",
+          "hint": "0 只看这一节原有动作，1 应用完整物理，中间值混合两者。全局风和重力乘数会同时影响角色的多条约束。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "physics_parameter",
+            "bone": "seg_3",
+            "field": "mix",
+            "min": 0.65,
+            "max": 0.75
+          }
+        },
+        {
+          "id": "limits",
+          "title": "收紧摆幅，检查最终效果",
+          "instruction": "在「环境与解算」调整最大摆角，播放同一段 Wave 比较。想让阵风起伏，可把阵风扰动从 0 调到约 0.3。",
+          "hint": "最大摆角限制夸张甩动，瞬移限幅限制大位移造成的冲击，解算频率控制物理子步。先用 60 Hz 调效果，再按目标平台调开销。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "click_next"
+          }
+        },
+        {
+          "id": "review",
+          "title": "从单条丝带做到披风",
+          "instruction": "暂停后移开风力再播放，检查根部固定、中段能支撑、末端会回摆。宽披风可沿左、中、右安排多条骨链，在相邻链之间刷平滑权重。",
+          "hint": "这种做法驱动骨骼和蒙皮。单层布料之间的穿插需要检查动作和轮廓，这个练习不含布面自碰撞。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "click_next"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ch05_manual_ik",
+      "category": "五、绑定与物理",
+      "difficulty": "intermediate",
+      "order": 51,
+      "icon": "ik",
+      "title": "第 5B 课 · 手动绑定双骨 IK 并驱动脚步",
+      "summary": "指定两节链骨和一个独立目标，拖动目标、写两帧位移，再播放左腿的动作。",
+      "sandbox": "ik_rigging",
+      "complete_cheer": "目标骨的位移轨已经能够驱动整条腿。",
+      "steps": [
+        {
+          "id": "leg",
+          "title": "找到两节受控骨骼",
+          "instruction": "展开左腿，选中小腿 shin_L，确认它的父骨是 thigh_L。独立的 ik_foot_L 在 root 下，尚未绑定左腿。",
+          "hint": "自己的工程若缺目标，可选 root 创建子骨，把它移到踝部并命名。目标应在受控链之外，才不会被自己拖动。",
+          "highlight_target": "outliner_panel",
+          "goal": {
+            "type": "bone_selected",
+            "bone": "shin_L"
+          }
+        },
+        {
+          "id": "ikpanel",
+          "title": "打开 IK 绑定",
+          "instruction": "按 {OpenIkPanel}，或点骨骼属性上方「IK 绑定」。确认页首显示 shin_L。",
+          "hint": "单骨瞄准只旋转一节；膝盖、手肘需要相连的父子两节。",
+          "highlight_target": "prop_tab_ik",
+          "goal": {
+            "type": "open_property_tab",
+            "tab": "ik"
+          }
+        },
+        {
+          "id": "new",
+          "title": "建立手动 IK 约束",
+          "instruction": "点「手动绑定 IK」。在约束卡片中找到「链首骨」「子骨」「目标骨」三个字段。",
+          "hint": "如果只看到一节，可用受控链骨旁的添加按钮补第二节，或选中有父骨的小腿后建立约束。",
+          "highlight_target": "manual_ik",
+          "goal": {
+            "type": "constraint_count_increased",
+            "kind": "ik"
+          }
+        },
+        {
+          "id": "bind",
+          "title": "逐项绑定左腿",
+          "instruction": "链首骨选 thigh_L，子骨选 shin_L，目标骨选 ik_foot_L。保持「启用」勾选。",
+          "hint": "卡片有筛选时选择「显示全部」。目标选择框旁边的定位按钮可以直接选中目标骨。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "ik_bound",
+            "first": "thigh_L",
+            "second": "shin_L",
+            "target": "ik_foot_L"
+          }
+        },
+        {
+          "id": "mix",
+          "title": "决定膝盖怎样弯",
+          "instruction": "把混合调到 1，再切换正弯和反弯观察膝盖朝向。稍增软度后，把目标移近伸直边界比较。",
+          "hint": "混合 0 使用原动画，1 完全求解。软度让完全伸直前减速。拉伸和压缩会改变骨长，普通腿可先关闭。",
+          "highlight_target": "properties_rail",
+          "goal": {
+            "type": "click_next"
+          }
+        },
+        {
+          "id": "target",
+          "title": "选中脚踝控制目标",
+          "instruction": "在大纲点 ik_foot_L，或用 IK 卡片的目标定位按钮选中它。",
+          "hint": "目标是手柄。接下来操作它，求解器会算出大腿和小腿需要旋转多少。",
+          "highlight_target": "outliner_panel",
+          "goal": {
+            "type": "bone_selected",
+            "bone": "ik_foot_L"
+          }
+        },
+        {
+          "id": "drag",
+          "title": "拖目标驱动整条腿",
+          "instruction": "按 {ToolMove}，把 ik_foot_L 左右和向上拖一小段。观察踝部追随目标，膝盖按所选方向弯曲。",
+          "hint": "若腿没有变化，检查约束启用、混合大于 0、目标名称正确。先在两根骨的总长度以内拖动。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "bone_transformed",
+            "channel": "translate"
+          }
+        },
+        {
+          "id": "animate",
+          "title": "进入动画模式",
+          "instruction": "切到「动画」模式并选中 Idle。装配态决定默认绑定，动画态记录这只脚随时间运动的轨迹。",
+          "hint": "切模式后若选区改变，重新选择 ik_foot_L。",
+          "highlight_target": "mode_animate",
+          "goal": {
+            "type": "switch_work_mode",
+            "mode": "animate"
+          }
+        },
+        {
+          "id": "key1",
+          "title": "给目标打第一帧",
+          "instruction": "时间轴移到开头，选中 ik_foot_L，用移动工具轻挪一下，按 {InsertKeyframe} 记录位移。",
+          "hint": "可以手动打键或启用自动打键。本步只认可目标骨本身的位移轨。",
+          "highlight_target": "timeline_bar",
+          "goal": {
+            "type": "bone_position_keys",
+            "bone": "ik_foot_L",
+            "count": 1
+          }
+        },
+        {
+          "id": "key2",
+          "title": "给目标打第二帧",
+          "instruction": "时间轴移到约 0.8 秒。仍选 ik_foot_L，把它向前上方拖开，再写入一个位移关键帧。",
+          "hint": "两个不同时间的键才能形成脚步。需要落地时，在更晚的位置把目标放回原处并再次打键。",
+          "highlight_target": "timeline_bar",
+          "goal": {
+            "type": "bone_position_keys",
+            "bone": "ik_foot_L",
+            "count": 2
+          }
+        },
+        {
+          "id": "play",
+          "title": "播放目标驱动的动作",
+          "instruction": "按 {PlayPause}，观察目标在两帧之间移动，脚踝追随、膝盖弯曲。可以暂停，回到 IK 面板随时改混合或弯曲方向。",
+          "hint": "同样的做法可用于用手抓物体。将目标放在手腕，用上臂和前臂作为受控链。",
+          "highlight_target": "timeline_play",
+          "goal": {
+            "type": "toggle_playback"
+          }
+        }
+      ]
+    }
+  ]
+}

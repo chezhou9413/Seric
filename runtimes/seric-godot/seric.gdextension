@@ -1,0 +1,17 @@
+[configuration]
+entry_symbol = "seric_godot_init"
+compatibility_minimum = "4.3"
+
+[libraries]
+windows.x86_64 = "bin/seric_godot.dll"
+linux.x86_64 = "bin/linux-x86_64/libseric_godot.so"
+linux.arm64 = "bin/linux-arm64/libseric_godot.so"
+macos.x86_64 = "bin/macos-x86_64/libseric_godot.dylib"
+macos.arm64 = "bin/macos-arm64/libseric_godot.dylib"
+
+[dependencies]
+windows.x86_64 = {"bin/seric_ffi.dll": ""}
+linux.x86_64 = {"bin/linux-x86_64/libseric_ffi.so": ""}
+linux.arm64 = {"bin/linux-arm64/libseric_ffi.so": ""}
+macos.x86_64 = {"bin/macos-x86_64/libseric_ffi.dylib": "Contents/Frameworks"}
+macos.arm64 = {"bin/macos-arm64/libseric_ffi.dylib": "Contents/Frameworks"}

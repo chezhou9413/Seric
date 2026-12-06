@@ -1,0 +1,76 @@
+{
+  "pack_id": "seric.official.08_scene_audio_and_delivery",
+  "name": "多角色场景与交付",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch08_multi_skeleton_diagnostics_delivery",
+      "category": "八、场景与交付",
+      "difficulty": "advanced",
+      "order": 80,
+      "icon": "export",
+      "title": "第 8 课：多骨架、绘制顺序与导出",
+      "summary": "在同一画布比较两个角色，记录绘制顺序，再检查并导出工程。",
+      "sandbox": "pro_studio",
+      "complete_cheer": "场景与交付练习完成。",
+      "steps": [
+        {
+          "id": "s1_dup_secondary_skeleton",
+          "title": "添加对照骨架",
+          "instruction": "展开大纲顶部的「多骨架场景」，点击「+ 复制对照」或「+ 导入骨架」。",
+          "hint": "点击骨架名称即可切换编辑对象。保存工程时会一起保存场景中的骨架。",
+          "shortcut": "展开多骨架场景",
+          "highlight_target": "btn_scene_dup",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "add_secondary_skeleton" },
+          "cheer": "两个骨架都在画布上了。"
+        },
+        {
+          "id": "s2_key_draw_order",
+          "title": "记录绘制顺序",
+          "instruction": "展开大纲里的「绘制顺序分组」，点「◆ K 绘制顺序」，在当前时间记录前后遮挡关系。",
+          "hint": "时间轴上的「◆ 顺序帧」也能记录层级。「+ 音频」可以导入 WAV 波形对拍。",
+          "shortcut": "点击绘制顺序按钮",
+          "highlight_target": "btn_key_draw_order",
+          "demo": "scrub_and_key",
+          "goal": { "type": "action_event", "event": "key_draw_order" },
+          "cheer": "绘制顺序关键帧已记录。"
+        },
+        {
+          "id": "s3_open_diagnostics",
+          "title": "检查工程",
+          "instruction": "点顶栏的工程诊断按钮，查看缺失贴图、异常权重和失效引用。",
+          "hint": "点「定位」跳到问题所在位置。有修复选项的项目可以逐项处理。",
+          "shortcut": "打开工程诊断",
+          "highlight_target": "btn_diagnostics",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "diagnostics" },
+          "cheer": "已查看诊断结果。"
+        },
+        {
+          "id": "s4_open_export_pro",
+          "title": "打开导出中心",
+          "instruction": "关闭诊断窗口，点顶栏的「导出中心」。在列表里找到 Spine、视频和交互式 HTML5 预览。",
+          "hint": "AVI 可直接写出。MP4 和透明 WebM 需要 FFmpeg；Spine 4.x 二进制需要 spine-converter。",
+          "shortcut": "点击导出中心",
+          "highlight_target": "btn_export",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "export" },
+          "cheer": "已找到交付格式。"
+        },
+        {
+          "id": "s5_graduation",
+          "title": "了解工程备份",
+          "instruction": "关闭导出中心。偏好设置的常规页可以调整备份间隔、目录和保留份数。点「下一步」结束本课。",
+          "hint": "教程中心可以重新打开已完成的练习。",
+          "shortcut": "点击下一步",
+          "highlight_target": "btn_preferences",
+          "demo": "click_target",
+          "goal": { "type": "click_next" },
+          "cheer": "场景、诊断和导出练习完成。"
+        }
+      ]
+    }
+  ]
+}

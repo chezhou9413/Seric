@@ -1,0 +1,891 @@
+// 五大骨骼约束数学求解器：IK（单/双骨解析）、Transform、Path、Physics 弹簧物理、Slider 滑块
+
+use crate::curve::{eval_cubic_scalar, sample_curve};
+use crate::math::{Vec2, shortest_angle_diff};
+use crate::model::{
+    Attachment, Constraint, DriverSource, IkConstraint, InheritMode, PathConstraint,
+    PathSpacingMode, PhysicsConstraint, PropertyTargetKind, SkeletonData, SliderConstraint,
+    TransformConstraint,
+};
+use crate::runtime::{
+    PhysicsOverride, SkeletonInstance, apply_single_anim, update_bone_descendants_world,
+    update_bone_subtree_world,
+};
+
+// 物理约束运行时状态（存储每条 PhysicsConstraint 的滞后位移、旋转、伸缩与速度）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PhysicsState {
+    pub initialized: bool,
+    pub prev_x: f32,
+    pub prev_y: f32,
+    pub prev_rot_deg: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub vel_x: f32,
+    pub vel_y: f32,
+    pub rot_offset: f32,
+    pub rot_vel: f32,
+    pub scale_offset: f32,
+    pub scale_vel: f32,
+    pub wind_phase: f32,
+    remainder: f32,
+    pending_motion: [f32; 3],
+    // 最近一次实际施加到骨骼的偏移量（供编辑器视口可视化）
+    pub last_applied_rot: f32,
+    pub last_applied_dx: f32,
+    pub last_applied_dy: f32,
+}
+
+// 预解算阶段：应用 Slider 滑块与通用属性驱动约束（跳过未启用皮肤的专属约束）
+pub fn apply_slider_constraints(data: &SkeletonData, instance: &mut SkeletonInstance) {
+    for (c_idx, constraint) in data.constraints.iter().enumerate() {
+        let Constraint::Slider(slider) = constraint else {
+            continue;
+        };
+        if !instance.is_constraint_active(data, c_idx) {
+            continue;
+        }
+        apply_slider(data, instance, slider);
+    }
+}
+
+// 后解算阶段：按顺序求解 IK / Transform / Path / Physics 约束并刷新受影响子骨骼世界矩阵
+pub fn apply_world_constraints(data: &SkeletonData, instance: &mut SkeletonInstance, dt: f32) {
+    let mut phys_idx = 0usize;
+    for (c_idx, constraint) in data.constraints.iter().enumerate() {
+        let active = instance.is_constraint_active(data, c_idx);
+        match constraint {
+            Constraint::Slider(_) => {}
+            Constraint::Ik(ik) if active => apply_ik(data, instance, ik, c_idx),
+            Constraint::Transform(tc) if active => apply_transform(data, instance, tc, c_idx),
+            Constraint::Path(pc) if active => apply_path(data, instance, pc, c_idx),
+            Constraint::Physics(phy) => {
+                if phys_idx >= instance.physics_states.len() {
+                    instance.physics_states.resize(phys_idx + 1, PhysicsState::default());
+                }
+                if active {
+                    apply_physics(data, instance, phy, c_idx, phys_idx, dt);
+                }
+                phys_idx += 1;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn apply_slider(data: &SkeletonData, instance: &mut SkeletonInstance, slider: &SliderConstraint) {
+    let mix = slider.mix.clamp(0.0, 1.0);
+    if mix <= 1e-4 {
+        return;
+    }
+
+    // 计算归一化输入参数 0..=1（支持手动滑块或读取驱动骨骼的位移/旋转/缩放）
+    let param = if slider.driver_source != DriverSource::Manual && let Some(drv) = slider.driver_bone
+        && let Some(pose) = instance.local_poses.get(drv)
+    {
+        let raw = match slider.driver_source {
+            DriverSource::Manual | DriverSource::BoneX => pose.x,
+            DriverSource::BoneY => pose.y,
+            DriverSource::BoneRotation => pose.rotation,
+            DriverSource::BoneScaleX => pose.scale_x,
+            DriverSource::BoneScaleY => pose.scale_y,
+        };
+        let span = slider.driver_max_x - slider.driver_min_x;
+        if span.abs() > 1e-4 {
+            ((raw - slider.driver_min_x) / span).clamp(0.0, 1.0)
+        } else {
+            slider.value.clamp(0.0, 1.0)
+        }
+    } else {
+        slider.value.clamp(0.0, 1.0)
+    };
+
+    // 1. 动画采样驱动（未勾选“仅驱动属性”时保留原有动画滑块能力）
+    if !slider.drive_properties_only
+        && let Some(anim) = data.animations.get(slider.animation_index)
+    {
+        let sample_t = param * anim.duration;
+        let eff_skins = if instance.active_skins.is_empty() {
+            instance.active_skin.as_slice()
+        } else {
+            instance.active_skins.as_slice()
+        };
+        apply_single_anim(
+            data,
+            anim,
+            sample_t,
+            mix,
+            eff_skins,
+            &mut instance.local_poses,
+            &mut instance.slot_states,
+            &mut instance.slot_deforms,
+            &mut instance.ik_overrides,
+            &mut instance.transform_overrides,
+            &mut instance.path_overrides,
+            &mut instance.physics_overrides,
+            &mut instance.draw_order,
+        );
+    }
+
+    // 2. 通用多目标属性驱动（驱动任意骨骼通道、插槽透明度、IK/物理/路径/变换约束参数）
+    for target in &slider.targets {
+        let curved = sample_curve(target.curve, param);
+        let mapped = target.min_value + (target.max_value - target.min_value) * curved;
+        match target.kind {
+            PropertyTargetKind::BoneTranslateX => {
+                if let Some(p) = instance.local_poses.get_mut(target.target_index) {
+                    p.x = if target.additive {
+                        p.x + mapped * mix
+                    } else {
+                        p.x + (mapped - p.x) * mix
+                    };
+                }
+            }
+            PropertyTargetKind::BoneTranslateY => {
+                if let Some(p) = instance.local_poses.get_mut(target.target_index) {
+                    p.y = if target.additive {
+                        p.y + mapped * mix
+                    } else {
+                        p.y + (mapped - p.y) * mix
+                    };
+                }
+            }
+            PropertyTargetKind::BoneRotation => {
+                if let Some(p) = instance.local_poses.get_mut(target.target_index) {
+                    p.rotation = if target.additive {
+                        p.rotation + mapped * mix
+                    } else {
+                        p.rotation + (mapped - p.rotation) * mix
+                    };
+                }
+            }
+            PropertyTargetKind::BoneScaleX => {
+                if let Some(p) = instance.local_poses.get_mut(target.target_index) {
+                    p.scale_x = if target.additive {
+                        p.scale_x * (1.0 + mapped * mix)
+                    } else {
+                        p.scale_x + (mapped - p.scale_x) * mix
+                    };
+                }
+            }
+            PropertyTargetKind::BoneScaleY => {
+                if let Some(p) = instance.local_poses.get_mut(target.target_index) {
+                    p.scale_y = if target.additive {
+                        p.scale_y * (1.0 + mapped * mix)
+                    } else {
+                        p.scale_y + (mapped - p.scale_y) * mix
+                    };
+                }
+            }
+            PropertyTargetKind::BoneShearX => {
+                if let Some(p) = instance.local_poses.get_mut(target.target_index) {
+                    p.shear_x = if target.additive {
+                        p.shear_x + mapped * mix
+                    } else {
+                        p.shear_x + (mapped - p.shear_x) * mix
+                    };
+                }
+            }
+            PropertyTargetKind::SlotAlpha => {
+                if let Some(st) = instance.slot_states.get_mut(target.target_index) {
+                    let v = mapped.clamp(0.0, 1.0);
+                    st.color.a = (st.color.a + (v - st.color.a) * mix).clamp(0.0, 1.0);
+                }
+            }
+            PropertyTargetKind::IkMix => {
+                if let Some(Constraint::Ik(c)) = data.constraints.get(target.target_index)
+                    && let Some(ov) = instance.ik_overrides.get_mut(target.target_index)
+                {
+                    let mut cur = ov.unwrap_or((c.mix, c.softness, c.bend_positive, c.compress, c.stretch));
+                    cur.0 = (cur.0 + (mapped.clamp(0.0, 1.0) - cur.0) * mix).clamp(0.0, 1.0);
+                    *ov = Some(cur);
+                }
+            }
+            PropertyTargetKind::PhysicsWind
+            | PropertyTargetKind::PhysicsStrength
+            | PropertyTargetKind::PhysicsMix => {
+                if let Some(Constraint::Physics(c)) = data.constraints.get(target.target_index)
+                    && let Some(ov) = instance.physics_overrides.get_mut(target.target_index)
+                {
+                    let mut cur = ov.unwrap_or_else(|| PhysicsOverride::from_constraint(c));
+                    match target.kind {
+                        PropertyTargetKind::PhysicsWind => {
+                            cur.wind = if target.additive {
+                                cur.wind + mapped * mix
+                            } else {
+                                cur.wind + (mapped - cur.wind) * mix
+                            };
+                        }
+                        PropertyTargetKind::PhysicsStrength => {
+                            cur.strength = (cur.strength + (mapped - cur.strength) * mix).max(0.5);
+                        }
+                        PropertyTargetKind::PhysicsMix => {
+                            cur.mix = (cur.mix + (mapped.clamp(0.0, 1.0) - cur.mix) * mix).clamp(0.0, 1.0);
+                        }
+                        _ => {}
+                    }
+                    *ov = Some(cur);
+                }
+            }
+            PropertyTargetKind::PathPosition => {
+                if let Some(Constraint::Path(c)) = data.constraints.get(target.target_index)
+                    && let Some(ov) = instance.path_overrides.get_mut(target.target_index)
+                {
+                    let mut cur = ov.unwrap_or_default();
+                    let base = cur.position.unwrap_or(c.position);
+                    cur.position = Some(base + (mapped - base) * mix);
+                    *ov = Some(cur);
+                }
+            }
+            PropertyTargetKind::TransformMix => {
+                if let Some(Constraint::Transform(c)) = data.constraints.get(target.target_index)
+                    && let Some(ov) = instance.transform_overrides.get_mut(target.target_index)
+                {
+                    let mut cur = ov.unwrap_or((c.rotate_mix, c.translate_mix, c.scale_mix, c.shear_mix));
+                    let v = mapped.clamp(0.0, 1.0);
+                    cur.0 += (v - cur.0) * mix;
+                    cur.1 += (v - cur.1) * mix;
+                    cur.2 += (v - cur.2) * mix;
+                    cur.3 += (v - cur.3) * mix;
+                    *ov = Some(cur);
+                }
+            }
+        }
+    }
+}
+
+fn apply_ik(data: &SkeletonData, instance: &mut SkeletonInstance, ik: &IkConstraint, constraint_idx: usize) {
+    if !ik.enabled {
+        return;
+    }
+    let (eff_mix, eff_softness, eff_bend_pos, eff_compress, eff_stretch) = instance
+        .ik_overrides
+        .get(constraint_idx)
+        .and_then(|o| *o)
+        .unwrap_or((ik.mix, ik.softness, ik.bend_positive, ik.compress, ik.stretch));
+    if eff_mix <= 1e-4 || ik.target_bone >= instance.world_transforms.len() {
+        return;
+    }
+    let target_w = instance.world_transforms[ik.target_bone];
+    let target = Vec2::new(target_w.tx, target_w.ty);
+    let mix = eff_mix.clamp(0.0, 1.0);
+
+    match *ik.bones.as_slice() {
+        // 单骨瞄准 IK（支持压缩与拉伸缩放）
+        [b0] if b0 < data.bones.len() => {
+            let w0 = instance.world_transforms[b0];
+            let dx = target.x - w0.tx;
+            let dy = target.y - w0.ty;
+            let dist_sq = dx * dx + dy * dy;
+            if dist_sq < 1e-5 {
+                return;
+            }
+            let target_rot = dy.atan2(dx).to_degrees();
+            let parent_rot = data.bones[b0]
+                .parent
+                .map(|p| instance.world_transforms[p].world_rotation_deg())
+                .unwrap_or(0.0);
+            let desired = target_rot - parent_rot;
+            let cur = instance.local_poses[b0].rotation;
+            instance.local_poses[b0].rotation = cur + shortest_angle_diff(cur, desired) * mix;
+
+            if eff_compress || eff_stretch {
+                let s0 = (w0.a * w0.a + w0.c * w0.c).sqrt().max(1e-4);
+                let bone_len_w = data.bones[b0].length.max(1.0) * s0;
+                let raw_dist = dist_sq.sqrt();
+                if (eff_compress && raw_dist < bone_len_w) || (eff_stretch && raw_dist > bone_len_w) {
+                    let ratio = (raw_dist / bone_len_w).clamp(0.1, 4.0);
+                    let factor = 1.0 + (ratio - 1.0) * mix;
+                    instance.local_poses[b0].scale_x *= factor;
+                    if ik.uniform {
+                        instance.local_poses[b0].scale_y *= factor;
+                    }
+                }
+            }
+            update_bone_subtree_world(data, instance, b0);
+        }
+        // 双骨解析 IK（按实际世界缩放修正骨长与软度 + 镜像翻转 + 拉伸缩放）
+        [b0, b1] if b0 < data.bones.len() && b1 < data.bones.len() => {
+            let w0 = instance.world_transforms[b0];
+            let w1 = instance.world_transforms[b1];
+            let s0 = (w0.a * w0.a + w0.c * w0.c).sqrt().max(1e-4);
+            let s1 = (w1.a * w1.a + w1.c * w1.c).sqrt().max(1e-4);
+            let l1 = data.bones[b0].length.max(1.0) * s0;
+            let l2 = data.bones[b1].length.max(1.0) * s1;
+            let eff_soft_world = eff_softness * s0;
+            let dx = target.x - w0.tx;
+            let dy = target.y - w0.ty;
+            let raw_dist = (dx * dx + dy * dy).sqrt().max(1e-4);
+
+            // 软度过渡：接近伸直极限时平滑衰减距离避免膝肘突跳
+            let max_reach = (l1 + l2 - 0.01).max(0.1);
+            let min_reach = (l1 - l2).abs() + 0.01;
+            let dist = if eff_soft_world > 1e-4 && raw_dist > max_reach - eff_soft_world {
+                let over = raw_dist - (max_reach - eff_soft_world);
+                (max_reach - eff_soft_world) + eff_soft_world * (1.0 - (-over / eff_soft_world).exp())
+            } else {
+                raw_dist
+            }
+            .clamp(min_reach, max_reach);
+
+            let cos_a = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
+            let cos_b = ((l1 * l1 + l2 * l2 - dist * dist) / (2.0 * l1 * l2)).clamp(-1.0, 1.0);
+            let angle_a = cos_a.acos().to_degrees();
+            let angle_b = cos_b.acos().to_degrees();
+
+            let base_angle = dy.atan2(dx).to_degrees();
+            let parent_det = data.bones[b0]
+                .parent
+                .map(|p| {
+                    let pm = instance.world_transforms[p];
+                    pm.a * pm.d - pm.b * pm.c
+                })
+                .unwrap_or(1.0);
+            let flip = if parent_det < 0.0 { -1.0 } else { 1.0 };
+            let sign = (if eff_bend_pos { 1.0 } else { -1.0 }) * flip;
+            let world_rot0 = base_angle - sign * angle_a;
+            let local_rot1 = sign * (180.0 - angle_b);
+
+            let parent0_rot = data.bones[b0]
+                .parent
+                .map(|p| instance.world_transforms[p].world_rotation_deg())
+                .unwrap_or(0.0);
+            let desired0 = world_rot0 - parent0_rot;
+
+            let cur0 = instance.local_poses[b0].rotation;
+            let cur1 = instance.local_poses[b1].rotation;
+            instance.local_poses[b0].rotation = cur0 + shortest_angle_diff(cur0, desired0) * mix;
+            instance.local_poses[b1].rotation = cur1 + shortest_angle_diff(cur1, local_rot1) * mix;
+
+            if (eff_stretch && raw_dist > l1 + l2)
+                || (eff_compress && min_reach > 1.0 && raw_dist < min_reach)
+            {
+                let ref_len = if raw_dist > l1 + l2 { l1 + l2 } else { min_reach };
+                let ratio = (raw_dist / ref_len).clamp(0.15, 4.0);
+                let factor = 1.0 + (ratio - 1.0) * mix;
+                instance.local_poses[b0].scale_x *= factor;
+                if ik.uniform {
+                    instance.local_poses[b0].scale_y *= factor;
+                }
+                if data.bones[b1].inherit == InheritMode::NoScale {
+                    instance.local_poses[b1].scale_x *= factor;
+                    if ik.uniform {
+                        instance.local_poses[b1].scale_y *= factor;
+                    }
+                }
+            }
+            update_bone_subtree_world(data, instance, b0);
+        }
+        _ => {}
+    }
+}
+
+fn apply_transform(
+    data: &SkeletonData,
+    instance: &mut SkeletonInstance,
+    tc: &TransformConstraint,
+    constraint_idx: usize,
+) {
+    if tc.source_bone >= data.bones.len() {
+        return;
+    }
+    let (rot_mix, tr_mix, sc_mix, sh_mix) = instance
+        .transform_overrides
+        .get(constraint_idx)
+        .and_then(|o| *o)
+        .unwrap_or((tc.rotate_mix, tc.translate_mix, tc.scale_mix, tc.shear_mix));
+
+    let has_any = rot_mix.abs() > 1e-4
+        || tr_mix.abs() > 1e-4
+        || sc_mix.abs() > 1e-4
+        || sh_mix.abs() > 1e-4
+        || tc.translate_x_to_rotate.abs() > 1e-5;
+    if !has_any {
+        return;
+    }
+
+    if tc.local {
+        let src_pose = instance.local_poses[tc.source_bone];
+        let src_setup = data.bones[tc.source_bone].setup;
+        let dx_setup = src_pose.x - src_setup.x;
+        for &target_idx in &tc.target_bones {
+            if target_idx >= data.bones.len() {
+                continue;
+            }
+            let pose = &mut instance.local_poses[target_idx];
+            if tc.relative {
+                let dx = src_pose.x - src_setup.x;
+                let dy = src_pose.y - src_setup.y;
+                let drot = src_pose.rotation - src_setup.rotation;
+                let dsx = src_pose.scale_x - src_setup.scale_x;
+                let dsy = src_pose.scale_y - src_setup.scale_y;
+                let dshx = src_pose.shear_x - src_setup.shear_x;
+                let dshy = src_pose.shear_y - src_setup.shear_y;
+                if tr_mix.abs() > 1e-4 {
+                    pose.x += (dx + tc.offset_x) * tr_mix;
+                    pose.y += (dy + tc.offset_y) * tr_mix;
+                }
+                if rot_mix.abs() > 1e-4 {
+                    pose.rotation += (drot + tc.offset_rotation) * rot_mix;
+                }
+                if sc_mix.abs() > 1e-4 {
+                    pose.scale_x += (dsx + tc.offset_scale_x) * sc_mix;
+                    pose.scale_y += (dsy + tc.offset_scale_y) * sc_mix;
+                }
+                if sh_mix.abs() > 1e-4 {
+                    pose.shear_x += dshx * sh_mix;
+                    pose.shear_y += (dshy + tc.offset_shear_y) * sh_mix;
+                }
+            } else {
+                if rot_mix.abs() > 1e-4 {
+                    let diff = shortest_angle_diff(pose.rotation, src_pose.rotation + tc.offset_rotation);
+                    pose.rotation += diff * rot_mix;
+                }
+                if tr_mix.abs() > 1e-4 {
+                    pose.x += (src_pose.x - pose.x + tc.offset_x) * tr_mix;
+                    pose.y += (src_pose.y - pose.y + tc.offset_y) * tr_mix;
+                }
+                if sc_mix.abs() > 1e-4 {
+                    pose.scale_x += (src_pose.scale_x - pose.scale_x + tc.offset_scale_x) * sc_mix;
+                    pose.scale_y += (src_pose.scale_y - pose.scale_y + tc.offset_scale_y) * sc_mix;
+                }
+                if sh_mix.abs() > 1e-4 {
+                    pose.shear_y += (src_pose.shear_y - pose.shear_y + tc.offset_shear_y) * sh_mix;
+                }
+            }
+            if tc.translate_x_to_rotate.abs() > 1e-5 {
+                pose.rotation += dx_setup * tc.translate_x_to_rotate;
+            }
+            update_bone_subtree_world(data, instance, target_idx);
+        }
+        return;
+    }
+
+    // 世界空间绝对与相对变换约束求解
+    let t = instance.world_transforms[tc.source_bone];
+    let reflect_sign = if t.a * t.d - t.b * t.c >= 0.0 { 1.0 } else { -1.0 };
+    let off_rot = tc.offset_rotation.to_radians() * reflect_sign;
+    let off_shy = tc.offset_shear_y.to_radians() * reflect_sign;
+    let src_dx = instance.local_poses[tc.source_bone].x - data.bones[tc.source_bone].setup.x;
+
+    for &target_idx in &tc.target_bones {
+        if target_idx >= data.bones.len() {
+            continue;
+        }
+        let mut bm = instance.world_transforms[target_idx];
+
+        if tc.relative {
+            if rot_mix.abs() > 1e-4 {
+                let r = wrap_rad(t.c.atan2(t.a) + off_rot) * rot_mix;
+                let (sin, cos) = r.sin_cos();
+                let (a, b, c, d) = (bm.a, bm.b, bm.c, bm.d);
+                bm.a = cos * a - sin * c;
+                bm.b = cos * b - sin * d;
+                bm.c = sin * a + cos * c;
+                bm.d = sin * b + cos * d;
+            }
+            if tr_mix.abs() > 1e-4 {
+                let x = t.a * tc.offset_x + t.b * tc.offset_y + t.tx;
+                let y = t.c * tc.offset_x + t.d * tc.offset_y + t.ty;
+                bm.tx += x * tr_mix;
+                bm.ty += y * tr_mix;
+            }
+            if sc_mix.abs() > 1e-4 {
+                let sx = ((t.a * t.a + t.c * t.c).sqrt() - 1.0 + tc.offset_scale_x) * sc_mix + 1.0;
+                bm.a *= sx;
+                bm.c *= sx;
+                let sy = ((t.b * t.b + t.d * t.d).sqrt() - 1.0 + tc.offset_scale_y) * sc_mix + 1.0;
+                bm.b *= sy;
+                bm.d *= sy;
+            }
+            if sh_mix.abs() > 1e-4 {
+                let r = wrap_rad(t.d.atan2(t.b) - t.c.atan2(t.a) + off_shy) * sh_mix;
+                let (sin, cos) = r.sin_cos();
+                let (b, d) = (bm.b, bm.d);
+                bm.b = cos * b - sin * d;
+                bm.d = sin * b + cos * d;
+            }
+        } else {
+            if rot_mix.abs() > 1e-4 {
+                let r = wrap_rad(t.c.atan2(t.a) - bm.c.atan2(bm.a) + off_rot) * rot_mix;
+                let (sin, cos) = r.sin_cos();
+                let (a, b, c, d) = (bm.a, bm.b, bm.c, bm.d);
+                bm.a = cos * a - sin * c;
+                bm.b = cos * b - sin * d;
+                bm.c = sin * a + cos * c;
+                bm.d = sin * b + cos * d;
+            }
+            if tr_mix.abs() > 1e-4 {
+                let x = t.a * tc.offset_x + t.b * tc.offset_y + t.tx;
+                let y = t.c * tc.offset_x + t.d * tc.offset_y + t.ty;
+                bm.tx += (x - bm.tx) * tr_mix;
+                bm.ty += (y - bm.ty) * tr_mix;
+            }
+            if sc_mix.abs() > 1e-4 {
+                let cur_sx = (bm.a * bm.a + bm.c * bm.c).sqrt();
+                if cur_sx > 1e-5 {
+                    let tgt_sx = (t.a * t.a + t.c * t.c).sqrt();
+                    let factor = (cur_sx + (tgt_sx - cur_sx + tc.offset_scale_x) * sc_mix) / cur_sx;
+                    bm.a *= factor;
+                    bm.c *= factor;
+                }
+                let cur_sy = (bm.b * bm.b + bm.d * bm.d).sqrt();
+                if cur_sy > 1e-5 {
+                    let tgt_sy = (t.b * t.b + t.d * t.d).sqrt();
+                    let factor = (cur_sy + (tgt_sy - cur_sy + tc.offset_scale_y) * sc_mix) / cur_sy;
+                    bm.b *= factor;
+                    bm.d *= factor;
+                }
+            }
+            if sh_mix.abs() > 1e-4 {
+                let by = bm.d.atan2(bm.b);
+                let r = wrap_rad(t.d.atan2(t.b) - t.c.atan2(t.a) - (by - bm.c.atan2(bm.a)) + off_shy);
+                let ang = by + r * sh_mix;
+                let len = (bm.b * bm.b + bm.d * bm.d).sqrt();
+                bm.b = ang.cos() * len;
+                bm.d = ang.sin() * len;
+            }
+        }
+
+        if tc.translate_x_to_rotate.abs() > 1e-5 {
+            let r = (src_dx * tc.translate_x_to_rotate).to_radians();
+            let (sin, cos) = r.sin_cos();
+            let (a, b, c, d) = (bm.a, bm.b, bm.c, bm.d);
+            bm.a = cos * a - sin * c;
+            bm.b = cos * b - sin * d;
+            bm.c = sin * a + cos * c;
+            bm.d = sin * b + cos * d;
+        }
+
+        instance.world_transforms[target_idx] = bm;
+        update_bone_descendants_world(data, instance, target_idx);
+    }
+}
+
+#[inline]
+fn wrap_rad(rad: f32) -> f32 {
+    let mut r = rad % std::f32::consts::TAU;
+    if r > std::f32::consts::PI {
+        r -= std::f32::consts::TAU;
+    } else if r < -std::f32::consts::PI {
+        r += std::f32::consts::TAU;
+    }
+    r
+}
+
+fn apply_path(
+    data: &SkeletonData,
+    instance: &mut SkeletonInstance,
+    pc: &PathConstraint,
+    constraint_idx: usize,
+) {
+    let Some(slot) = data.slots.get(pc.path_slot) else {
+        return;
+    };
+    let Some(Attachment::Path(path)) = &slot.attachment else {
+        return;
+    };
+    if path.points.len() < 2 || slot.bone_index >= instance.world_transforms.len() {
+        return;
+    }
+
+    let ov = instance
+        .path_overrides
+        .get(constraint_idx)
+        .and_then(|o| *o)
+        .unwrap_or_default();
+    let eff_position = ov.position.unwrap_or(pc.position);
+    let eff_spacing = ov.spacing.unwrap_or(pc.spacing);
+    let mix_p = ov.mix_position.unwrap_or(pc.mix_position).clamp(0.0, 1.0);
+    let mix_r = ov.mix_rotate.unwrap_or(pc.mix_rotate).clamp(0.0, 1.0);
+
+    let slot_world = instance.world_transforms[slot.bone_index];
+    let slot_scale = (slot_world.a * slot_world.a + slot_world.c * slot_world.c)
+        .sqrt()
+        .max(1e-4);
+    let deforms = instance.slot_deforms.get(pc.path_slot).map(Vec::as_slice).unwrap_or_default();
+    let raw_world: Vec<_> = crate::deform::world_vertices(&path.points, &path.weights, deforms, &instance.world_transforms, slot_world).collect();
+
+    // 三次贝塞尔路径（每 3 点为 [入柄, 锚点, 出柄]）细分为平滑折线采样
+    let world_pts: Vec<Vec2> = if path.is_bezier && raw_world.len() >= 6 && raw_world.len() % 3 == 0 {
+        let knots = raw_world.len() / 3;
+        let seg_count = if path.closed { knots } else { knots - 1 };
+        let steps = 8usize;
+        let mut poly = Vec::with_capacity(seg_count * steps + 1);
+        for k in 0..seg_count {
+            let next_k = (k + 1) % knots;
+            let p0 = raw_world[k * 3 + 1];
+            let p1 = raw_world[k * 3 + 2];
+            let p2 = raw_world[next_k * 3];
+            let p3 = raw_world[next_k * 3 + 1];
+            for s in 0..steps {
+                let t = s as f32 / steps as f32;
+                poly.push(eval_cubic_bezier(p0, p1, p2, p3, t));
+            }
+        }
+        let end_anchor = if path.closed { raw_world[1] } else { raw_world[(knots - 1) * 3 + 1] };
+        poly.push(end_anchor);
+        poly
+    } else {
+        let mut poly = raw_world;
+        if path.closed {
+            poly.push(poly[0]);
+        }
+        poly
+    };
+
+    let mut cum_len = vec![0.0_f32; world_pts.len()];
+    for i in 1..world_pts.len() {
+        let seg = Vec2::new(
+            world_pts[i].x - world_pts[i - 1].x,
+            world_pts[i].y - world_pts[i - 1].y,
+        )
+        .length();
+        cum_len[i] = cum_len[i - 1] + seg;
+    }
+    let total_len = *cum_len.last().unwrap_or(&0.0);
+    if total_len < 1e-4 {
+        return;
+    }
+
+    let mut cur_d = if pc.position_percent {
+        eff_position * total_len
+    } else {
+        eff_position * slot_scale
+    };
+
+    for (order_i, &bone_idx) in pc.bones.iter().enumerate() {
+        if bone_idx >= data.bones.len() {
+            continue;
+        }
+        if order_i > 0 {
+            cur_d += match pc.spacing_mode {
+                PathSpacingMode::Percent => eff_spacing * total_len,
+                PathSpacingMode::Fixed => eff_spacing * slot_scale,
+                PathSpacingMode::Length => {
+                    let prev_b = pc.bones[order_i - 1];
+                    let prev_w = instance.world_transforms[prev_b];
+                    let prev_s = (prev_w.a * prev_w.a + prev_w.c * prev_w.c).sqrt().max(1e-4);
+                    data.bones[prev_b].length * prev_s + eff_spacing * slot_scale
+                }
+            };
+        }
+        let d = if path.closed {
+            cur_d.rem_euclid(total_len)
+        } else {
+            cur_d.clamp(0.0, total_len)
+        };
+        let (pos, tangent_deg) = sample_polyline(&world_pts, &cum_len, d);
+        let cur_w = instance.world_transforms[bone_idx];
+        let nx = cur_w.tx + (pos.x - cur_w.tx) * mix_p;
+        let ny = cur_w.ty + (pos.y - cur_w.ty) * mix_p;
+        let cur_rot = cur_w.world_rotation_deg();
+        let nrot = cur_rot + shortest_angle_diff(cur_rot, tangent_deg + pc.offset_rotation) * mix_r;
+
+        // 写回局部姿态并刷新子树世界矩阵，严格保留父骨骼缩放与子骨联动
+        if let Some(par) = data.bones[bone_idx].parent {
+            let par_w = instance.world_transforms[par];
+            if let Some(inv) = par_w.inverse() {
+                let loc = inv.transform_point(Vec2::new(nx, ny));
+                instance.local_poses[bone_idx].x = loc.x;
+                instance.local_poses[bone_idx].y = loc.y;
+                instance.local_poses[bone_idx].rotation = nrot - par_w.world_rotation_deg();
+                update_bone_subtree_world(data, instance, bone_idx);
+            }
+        } else {
+            instance.local_poses[bone_idx].x = nx;
+            instance.local_poses[bone_idx].y = ny;
+            instance.local_poses[bone_idx].rotation = nrot;
+            update_bone_subtree_world(data, instance, bone_idx);
+        }
+    }
+}
+
+#[inline]
+fn eval_cubic_bezier(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> Vec2 {
+    Vec2::new(
+        eval_cubic_scalar(p0.x, p1.x, p2.x, p3.x, t),
+        eval_cubic_scalar(p0.y, p1.y, p2.y, p3.y, t),
+    )
+}
+
+fn apply_physics(
+    data: &SkeletonData,
+    instance: &mut SkeletonInstance,
+    phy: &PhysicsConstraint,
+    constraint_idx: usize,
+    state_idx: usize,
+    dt: f32,
+) {
+    let b = phy.bone_index;
+    if b >= data.bones.len() {
+        return;
+    }
+
+    let eff = instance
+        .physics_overrides
+        .get(constraint_idx)
+        .and_then(|o| *o)
+        .unwrap_or_else(|| PhysicsOverride::from_constraint(phy));
+    let eff_mix = eff.mix.clamp(0.0, 1.0);
+    let w = instance.world_transforms[b];
+    let world_rot = w.world_rotation_deg();
+
+    if !instance.physics_enabled || !phy.enabled || eff_mix <= 1e-4 {
+        let st = &mut instance.physics_states[state_idx];
+        st.prev_x = w.tx;
+        st.prev_y = w.ty;
+        st.prev_rot_deg = world_rot;
+        st.initialized = true;
+        st.last_applied_rot = 0.0;
+        st.last_applied_dx = 0.0;
+        st.last_applied_dy = 0.0;
+        return;
+    }
+
+    let bone_len = data.bones[b].length.max(16.0);
+    let st = &mut instance.physics_states[state_idx];
+    if !st.initialized {
+        st.prev_x = w.tx;
+        st.prev_y = w.ty;
+        st.prev_rot_deg = world_rot;
+        st.initialized = true;
+        return;
+    }
+
+    if dt > 1e-5 {
+        let clamped_dt = dt.min(0.1);
+        let max_step_disp = phy.limit.max(20.0);
+        let raw_dx = w.tx - st.prev_x;
+        let raw_dy = w.ty - st.prev_y;
+        let move_dist = (raw_dx * raw_dx + raw_dy * raw_dy).sqrt();
+        let (move_dx, move_dy) = if move_dist > max_step_disp {
+            let s = max_step_disp / move_dist;
+            (raw_dx * s, raw_dy * s)
+        } else {
+            (raw_dx, raw_dy)
+        };
+        let move_drot = shortest_angle_diff(st.prev_rot_deg, world_rot).clamp(-45.0, 45.0);
+        st.prev_x = w.tx;
+        st.prev_y = w.ty;
+        st.prev_rot_deg = world_rot;
+
+        let target_step = phy.step.clamp(1.0 / 240.0, 1.0 / 20.0);
+        st.remainder += clamped_dt;
+        let substeps = ((st.remainder + 1e-7) / target_step).floor() as usize;
+        st.pending_motion[0] += move_dx;
+        st.pending_motion[1] += move_dy;
+        st.pending_motion[2] += move_drot;
+        let used = target_step * substeps as f32;
+        let fraction = (used / st.remainder).min(1.0);
+        let motion = st.pending_motion.map(|v| v * fraction);
+        for v in &mut st.pending_motion { *v *= 1.0 - fraction; }
+        st.remainder = (st.remainder - used).max(0.0);
+
+        let mass = eff.mass.max(0.05);
+        let inertia = eff.inertia.clamp(0.0, 3.0);
+        let omega = (eff.strength.clamp(0.5, 400.0) / mass).sqrt() * 2.2;
+        //高刚度、低质量时进一步细分积分，避免长子步令弹簧在两端限幅之间跳动。
+        let divisions = (omega * target_step).ceil().max(1.0) as usize;
+        let substeps = substeps * divisions;
+        let sub_dt = target_step / divisions as f32;
+        let [step_dx, step_dy, step_drot] = motion.map(|v| v / substeps.max(1) as f32);
+        let zeta = eff.damping.clamp(0.02, 2.0);
+        let damp = (-2.0 * zeta * omega * sub_dt).exp();
+        let max_disp = (bone_len * 1.6).clamp(36.0, 140.0);
+        let max_ang = phy.max_angle.clamp(5.0, 180.0);
+        let turb = phy.wind_turbulence.clamp(0.0, 1.5);
+        let w_rad = eff.wind_angle.to_radians();
+        let gw_rad = instance.physics_wind_angle_deg.to_radians();
+        let g_rad = phy.gravity_angle.to_radians();
+        let wind_x = eff.wind * w_rad.cos() + instance.physics_wind_offset * gw_rad.cos();
+        let wind_y = eff.wind * w_rad.sin() + instance.physics_wind_offset * gw_rad.sin();
+        let grav_total = eff.gravity * instance.physics_gravity_scale;
+        let grav_x = grav_total * g_rad.cos();
+        let grav_y = grav_total * g_rad.sin();
+
+        for _ in 0..substeps {
+            st.wind_phase += sub_dt * 3.8;
+            let gust_mul = 1.0
+                + turb
+                    * (0.65 * st.wind_phase.sin()
+                        + 0.35 * (st.wind_phase * 2.3 + b as f32 * 0.7).cos());
+            let ext_fx = (wind_x * gust_mul + grav_x) * 900.0 / mass;
+            let ext_fy = (wind_y * gust_mul + grav_y) * 900.0 / mass;
+
+            // 使用含当前物理摆角的世界朝向计算切向力矩，确保重力/风力在任意朝向下指向自然平衡点
+            let cur_rad = (world_rot + st.rot_offset * phy.rotate_mix * eff_mix).to_radians();
+            let dir_x = cur_rad.cos();
+            let dir_y = cur_rad.sin();
+            let perp_x = -dir_y;
+            let perp_y = dir_x;
+
+            // 1. 2D 世界平动弹簧（惯性滞后 + 恢复力 + 任意风向/重力 + 指数阻尼）
+            st.offset_x = (st.offset_x - step_dx * inertia).clamp(-max_disp, max_disp);
+            st.offset_y = (st.offset_y - step_dy * inertia).clamp(-max_disp, max_disp);
+            let ax = -omega * omega * st.offset_x + ext_fx * 0.25;
+            let ay = -omega * omega * st.offset_y + ext_fy * 0.25;
+            st.vel_x = (st.vel_x + ax * sub_dt) * damp;
+            st.vel_y = (st.vel_y + ay * sub_dt) * damp;
+            st.offset_x = (st.offset_x + st.vel_x * sub_dt).clamp(-max_disp, max_disp);
+            st.offset_y = (st.offset_y + st.vel_y * sub_dt).clamp(-max_disp, max_disp);
+
+            // 2. 旋转摆锤弹簧（切向位移惯性 + 旋转惯性 + 世界外力切向力矩）
+            let tangential_disp = step_dx * perp_x + step_dy * perp_y;
+            let tangential_force = ext_fx * perp_x + ext_fy * perp_y;
+            st.rot_offset = (st.rot_offset
+                - (tangential_disp / bone_len).to_degrees() * inertia
+                - step_drot * inertia * 0.85)
+                .clamp(-max_ang, max_ang);
+            let rot_acc = (tangential_force / bone_len).to_degrees() * 0.55 - omega * omega * st.rot_offset;
+            st.rot_vel = (st.rot_vel + rot_acc * sub_dt) * damp;
+            st.rot_offset = (st.rot_offset + st.rot_vel * sub_dt).clamp(-max_ang, max_ang);
+
+            // 3. 轴向弹性伸缩（用于软体、Q 弹或布料拉伸）
+            let axial_disp = step_dx * dir_x + step_dy * dir_y;
+            let axial_force = ext_fx * dir_x + ext_fy * dir_y;
+            st.scale_offset = (st.scale_offset - (axial_disp / bone_len) * inertia * 0.45).clamp(-0.45, 0.45);
+            let scale_acc = (axial_force / bone_len) * 0.008 - omega * omega * st.scale_offset;
+            st.scale_vel = (st.scale_vel + scale_acc * sub_dt) * damp;
+            st.scale_offset = (st.scale_offset + st.scale_vel * sub_dt).clamp(-0.45, 0.45);
+        }
+    }
+
+    let world_dx = st.offset_x * phy.translate_mix * eff_mix;
+    let world_dy = st.offset_y * phy.effective_y_mix() * eff_mix;
+    let drot = st.rot_offset * phy.rotate_mix * eff_mix;
+    let dscale = st.scale_offset * phy.scale_x_mix * eff_mix;
+    let dshear = st.rot_offset * 0.6 * phy.shear_x_mix * eff_mix;
+    st.last_applied_rot = drot;
+    st.last_applied_dx = world_dx;
+    st.last_applied_dy = world_dy;
+
+    // 将世界平动偏移逆变换到父骨骼局部坐标系，避免父骨骼旋转/镜像后位移方向错位
+    let world_delta = Vec2::new(world_dx, world_dy);
+    let local_delta = data.bones[b]
+        .parent
+        .and_then(|parent_idx| instance.world_transforms[parent_idx].inverse())
+        .map_or(world_delta, |inv| inv.transform_vector(world_delta));
+
+    instance.local_poses[b].x += local_delta.x;
+    instance.local_poses[b].y += local_delta.y;
+    instance.local_poses[b].rotation += drot;
+    if dscale.abs() > 1e-5 {
+        instance.local_poses[b].scale_x = (instance.local_poses[b].scale_x * (1.0 + dscale)).clamp(0.15, 4.0);
+    }
+    if dshear.abs() > 1e-5 {
+        instance.local_poses[b].shear_x += dshear;
+    }
+    update_bone_subtree_world(data, instance, b);
+}
+
+fn sample_polyline(pts: &[Vec2], cum: &[f32], dist: f32) -> (Vec2, f32) {
+    let idx = cum.partition_point(|&c| c <= dist).clamp(1, pts.len() - 1);
+    let a = pts[idx - 1];
+    let b = pts[idx];
+    let span = (cum[idx] - cum[idx - 1]).max(1e-5);
+    let t = ((dist - cum[idx - 1]) / span).clamp(0.0, 1.0);
+    let pos = a.lerp(b, t);
+    let deg = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+    (pos, deg)
+}

@@ -1,0 +1,44 @@
+//直通透明的图集经双色染色后，以预乘透明度提交到 Creator 混合阶段。
+CCEffect %{
+  techniques:
+  - passes:
+    - vert: seric-vs:vert
+      frag: seric-fs:frag
+      rasterizerState: { cullMode: none }
+      depthStencilState: { depthTest: false, depthWrite: false }
+      blendState:
+        targets:
+        - { blend: true, blendSrc: one, blendDst: one_minus_src_alpha, blendSrcAlpha: one, blendDstAlpha: one_minus_src_alpha }
+      properties:
+        mainTexture: { value: white }
+        darkColor: { value: [0, 0, 0, 0] }
+}%
+
+CCProgram seric-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #include <builtin/uniforms/cc-local>
+  in vec3 a_position;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+  out vec2 uv;
+  out vec4 light;
+  vec4 vert () {
+    uv = a_texCoord;
+    light = a_color;
+    return cc_matViewProj * cc_matWorld * vec4(a_position, 1.0);
+  }
+}%
+
+CCProgram seric-fs %{
+  precision highp float;
+  in vec2 uv;
+  in vec4 light;
+  uniform sampler2D mainTexture;
+  uniform SericTint { vec4 darkColor; };
+  vec4 frag () {
+    vec4 texel = texture(mainTexture, uv);
+    float alpha = texel.a * light.a;
+    return vec4((texel.rgb * light.rgb + (1.0 - texel.rgb) * darkColor.rgb) * alpha, alpha);
+  }
+}%

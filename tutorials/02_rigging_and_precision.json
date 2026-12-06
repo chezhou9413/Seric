@@ -1,0 +1,65 @@
+{
+  "pack_id": "seric.official.02_rigging_and_precision",
+  "name": "装配与变换",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch02_transform_and_precision",
+      "category": "二、骨骼与精确变换",
+      "difficulty": "beginner",
+      "order": 20,
+      "icon": "setup",
+      "title": "第 2 课：装配模式与移动、旋转、缩放",
+      "summary": "认识装配模式的用途，顺手练会 G / R / S 三个变换快捷键，以及画布底部的精确数值输入栏。",
+      "sandbox": "humanoid_ik",
+      "complete_cheer": "现在可以用拖动摆出大致姿势，再输入数值精确对齐。",
+      "steps": [
+        {
+          "id": "s1_setup_mode",
+          "title": "第一步：切换到「装配」模式",
+          "instruction": "点顶栏右侧模式栏里的「装配」，或者按 Tab 键切到装配模式。调整角色默认骨架位置都在这里做。",
+          "hint": "装配、动画、网格、权重四个模式相互独立，不用担心改串。",
+          "shortcut": "Tab",
+          "highlight_target": "mode_setup",
+          "demo": "click_target",
+          "goal": { "type": "switch_work_mode", "mode": "setup" },
+          "cheer": "进车间了，开始动手调骨架。"
+        },
+        {
+          "id": "s2_move_precision",
+          "title": "第二步：移动骨骼，顺便试试精确输入",
+          "instruction": "按 G 切到移动工具。可以直接在画布拖骨骼，也可以在画布底部弹出的输入栏里填坐标或增量偏移。",
+          "hint": "在画布拖一下，或者改完底部 X / Y 按回车都算完成。",
+          "shortcut": "G",
+          "highlight_target": "tool_move",
+          "demo": "drag_move",
+          "goal": { "type": "bone_transformed", "channel": "translate" },
+          "cheer": "位置挪得很准，哪怕差半个像素也能按数字微调。"
+        },
+        {
+          "id": "s3_rotate_precision",
+          "title": "第三步：旋转骨骼与快捷角度步进",
+          "instruction": "按 R 切到旋转工具，拖动蓝色圆环，或者点一下画布底部工具条里的 +15° / +90° 按钮。",
+          "hint": "要对齐规整角度时，直接输度数或点步进按钮比手拖省事很多。",
+          "shortcut": "R",
+          "highlight_target": "tool_rotate",
+          "demo": "drag_rotate",
+          "goal": { "type": "bone_transformed", "channel": "rotate" },
+          "cheer": "关节转得很利索，一点都不卡壳。"
+        },
+        {
+          "id": "s4_scale_tool",
+          "title": "第四步：缩放骨骼与等比锁定",
+          "instruction": "按 S 切到缩放工具，在画布拖动或调一下底部栏的 SX / SY（旁边的锁按钮可以开关等比缩放）。",
+          "hint": "稍微拉一下或者改一下 SX 数值就会自动进入下一步。",
+          "shortcut": "S",
+          "highlight_target": "tool_scale",
+          "demo": "drag_scale",
+          "goal": { "type": "bone_transformed", "channel": "scale" },
+          "cheer": "拉长压扁随你调，三个基本变换全部到手。"
+        }
+      ]
+    }
+  ]
+}

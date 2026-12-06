@@ -1,0 +1,76 @@
+{
+  "pack_id": "seric.official.01_getting_started",
+  "name": "基础上手",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch01_workspace_and_project",
+      "category": "一、基础入门",
+      "difficulty": "beginner",
+      "order": 10,
+      "icon": "home",
+      "title": "第 1 课：熟悉画布、选骨建骨与管理工程",
+      "summary": "在练习沙箱里先走一遍最常用的几个基础动作：缩放平移画布、点选和新建骨骼、撤销，以及查看工程导入入口。",
+      "sandbox": "demo_full",
+      "complete_cheer": "第一课就这么轻松过关了，接下来就可以放心折腾骨骼了。",
+      "steps": [
+        {
+          "id": "s1_camera",
+          "title": "第一步：移动和缩放画布",
+          "instruction": "在中间画布里滚动鼠标滚轮缩放，或者按住鼠标中键/右键拖动画布；想一键回正时按 Home 键。",
+          "hint": "这里是独立沙箱，怎么拖都不会影响你原本打开的文件。",
+          "shortcut": "Home / 滚轮 / 中键",
+          "highlight_target": "viewport_canvas",
+          "demo": "pan_zoom",
+          "goal": { "type": "camera_adjusted" },
+          "cheer": "很好，镜头已经听你使唤了。"
+        },
+        {
+          "id": "s2_pick_bone",
+          "title": "第二步：换一根骨骼选中",
+          "instruction": "直接在画布里点一下另一根骨骼，或者在右侧「大纲视图」里点选别的名字。",
+          "hint": "大纲树里的层级线能一眼看出哪根骨头跟着哪根走。",
+          "shortcut": "鼠标左键",
+          "highlight_target": "outliner_panel",
+          "demo": "select_bone",
+          "goal": { "type": "select_different_bone" },
+          "cheer": "眼神不错，一把点中。"
+        },
+        {
+          "id": "s3_add_bone",
+          "title": "第三步：新建一根子骨骼",
+          "instruction": "按 Shift+A，或者点画布左侧工具条底部的「新建子骨骼」按钮，给当前骨骼接出一节子骨。",
+          "hint": "大纲栏顶部右侧也有同样的新建骨骼按钮。",
+          "shortcut": "Shift+A",
+          "highlight_target": "btn_add_bone",
+          "demo": "add_bone",
+          "goal": { "type": "bone_count_increased" },
+          "cheer": "骨架又多了一节，看着像模像样了。"
+        },
+        {
+          "id": "s4_undo",
+          "title": "第四步：撤回刚才那一步",
+          "instruction": "按 Ctrl+Z，或者从左上角「编辑 → 撤销」里点一下，把刚才新建的骨骼撤回。",
+          "hint": "手滑了随时按 Ctrl+Z，删骨、改权重甚至插件操作都能撤回。",
+          "shortcut": "Ctrl+Z",
+          "highlight_target": "topbar_edit",
+          "demo": "undo",
+          "goal": { "type": "undo_triggered" },
+          "cheer": "撤销生效。做动画最让人安心的，果然还是后悔药。"
+        },
+        {
+          "id": "s5_projects_and_import",
+          "title": "第五步：认识工程管理与导入入口",
+          "instruction": "点顶栏右上角的「工程管理」按钮（文件夹图标）打开工程列表；平时导入 Spine、DragonBones、PSD 或 PNG 既可以在里面点，也可以在左上角「文件」菜单里找。",
+          "hint": "也可以直接按 Alt+2 打开工程管理窗口。",
+          "shortcut": "Alt+2",
+          "highlight_target": "btn_projects",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "projects" },
+          "cheer": "找着门路了，以后新建和导入工程都能直达。"
+        }
+      ]
+    }
+  ]
+}

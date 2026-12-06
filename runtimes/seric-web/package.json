@@ -1,0 +1,16 @@
+{
+  "name": "@seric/web-runtime",
+  "version": "0.0.1",
+  "description": "Seric skeletal animation runtime for WebAssembly and WebGL 2",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./seric_ffi.wasm": "./seric_ffi.wasm"
+  },
+  "license": "MIT"
+}

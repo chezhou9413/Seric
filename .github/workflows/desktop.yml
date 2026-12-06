@@ -1,0 +1,179 @@
+name: Seric 发行包
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 核对附件后正式发布当前版本
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 22 }
+      - name: 编译共享 WASM 和 Creator 模块
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          npm ci --prefix runtimes/seric-cocos
+          python3 scripts/build_web.py
+          python3 scripts/package_web_runtimes.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-sources
+          path: |
+            runtimes/seric-web/seric_ffi.wasm
+            runtimes/seric-cocos/assets/seric/seric-runtime.mjs
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages-web
+          path: |
+            dist/seric-web-runtime-*.tgz*
+            dist/Seric-*-Cocos-Creator-3.8.zip*
+          if-no-files-found: error
+
+  native:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025, target: x86_64-pc-windows-gnullvm, platform: windows-x64, archive: windows-x64.zip }
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, platform: linux-x86_64, archive: linux-x86_64.tar.gz }
+          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, platform: linux-arm64, mode: --runtime-only }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.archive
+        with: { name: web-sources, path: runtimes }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: { python-version: '3.12' }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        if: matrix.archive
+        with: { dotnet-version: '8.0.x' }
+      - name: 安装 Linux 桌面依赖
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+      - name: 安装 Windows 工具链
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = 'llvm-mingw-20261202-ucrt-x86_64'
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          curl.exe --fail --silent --show-error --location "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$name.zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne '89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158') { throw 'LLVM-MinGW 校验值不符' }
+          7z x $zip "-o$env:RUNNER_TEMP" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Encoding utf8 -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP "$name/bin")
+          rustup toolchain install stable-x86_64-pc-windows-gnullvm --profile minimal
+          rustup default stable-x86_64-pc-windows-gnullvm
+      - name: 准备 Linux Rust 工具链
+        if: runner.os == 'Linux'
+        run: rustup update stable && rustup default stable
+      - name: 编译指定平台
+        shell: bash
+        run: |
+          python3 -m pip install 'scons==4.8.1'
+          bash scripts/build-desktop.sh "${{ matrix.target }}" ${{ matrix.mode }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.platform }}
+          path: |
+            target/desktop/${{ matrix.target }}/godot-bin/*.dll
+            target/desktop/${{ matrix.target }}/godot-bin/*.lib
+            target/desktop/${{ matrix.target }}/godot-bin/*.a
+            target/desktop/${{ matrix.target }}/godot-bin/*.so
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.archive
+        with:
+          name: packages-${{ matrix.platform }}
+          path: |
+            dist/Seric-*-${{ matrix.archive }}
+            dist/Seric-*-${{ matrix.archive }}.sha256
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    env: { MACOSX_DEPLOYMENT_TARGET: '11.0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - name: 编译 macOS 通用 C ABI
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for arch in aarch64 x86_64; do
+            cargo build -p seric-ffi --locked --release --target "$arch-apple-darwin"
+          done
+          lipo -create target/{aarch64,x86_64}-apple-darwin/release/libseric_ffi.dylib -output target/libseric_ffi.dylib
+          lipo -verify_arch arm64 x86_64 target/libseric_ffi.dylib
+          codesign --force --sign - target/libseric_ffi.dylib
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: native-macos-universal, path: target/libseric_ffi.dylib, if-no-files-found: error }
+
+  sdk:
+    needs: [native, macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: web-sources, path: runtimes }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { pattern: 'native-*', path: target/native }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with: { dotnet-version: '8.0.x' }
+      - name: 组装 SDK 与 Unity 包
+        run: |
+          rustup update stable
+          rustup default stable
+          dotnet build runtimes/seric-dotnet/Seric.Runtime.csproj -c Release
+          for platform in windows-x64 linux-x86_64 linux-arm64 macos-universal; do
+            mv "target/native/native-$platform" "target/native/$platform"
+          done
+          python3 scripts/package_runtime_sdk.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages-sdk
+          path: |
+            dist/Seric-*-Runtime-SDK.zip*
+            dist/com.seric.runtime-*.tgz*
+          if-no-files-found: error
+
+  release:
+    needs: sdk
+    runs-on: ubuntu-22.04
+    permissions: { contents: write }
+    concurrency: seric-publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { pattern: 'packages-*', path: dist, merge-multiple: true }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: { python-version: '3.12' }
+      - name: 核对全部附件
+        run: python3 scripts/release.py
+      - name: 发布对应提交
+        if: startsWith(github.ref, 'refs/tags/v') || (inputs.publish && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py --publish

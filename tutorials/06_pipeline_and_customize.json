@@ -1,0 +1,54 @@
+{
+  "pack_id": "seric.official.06_pipeline_and_customize",
+  "name": "工具与导出",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch06_atlas_export_and_themes",
+      "category": "六、工具、导出与个性化",
+      "difficulty": "advanced",
+      "order": 60,
+      "icon": "export",
+      "title": "第 6 课：图集打包解包、多格式导出与界面设置",
+      "summary": "顺一遍收尾常用工具：散图打包和解包、带透明背景的 GIF 与游戏格式导出，以及在独立偏好窗口里换主题和语言。",
+      "sandbox": "demo_full",
+      "complete_cheer": "管线练习完成。接下来可以练习皮肤叠加、属性驱动和场景导出。",
+      "steps": [
+        {
+          "id": "s1_open_texture_tool",
+          "title": "第一步：打开纹理打包 / 解包器",
+          "instruction": "点顶栏右上角的「纹理打包」按钮（或从「工具 → 纹理打包器 / 解包器」进入），看看散图自动装箱、旋转裁边和 .atlas 拆图。",
+          "hint": "既可以把当前工程贴图合成图集，也可以把已有的 .atlas 还原回独立散图。",
+          "shortcut": "工具菜单",
+          "highlight_target": "btn_texture_tool",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "texture_tool" },
+          "cheer": "打包拆图都在一个窗口里搞定，整理素材方便多了。"
+        },
+        {
+          "id": "s2_open_export",
+          "title": "第二步：打开「导出中心」",
+          "instruction": "点顶栏右上角的「导出中心」按钮（或从「文件」菜单选任意导出项），看看透明 GIF、PNG 序列帧、雪碧图、Spine JSON 和 .srb 的参数设置。",
+          "hint": "分辨率、帧率、时间区间和 2 倍抗锯齿都能在这里直接改好再出图。",
+          "shortcut": "顶栏导出按钮",
+          "highlight_target": "btn_export",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "export" },
+          "cheer": "交付和预览要用的格式基本齐活了。"
+        },
+        {
+          "id": "s3_open_prefs",
+          "title": "第三步：打开独立「偏好设置」窗口",
+          "instruction": "按 Ctrl+, 或点顶栏最右侧的齿轮按钮，弹出独立的偏好设置窗口，试试切换配色方案、字号、按钮大小或语言包。",
+          "hint": "这个窗口可以拖到副屏，改完配色或字号主界面会立刻同步。",
+          "shortcut": "Ctrl+,",
+          "highlight_target": "btn_preferences",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "preferences" },
+          "cheer": "工作台调成自己顺眼的样子，干活心情都会好一点。"
+        }
+      ]
+    }
+  ]
+}

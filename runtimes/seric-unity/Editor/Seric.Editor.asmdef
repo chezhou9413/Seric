@@ -1,0 +1,5 @@
+{
+  "name": "Seric.Unity.Editor",
+  "references": ["Seric.Unity"],
+  "includePlatforms": ["Editor"]
+}

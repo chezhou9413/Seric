@@ -1,0 +1,87 @@
+{
+  "pack_id": "seric.official.07_pro_rigging_and_skins",
+  "name": "进阶装配与换装",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch07_pro_attachments_skins_and_drivers",
+      "category": "七、进阶装配与换装",
+      "difficulty": "advanced",
+      "order": 70,
+      "icon": "skin",
+      "title": "第 7 课：碰撞框、挂点与皮肤叠加",
+      "summary": "给角色添加碰撞框和挂点，叠穿两套皮肤，再用控制骨带动头部。",
+      "sandbox": "pro_studio",
+      "complete_cheer": "进阶装配练习完成。",
+      "steps": [
+        {
+          "id": "s1_open_slot_tab",
+          "title": "打开图像编辑",
+          "instruction": "点击右侧的「图像编辑」，或按 {OpenImagePanel}。",
+          "hint": "在大纲中按住 Ctrl 可以选择多个网格插槽。",
+          "shortcut": "OpenImagePanel",
+          "highlight_target": "prop_tab_slot",
+          "demo": "click_target",
+          "goal": { "type": "open_property_tab", "tab": "slot" },
+          "cheer": "图像编辑已打开。"
+        },
+        {
+          "id": "s2_add_bbox",
+          "title": "添加碰撞框",
+          "instruction": "点击「+ 碰撞框」，给当前骨骼添加一个多边形。",
+          "hint": "运行时可以查询多边形顶点，或检测一个点是否落在框内。",
+          "shortcut": "点击「+ 碰撞框」",
+          "highlight_target": "btn_add_bbox",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "add_bounding_box" },
+          "cheer": "碰撞框已添加。"
+        },
+        {
+          "id": "s3_add_point",
+          "title": "添加特效挂点",
+          "instruction": "点击「+ 挂点」，在画布上找到带方向的十字标记。",
+          "hint": "运行时读取挂点的位置和角度，就能让道具跟随角色。",
+          "shortcut": "点击「+ 挂点」",
+          "highlight_target": "btn_add_point",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "add_point_attachment" },
+          "cheer": "挂点已添加。"
+        },
+        {
+          "id": "s4_open_rig_tab",
+          "title": "打开约束与换装",
+          "instruction": "点击右侧的「约束与换装」，找到皮肤列表。",
+          "hint": "皮肤也能指定随它一起启用的骨骼和约束。",
+          "shortcut": "点击「约束与换装」",
+          "highlight_target": "prop_tab_rig",
+          "demo": "click_target",
+          "goal": { "type": "open_property_tab", "tab": "rig" },
+          "cheer": "现在可以组合皮肤了。"
+        },
+        {
+          "id": "s5_stack_skins",
+          "title": "叠穿帽子和披风",
+          "instruction": "在皮肤列表中勾选「金冠礼帽」或「绯红披风」。",
+          "hint": "两套皮肤作用于同一插槽时，后加入的皮肤优先。",
+          "shortcut": "勾选皮肤",
+          "highlight_target": "properties_rail",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "toggle_multi_skin" },
+          "cheer": "皮肤已叠加。"
+        },
+        {
+          "id": "s6_linked_and_driver_overview",
+          "title": "试用控制骨",
+          "instruction": "移动 ctrl_mood 观察头部旋转。披风高光使用链接网格，共用源网格的拓扑和权重。看完点「下一步」。",
+          "hint": "在约束与换装页可查看驱动源、输入范围和目标属性。",
+          "shortcut": "点击下一步",
+          "highlight_target": "viewport_canvas",
+          "demo": "drag_move",
+          "goal": { "type": "click_next" },
+          "cheer": "挂点、换装和驱动练习完成。"
+        }
+      ]
+    }
+  ]
+}

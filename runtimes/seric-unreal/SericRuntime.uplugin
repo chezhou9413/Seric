@@ -1,0 +1,19 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.0.1",
+  "FriendlyName": "丝线 Seric 2D Runtime",
+  "Description": "开源免费跨引擎 2D 骨骼与动效 Unreal Engine 5 运行时插件",
+  "Category": "Animation",
+  "CanContainContent": true,
+  "SupportedTargetPlatforms": ["Win64", "Mac", "Linux", "LinuxArm64"],
+  "Plugins": [{ "Name": "ProceduralMeshComponent", "Enabled": true }],
+  "Modules": [
+    {
+      "Name": "SericRuntime",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    },
+    { "Name": "SericEditor", "Type": "Editor", "LoadingPhase": "Default" }
+  ]
+}

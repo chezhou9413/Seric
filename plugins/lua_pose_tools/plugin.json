@@ -1,0 +1,23 @@
+{
+  "id": "seric.example.lua_pose_tools",
+  "name": "内置 Lua 姿态与摇摆工具",
+  "version": "0.0.1",
+  "author": "Seric Team",
+  "description": "使用编辑器内置 Lua 5.4（零外部依赖）一键翻转朝向与生成摇摆动效",
+  "runtime": "lua",
+  "entry": "main.lua",
+  "actions": [
+    {
+      "id": "flip_facing",
+      "label_zh": "水平翻转角色朝向 (ScaleX)",
+      "label_en": "Flip Character Facing",
+      "description": "翻转根骨骼水平缩放，快速在左右朝向之间切换"
+    },
+    {
+      "id": "add_sway_anim",
+      "label_zh": "生成轻柔摇摆动画 (lua_sway)",
+      "label_en": "Generate Sway Anim (lua_sway)",
+      "description": "在当前选中骨骼上用 Lua 5.4 生成 1.6s 循环正弦摇摆动画"
+    }
+  ]
+}

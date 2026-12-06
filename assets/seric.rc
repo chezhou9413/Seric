@@ -1,0 +1,26 @@
+1 ICON "seric.ico"
+
+1 VERSIONINFO
+FILEVERSION     SERIC_VERSION_PARTS
+PRODUCTVERSION  SERIC_VERSION_PARTS
+FILEOS          0x40004
+FILETYPE        0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "Seric Project"
+      VALUE "FileDescription",  "Seric 2D Skeletal Animation Studio"
+      VALUE "FileVersion",      SERIC_VERSION
+      VALUE "InternalName",     SERIC_BINARY
+      VALUE "OriginalFilename", SERIC_FILENAME
+      VALUE "ProductName",      "Seric 2D Studio"
+      VALUE "ProductVersion",   SERIC_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

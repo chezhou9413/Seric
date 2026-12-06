@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2020", "module": "ESNext", "moduleResolution": "Bundler",
+    "experimentalDecorators": true, "useDefineForClassFields": false,
+    "strict": true, "noEmit": true, "skipLibCheck": true
+  },
+  "include": ["assets/seric/**/*.ts", "assets/seric/**/*.mts", "creator-env.d.ts", "node_modules/@cocos/creator-types/engine.d.ts", "node_modules/@cocos/creator-types/engine/cc.editor.d.ts"]
+}

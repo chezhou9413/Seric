@@ -1,0 +1,23 @@
+{
+  "id": "seric.example.js_bounce",
+  "name": "弹性动画生成器",
+  "version": "0.0.1",
+  "author": "Seric Team",
+  "description": "使用 JavaScript 生成挤压拉伸跳动动画与清理空轨道",
+  "runtime": "js",
+  "entry": "main.js",
+  "actions": [
+    {
+      "id": "add_bounce",
+      "label_zh": "生成弹性跳动动画 (js_bounce)",
+      "label_en": "Generate Bounce Anim (js_bounce)",
+      "description": "在当前选中骨骼上自动生成 0.8s 挤压与拉伸循环跳动关键帧"
+    },
+    {
+      "id": "clean_empty_tracks",
+      "label_zh": "清理所有空动画轨道",
+      "label_en": "Prune Empty Tracks",
+      "description": "移除没有任何关键帧的冗余骨骼轨道"
+    }
+  ]
+}

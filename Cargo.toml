@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/seric-core",
+    "crates/seric-pipeline",
+    "crates/seric-cli",
+    "crates/seric-ffi",
+    "crates/seric-plugin-api",
+    "crates/seric-editor",
+    "crates/seric-plugin-sample",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+
+# 为第三方依赖开启优化，避免 Debug 模式下字体解析与图形渲染卡顿
+[profile.dev.package."*"]
+opt-level = 2
+
+# 发布构建开启跨 crate ThinLTO 与最高级向量化优化，榨干大骨架求解与渲染性能
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,11 @@
+[package]
+name = "seric-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+seric-core = { path = "../seric-core" }

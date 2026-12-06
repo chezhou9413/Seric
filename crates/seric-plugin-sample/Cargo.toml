@@ -1,0 +1,12 @@
+[package]
+name = "seric-plugin-sample"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+seric-core = { path = "../seric-core" }
+seric-plugin-api = { path = "../seric-plugin-api" }

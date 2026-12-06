@@ -1,0 +1,98 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Seric.Runtime;
+
+//持久纹理 ID 和相对路径供宿主加载并绑定每张图集。
+public readonly record struct SericTexturePage(uint Id, string Name, string Path, uint Width, uint Height);
+
+//只读骨架资源可被多个独立的播放器共享。
+public sealed class SericSkeleton : IDisposable
+{
+    private readonly SkeletonHandle _native;
+    internal nint Handle => _native.DangerousGetHandle();
+    internal void Retain(ref bool obtained) => _native.DangerousAddRef(ref obtained);
+    internal void Release() => _native.DangerousRelease();
+    public IReadOnlyList<string> BoneNames { get; }
+    public IReadOnlyList<string> SlotNames { get; }
+    public IReadOnlyList<string> AnimationNames { get; }
+    public IReadOnlyList<string> SkinNames { get; }
+    public IReadOnlyList<int> BoneParents { get; }
+    public IReadOnlyList<int> SlotBones { get; }
+    public uint BoneCount => (uint)BoneNames.Count;
+    public uint SlotCount => (uint)SlotNames.Count;
+    public uint AnimationCount => (uint)AnimationNames.Count;
+    public uint SkinCount => (uint)SkinNames.Count;
+    public uint TextureCount { get; }
+    public IReadOnlyList<SericTexturePage> Textures { get; }
+
+    //载入时复制名称与索引，游戏循环可以直接读取托管数据。
+    private unsafe SericSkeleton(nint handle)
+    {
+        if (handle == 0) throw new InvalidOperationException(Marshal.PtrToStringUTF8(NativeMethods.seric_last_error()) ?? "无法加载 Seric 骨架");
+        _native = new SkeletonHandle(handle);
+        BoneNames = Names(0, NativeMethods.seric_skeleton_bone_count(handle));
+        SlotNames = Names(1, NativeMethods.seric_skeleton_slot_count(handle));
+        AnimationNames = Names(2, NativeMethods.seric_skeleton_animation_count(handle));
+        SkinNames = Names(3, NativeMethods.seric_skeleton_skin_count(handle));
+        TextureCount = NativeMethods.seric_skeleton_texture_count(handle);
+        var paths = Names(4, TextureCount);
+        var labels = Names(5, TextureCount);
+        var pages = new SericTexturePage[TextureCount];
+        for (int i = 0; i < pages.Length; i++)
+        {
+            NativeMethods.seric_skeleton_texture_info(handle, (uint)i, out uint id, out uint width, out uint height, null, 0);
+            pages[i] = new SericTexturePage(id, labels[i], paths[i], width, height);
+        }
+        Textures = Array.AsReadOnly(pages);
+        BoneParents = Array.AsReadOnly(Enumerable.Range(0, BoneNames.Count).Select(i => NativeMethods.seric_skeleton_parent(handle, 0, (uint)i)).ToArray());
+        SlotBones = Array.AsReadOnly(Enumerable.Range(0, SlotNames.Count).Select(i => NativeMethods.seric_skeleton_parent(handle, 1, (uint)i)).ToArray());
+    }
+
+    //从 UTF-8 字节读取完整名称，保留各语言字符。
+    private unsafe IReadOnlyList<string> Names(uint kind, uint count)
+    {
+        var names = new string[count];
+        for (uint i = 0; i < count; i++)
+        {
+            int n = checked((int)NativeMethods.seric_skeleton_name(Handle, kind, i, null, 0));
+            var bytes = new byte[n + 1];
+            fixed (byte* ptr = bytes) NativeMethods.seric_skeleton_name(Handle, kind, i, ptr, (nuint)bytes.Length);
+            names[i] = Encoding.UTF8.GetString(bytes, 0, n);
+        }
+        return Array.AsReadOnly(names);
+    }
+
+    //加载角色包里的 SRB。
+    public static unsafe SericSkeleton LoadSrb(ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* ptr = bytes) return new(NativeMethods.seric_skeleton_load_srb(ptr, (nuint)bytes.Length));
+    }
+
+    //创建内置演示骨架。
+    public static SericSkeleton CreateDemo() => new(NativeMethods.seric_skeleton_create_demo());
+    //检查原始名称，使用序数比较并返回第一个匹配项。
+    private static int Find(IReadOnlyList<string> names, string name)
+    {
+        for (int i = 0; i < names.Count; i++) if (names[i] == name) return i;
+        return -1;
+    }
+    //查询骨骼索引。
+    public int FindBone(string name) => Find(BoneNames, name);
+    //查询插槽索引。
+    public int FindSlot(string name) => Find(SlotNames, name);
+    //查询动作索引。
+    public int FindAnimation(string name) => Find(AnimationNames, name);
+    //查询皮肤索引。
+    public int FindSkin(string name) => Find(SkinNames, name);
+    //最后一个播放器释放后归还原生模板。
+    public void Dispose() => _native.Dispose();
+
+    //原生模板的引用计数由 .NET SafeHandle 管理。
+    private sealed class SkeletonHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        internal SkeletonHandle(nint ptr) : base(true) => SetHandle(ptr);
+        protected override bool ReleaseHandle() { NativeMethods.seric_skeleton_free(handle); return true; }
+    }
+}

@@ -1,0 +1,139 @@
+// 丝线 Seric .NET P/Invoke 原生接口声明（对应 crates/seric-ffi/include/seric.h）
+
+using System.Runtime.InteropServices;
+
+namespace Seric.Runtime;
+
+// 标准二维顶点布局
+[StructLayout(LayoutKind.Sequential)]
+public struct SericVertex
+{
+    public float X, Y;
+    public float U, V;
+    public float R, G, B, A;
+}
+
+// 合批绘制指令
+[StructLayout(LayoutKind.Sequential)]
+public struct SericRenderCommand
+{
+    public uint TextureId;
+    public uint BlendMode;
+    public uint IndexOffset;
+    public uint IndexCount;
+}
+
+// 骨骼世界仿射矩阵
+[StructLayout(LayoutKind.Sequential)]
+public struct SericBoneTransform
+{
+    public float A, B, C, D;
+    public float Tx, Ty;
+}
+
+internal static unsafe class NativeMethods
+{
+    private const string LibName = "seric_ffi";
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nuint seric_skeleton_name(nint skeleton, uint kind, uint index, byte* buffer, nuint capacity);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int seric_skeleton_parent(nint skeleton, uint kind, uint index);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_skeleton_texture_info(nint skeleton, uint index, out uint id, out uint width, out uint height, byte* buffer, nuint capacity);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_instance_pick_slots(nint instance, nint skeleton, float x, float y, uint* buffer, uint capacity);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_highlight_slot(nint instance, int slot);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_evaluate(nint instance, nint skeleton, float seconds);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_physics_params(nint instance, [MarshalAs(UnmanagedType.I1)] bool enabled, float wind, float gravity);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_reset_physics(nint instance);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_command_dark_color(nint instance, uint command, out float r, out float g, out float b);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint seric_last_error();
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint seric_skeleton_create_demo();
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint seric_skeleton_load_srb(byte* data, nuint len);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint seric_skeleton_load_json(byte* data, nuint len);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_bone_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_animation_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_slot_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_texture_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_skin_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_skeleton_free(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint seric_instance_create(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_free(nint instance);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_skin(nint instance, nint skeleton, int skinIndex);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_skins(nint instance, nint skeleton, int* skinIndices, uint count);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_track(
+        nint instance, nint skeleton, uint trackIndex, int animIndex,
+        [MarshalAs(UnmanagedType.I1)] bool looping, float alpha, float mixDuration);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_update(nint instance, nint skeleton, float dt);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_build_render(nint instance, nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_instance_event_count(nint instance);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nuint seric_instance_event_name(nint instance, uint eventIndex, byte* buf, nuint bufLen);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern SericVertex* seric_instance_vertices(nint instance, out uint outCount);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint* seric_instance_indices(nint instance, out uint outCount);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern SericRenderCommand* seric_instance_commands(nint instance, out uint outCount);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_bone_world(nint instance, uint boneIndex, out SericBoneTransform transform);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_point_world(nint instance, nint skeleton, uint slotIndex, out float x, out float y, out float rotationDeg);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_bounding_box_hit_test(nint instance, nint skeleton, uint slotIndex, float wx, float wy);
+}

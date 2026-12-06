@@ -1,0 +1,17 @@
+{
+  "name": "seric-character",
+  "version": "0.0.1",
+  "package_version": 2,
+  "editor": ">=3.8.0 <3.9.0",
+  "main": "./main.cjs",
+  "panels": { "default": { "title": "Seric 部件预览", "type": "dockable", "main": "./parts.cjs", "icon": "./parts.svg",
+    "size": { "width": 560, "height": 520, "min-width": 340, "min-height": 300 } } },
+  "contributions": {
+    "scene": { "script": "./scene.cjs" },
+    "menu": [{ "path": "Seric", "label": "导入角色…", "message": "import-character" },
+      { "path": "Seric", "label": "导入含完整挂点层级的角色…", "message": "import-full" },
+      { "path": "Seric", "label": "部件预览", "message": "open-parts" }],
+    "messages": { "import-character": { "methods": ["importCharacter"] },
+      "import-full": { "methods": ["importFullCharacter"] }, "open-parts": { "methods": ["openParts"] } }
+  }
+}

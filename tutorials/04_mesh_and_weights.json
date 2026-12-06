@@ -1,0 +1,137 @@
+{
+  "pack_id": "seric.official.04_mesh_and_weights",
+  "name": "网格与权重",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch04_mesh_subdiv_and_weights",
+      "category": "四、网格与权重",
+      "difficulty": "intermediate",
+      "order": 40,
+      "icon": "mesh_grid",
+      "title": "第 4 课：编辑网格、细分反细分与刷权重",
+      "summary": "在没有预刷权重的丝带上编辑网格，手工分配根、中、梢三段并检查弯折。",
+      "sandbox": "skinning_practice",
+      "complete_cheer": "布料和柔体变形的要领你都摸到了，之后画飘带和裙摆会省力不少。",
+      "steps": [
+        {
+          "id": "s1_enter_mesh",
+          "title": "第一步：进入「编辑」模式",
+          "instruction": "按 M 键或点顶栏的「编辑」按钮。画布边缘会亮起青绿色边框，左侧和底部会自动换成编辑专用工具。",
+          "hint": "在这个模式下点画布只会操作网格顶点，不会误选到骨骼。",
+          "shortcut": "M",
+          "highlight_target": "mode_mesh",
+          "demo": "click_target",
+          "goal": {
+            "type": "switch_work_mode",
+            "mode": "mesh_edit"
+          },
+          "cheer": "进来了，现在整块画布都归你修网。"
+        },
+        {
+          "id": "s2_edit_mesh",
+          "title": "第二步：挪顶点，或者试试细分 / 反细分",
+          "instruction": "直接拖动画布上的任意顶点改改轮廓，或者点左侧工具条里的「细分」「反细分」「切刀」试试网格疏密变化。",
+          "hint": "在空白处拖框可以一次选多个顶点一起挪，按 Delete 可删掉多余顶点。",
+          "shortcut": "Ctrl+D",
+          "highlight_target": "viewport_canvas",
+          "demo": "mesh_edit",
+          "goal": {
+            "type": "mesh_modified"
+          },
+          "cheer": "网格疏密随手加减，形体一下就听话了。"
+        },
+        {
+          "id": "s3_hide_wireframe",
+          "title": "第三步：藏起网格线看看干净画面",
+          "instruction": "觉得网格线挡眼睛时，按 Shift+M 或点右上角叠加栏里的眼睛按钮，就能把线框和顶点先藏起来，再按一次恢复。",
+          "hint": "想连背景坐标网格一起隐藏的话，可以按 Shift+G。",
+          "shortcut": "Shift+M",
+          "highlight_target": "btn_wireframe",
+          "demo": "wireframe_toggle",
+          "goal": {
+            "type": "toggle_grid_or_wireframe"
+          },
+          "cheer": "眼前一下子清净了，检查画面变形有没有拉糊全靠这一招。"
+        },
+        {
+          "id": "s4_enter_weights",
+          "title": "第四步：切到「权重」模式",
+          "instruction": "按 W 键或点顶栏的「权重」按钮切入洋红边框的权重模式，画布上会显示不同骨骼影响范围的热力图。",
+          "hint": "按 D 点绑硬权重、V 选点、1-7/E 切换笔刷与橡皮擦，按 [ 和 ] 调整笔刷大小。",
+          "shortcut": "W",
+          "highlight_target": "mode_weight",
+          "demo": "click_target",
+          "goal": {
+            "type": "switch_work_mode",
+            "mode": "weight_paint"
+          },
+          "cheer": "热力图亮起来了，哪块肉归哪根骨头管清清楚楚。"
+        },
+        {
+          "id": "paint_mid",
+          "title": "选择中段影响骨骼",
+          "instruction": "在权重模式底部的骨骼下拉框选择 seg_2，保持目标网格为 soft_ribbon。",
+          "hint": "大纲选的是编辑对象，笔刷旁的下拉框指定这次把权重涂给谁。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "brush_bone",
+            "bone": "seg_2"
+          }
+        },
+        {
+          "id": "middle_weights",
+          "title": "为中段刷入权重",
+          "instruction": "按 3 选定值笔刷，将目标值设为约 0.7。沿中段上下两边的顶点涂抹，边刷边看当前骨骼的热力图。",
+          "hint": "初始网格随所属骨 seg_1 刚性移动。绘画时工具会建立顶点权重；笔刷半径决定覆盖区域，力度决定每笔接近目标值的速度。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "weight_painted"
+          }
+        },
+        {
+          "id": "paint_tip",
+          "title": "切换到末端骨骼",
+          "instruction": "在笔刷骨骼下拉框改选 seg_3。查看热力图如何切换到另一根骨。",
+          "hint": "同一顶点可以混合几根骨。根部留给 seg_1，中部交给 seg_2，自由端交给 seg_3。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "brush_bone",
+            "bone": "seg_3"
+          }
+        },
+        {
+          "id": "tip_weights",
+          "title": "固定梢端，保留关节过渡",
+          "instruction": "在最右一列顶点把 seg_3 权重刷到接近 1。在 seg_2 和 seg_3 交界处降低目标值，刷出一到两列渐变。",
+          "hint": "添加和擦减只改当前骨的份额。归一化会重新分配其他骨的份额，左右两侧顶点都要刷。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "weight_painted"
+          }
+        },
+        {
+          "id": "blend",
+          "title": "检查交界与笔刷",
+          "instruction": "按 4，用小半径平滑两节之间的过渡。用 1 增加当前骨的影响，用 2 擦减；用 6 拖线可以沿带身生成渐变。",
+          "hint": "保留未受其他骨影响的根部顶点。权重大幅跳变会有硬折角，过度平滑则会让固定端漂移。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "click_next"
+          }
+        },
+        {
+          "id": "inspect",
+          "title": "用实际弯折检查蒙皮",
+          "instruction": "按 Esc 离开权重模式。进入动画并播放 Wave，观察弯折处轮廓和左右边缘。暂停，回到权重模式修一小段再比较。",
+          "hint": "在自己的图片上，选中图像后按 M 进入编辑模式细分网格，关节前后各留几列顶点，再按同样顺序绘制。",
+          "highlight_target": "timeline_play",
+          "goal": {
+            "type": "toggle_playback"
+          }
+        }
+      ]
+    }
+  ]
+}

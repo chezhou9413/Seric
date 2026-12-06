@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using UnityEngine;
+
+[assembly: InternalsVisibleTo("Seric.Unity.Editor")]
+
+namespace Seric.Unity
+{
+    //为游戏逻辑提供动作、挂点、碰撞轮廓和物理控制。
+    public partial class SericSkeletonRenderer
+    {
+        private TextAsset _indexedSource;
+        private SericSkeletonInfo _legacyInfo;
+        public bool IsInitialized => _instance != IntPtr.Zero;
+        public bool Paused { get; set; }
+        public float PlaybackSpeed { get; set; } = 1f;
+        public event Action PoseUpdated;
+#if UNITY_EDITOR
+        [SerializeField, HideInInspector] internal int[] previewSlotRanges;
+        [NonSerialized] private int[] liveSlotRanges;
+        internal int[] SelectionRanges => IsInitialized ? liveSlotRanges : previewSlotRanges;
+        internal int SelectionRevision { get; private set; }
+#endif
+
+        //直接导入的 SRB 共享索引，旧式 .bytes 在第一次按名称查询时读取。
+        public SericSkeletonInfo Info
+        {
+            get
+            {
+                if (skeletonData != null) return skeletonData.Info;
+                if (srbAsset == null) return null;
+                if (_indexedSource != srbAsset)
+                {
+                    _legacyInfo = SericSkeletonInfo.Read(srbAsset.bytes);
+                    _indexedSource = srbAsset;
+                }
+                return _legacyInfo;
+            }
+        }
+
+        //只补全空槽，用户指定的材质继续由当前角色使用。
+        public void AssignDefaultMaterials()
+        {
+            if (!normalMaterial) normalMaterial = LoadMaterial("Normal");
+            if (!additiveMaterial) additiveMaterial = LoadMaterial("Additive");
+            if (!multiplyMaterial) multiplyMaterial = LoadMaterial("Multiply");
+            if (!screenMaterial) screenMaterial = LoadMaterial("Screen");
+        }
+
+        //读取运行时包随附的持久材质。
+        private static Material LoadMaterial(string name) =>
+            Resources.Load<Material>("Seric/" + name) ?? throw new InvalidOperationException("找不到 Seric 材质 " + name);
+
+        //为脚本创建的组件加载骨架和按页排列的纹理，立即更新已初始化实例的画面。
+        public void SetSkeleton(SericSkeletonAsset data, Texture2D[] pages)
+        {
+            if (!data) throw new ArgumentNullException(nameof(data));
+            skeletonData = data;
+            srbAsset = null;
+            atlasTextures = pages;
+            if (!_mesh) return;
+            ReleaseSkeleton();
+            _mesh.Clear();
+            LoadSkeleton();
+            EvaluateAt(0f);
+        }
+
+        //按动作名切换，名称不存在或角色尚未初始化时返回 false。
+        public bool PlayAnimation(string name, bool isLoop = true, float mixDuration = 0.2f, uint track = 0, float alpha = 1f)
+        {
+            int index = Info?.FindAnimation(name) ?? -1;
+            if (!IsInitialized || index < 0) return false;
+            PlayAnimation(index, isLoop, mixDuration, track, alpha);
+            return true;
+        }
+
+        //移除单条动画轨。
+        public void ClearTrack(uint track) => PlayAnimation(-1, false, 0f, track);
+
+        //按名称应用骨架中的皮肤。
+        public bool SetSkin(string name)
+        {
+            int index = Info?.FindSkin(name) ?? -1;
+            if (!IsInitialized || index < 0) return false;
+            SetSkin(index);
+            return true;
+        }
+
+        //依次叠加命名皮肤；任一名称不存在时保留整套当前装扮。
+        public bool TrySetSkins(params string[] names)
+        {
+            if (!IsInitialized || Info == null || names == null) return false;
+            var ids = new int[names.Length];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                ids[i] = Info.FindSkin(names[i]);
+                if (ids[i] < 0) return false;
+            }
+            SetSkins(ids);
+            return true;
+        }
+
+        //立即采样主轨至指定秒数并提交画面，跳转时不重发经过的事件。
+        public void EvaluateAt(float seconds)
+        {
+            if (!IsInitialized) return;
+            ApplyBoneControls();
+            SericNative.seric_instance_evaluate(_instance, _skeleton, Mathf.Max(0f, seconds));
+            SubmitPose();
+        }
+
+        //让网格与挂点观察到同一次原生求解。
+        private unsafe void SubmitPose()
+        {
+#if UNITY_EDITOR
+            int count = Info?.slots.Length ?? 0;
+            if (count > 0)
+            {
+                if (liveSlotRanges == null || liveSlotRanges.Length != count * 2) liveSlotRanges = new int[count * 2];
+                fixed (int* p = liveSlotRanges) SericNative.seric_instance_render_slot_ranges(_instance, _skeleton, p, (uint)count);
+            }
+            else SericNative.seric_instance_build_render(_instance, _skeleton);
+            ++SelectionRevision;
+#else
+            SericNative.seric_instance_build_render(_instance, _skeleton);
+#endif
+            RebuildMesh();
+            PoseUpdated?.Invoke();
+        }
+
+        //读取以角色为坐标系的骨骼仿射矩阵，平移已换算为 Unity 单位。
+        internal bool TryGetBoneMatrix(uint boneIndex, out Matrix4x4 matrix)
+        {
+            matrix = Matrix4x4.identity;
+            if (!IsInitialized || !SericNative.seric_instance_bone_world(_instance, boneIndex, out var b)) return false;
+            float ppu = Mathf.Max(1f, pixelsPerUnit);
+            matrix.m00 = b.a; matrix.m01 = b.b; matrix.m03 = b.tx / ppu;
+            matrix.m10 = b.c; matrix.m11 = b.d; matrix.m13 = b.ty / ppu;
+            return true;
+        }
+
+        //返回含翻转和斜切的精确世界矩阵，挂接物体可按需使用两个基向量。
+        public bool TryGetBoneWorldMatrix(uint boneIndex, out Matrix4x4 matrix)
+        {
+            if (!TryGetBoneMatrix(boneIndex, out matrix)) return false;
+            matrix = transform.localToWorldMatrix * matrix;
+            return true;
+        }
+
+        //游戏使用当前姿态，编辑器可直接查看已烘焙的首帧。
+        internal bool TryGetDisplayBoneMatrix(int index, out Matrix4x4 matrix)
+        {
+            if (IsInitialized) return TryGetBoneMatrix((uint)index, out matrix);
+#if UNITY_EDITOR
+            if (skeletonData && skeletonData.previewBones != null && index >= 0 && index < skeletonData.previewBones.Length)
+            {
+                matrix = skeletonData.previewBones[index];
+                return true;
+            }
+#endif
+            matrix = Matrix4x4.identity;
+            return false;
+        }
+
+        //把当前插槽的碰撞多边形写入可重复使用的列表，坐标已经转换到 Unity 世界空间。
+        public unsafe int GetBoundingBoxVertices(uint slotIndex, List<Vector3> points)
+        {
+            points.Clear();
+            if (!IsInitialized) return 0;
+            uint count = SericNative.seric_instance_bounding_box_vertices(_instance, _skeleton, slotIndex, null, 0);
+            if (count == 0) return 0;
+            int length = checked((int)count * 2);
+            if (_boxCoordinates.Length < length) Array.Resize(ref _boxCoordinates, length);
+            fixed (float* xy = _boxCoordinates)
+                count = SericNative.seric_instance_bounding_box_vertices(_instance, _skeleton, slotIndex, xy, count);
+            float ppu = Mathf.Max(1f, pixelsPerUnit);
+            for (int i = 0; i < count; i++)
+                points.Add(transform.TransformPoint(new Vector3(_boxCoordinates[2 * i] / ppu, _boxCoordinates[2 * i + 1] / ppu)));
+            return points.Count;
+        }
+        private float[] _boxCoordinates = Array.Empty<float>();
+
+        //清除瞬移或切换姿态前积累的物理惯性。
+        public void ResetPhysics() { if (IsInitialized) SericNative.seric_instance_reset_physics(_instance); }
+
+        //设置骨架物理约束的启用状态、风力偏移和重力比例。
+        public void SetPhysicsParameters(bool enabled, float windOffset, float gravityScale)
+        {
+            if (IsInitialized) SericNative.seric_instance_set_physics_params(_instance, enabled, windOffset, gravityScale);
+        }
+    }
+}

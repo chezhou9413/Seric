@@ -1,0 +1,14 @@
+{
+  "name": "@seric/cocos-runtime",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build-core.mjs", "check": "tsc --project tsconfig.json" },
+  "devDependencies": {
+    "@cocos/creator-types": "3.8.8",
+    "binaryen": "132.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.6.3"
+  },
+  "license": "MIT"
+}
