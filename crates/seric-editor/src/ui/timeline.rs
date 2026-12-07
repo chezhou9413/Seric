@@ -2,7 +2,6 @@
 
 use crate::app::{EditorMode, KeyChannels, PropertyTab, SericApp, TimelineScope};
 use crate::config::keymap::ShortcutAction;
-use crate::ui::curve_editor;
 use crate::ui::icons::{self, Icon};
 use crate::ui::shared_widgets::{
     self, ROLE_IK_CHAIN, ROLE_IK_TGT, ROLE_PHYS, record_drag_or_edit_undo,
@@ -21,7 +20,7 @@ use crate::ui::timeline_ops::{
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Vec2};
 use seric_core::Constraint;
 
-const CHANNEL_W: f32 = 152.0;
+const CHANNEL_W: f32 = 164.0;
 const RULER_H: f32 = 24.0;
 const ROW_H: f32 = 20.0;
 
@@ -86,14 +85,16 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     let cur_anim_idx = app.document.instance.current_animation;
     app.document.dopesheet.sync_view_bounds(cur_anim_idx, duration);
 
-    // 顶部控制条（动画切换 | Auto-Key 与 IK 链同步 | 播放传输 | 范围与脏帧 | 右侧帧号）
+    // 顶部控制条（左区：动画切换 / 播放传输 / 自动K帧与曲线；右区：当前时间与帧号，宽窄自适应零重叠）
     let pal = theme::palette();
     egui::Frame::new()
         .fill(pal.bg_subheader)
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.5;
+            let avail_w = ui.available_width();
+            let wide_bar = avail_w >= 680.0;
+            let draw_left_controls = |app: &mut SericApp, ui: &mut egui::Ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
                 ui.spacing_mut().button_padding = Vec2::new(5.0, 2.0);
 
                 // 动画快捷切换组
@@ -121,7 +122,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         .unwrap_or_else(|| lang.text("无动画", "No Animation").to_string());
 
                     egui::ComboBox::from_id_salt("timeline_anim_selector")
-                        .width(124.0)
+                        .width(118.0)
                         .selected_text(selected_text)
                         .show_ui(ui, |ui| {
                             for i in 0..anim_count {
@@ -163,97 +164,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
 
-                // 分通道自动关键帧录制圆点
-                let auto_tip = app.config.keymap.tooltip(
-                    lang.text(
-                        "自动关键帧（按通道精准写入）：开启后仅写入实际改动的通道，拖拽 IK 链骨时自动写目标骨位置",
-                        "Auto Keying (Per-Channel): keys only modified channels and redirects IK chain drags to target",
-                    ),
-                    ShortcutAction::ToggleAutoKey,
-                );
-                if svg_icons::svg_toggle_btn(
-                    ui,
-                    SvgIcon::Record,
-                    Vec2::new(24.0, 22.0),
-                    13.5,
-                    app.document.auto_key,
-                    theme::AUTO_KEY_RED,
-                    theme::palette().text_muted,
-                    &auto_tip,
-                )
-                .clicked()
-                {
-                    app.document.auto_key = !app.document.auto_key;
-                    app.status_message = if app.document.auto_key {
-                        lang.text("自动关键帧已开启（按通道写入）", "Auto-Key ON (Per-Channel)").to_string()
-                    } else {
-                        lang.text("自动关键帧已关闭（改动将标记为待 K 脏帧）", "Auto-Key OFF (Changes marked dirty)").to_string()
-                    };
-                }
-
-                // IK 目标写入时是否同步烘焙链骨旋转开关（SVG 图标）
-                if svg_icons::svg_toggle_btn(
-                    ui,
-                    SvgIcon::Ik,
-                    Vec2::new(24.0, 22.0),
-                    13.5,
-                    app.document.auto_key_bake_ik,
-                    theme::palette().accent_primary,
-                    theme::palette().text_muted,
-                    lang.text(
-                        "IK+链：关闭时自动K帧仅写目标骨位移（推荐）；开启时同步写入 IK 链骨旋转",
-                        "IK+Chain: OFF keys IK target only; ON also bakes solved IK chain rotations",
-                    ),
-                )
-                .clicked()
-                {
-                    app.document.auto_key_bake_ik = !app.document.auto_key_bake_ik;
-                }
-
-                // 摄影表轨道展示范围切换（全部有帧 / 仅选中及关联，SVG 图标）
-                let is_all = app.document.timeline_scope == TimelineScope::AllKeyed;
-                if svg_icons::svg_toggle_btn(
-                    ui,
-                    if is_all { SvgIcon::ListAll } else { SvgIcon::Filter },
-                    Vec2::new(24.0, 22.0),
-                    13.5,
-                    is_all,
-                    theme::palette().accent_primary,
-                    theme::palette().text_muted,
-                    lang.text(
-                        "切换摄影表范围：全部有关键帧轨道 / 仅当前选中及关联 IK、物理轨道",
-                        "Toggle Dope Sheet scope: All Keyed Tracks / Selected & Related Only",
-                    ),
-                )
-                .clicked()
-                {
-                    app.document.timeline_scope = if is_all {
-                        TimelineScope::SelectedAndRelated
-                    } else {
-                        TimelineScope::AllKeyed
-                    };
-                }
-
-                // 未写入脏帧快捷提交按钮
-                if !app.document.dirty_bones.is_empty()
-                    && svg_icons::svg_chip_btn(
-                        ui,
-                        SvgIcon::Check,
-                        Color32::WHITE,
-                        &format!("{}", app.document.dirty_bones.len()),
-                        true,
-                        theme::AUTO_KEY_RED,
-                        lang.text(
-                            "提交全部未 K 帧手动改动到当前时间",
-                            "Commit all unsaved manual bone edits at current time",
-                        ),
-                    )
-                    .clicked()
-                {
-                    app.commit_dirty_keyframes();
-                }
-
-                ui.separator();
+                // 播放传输与倍速
                 let start_tip = app.config.keymap.tooltip(lang.text("回到起点", "Jump to Start"), ShortcutAction::JumpStart);
                 if svg_icons::svg_toggle_btn(
                     ui,
@@ -320,66 +231,206 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 {
                     app.document.instance.looping = !app.document.instance.looping;
                 }
+                let spd = app.document.dopesheet.playback_speed;
+                egui::ComboBox::from_id_salt("timeline_playback_speed")
+                    .width(48.0)
+                    .selected_text(egui::RichText::new(format!("{spd:.2}x").replace(".00", "")).size(10.5))
+                    .show_ui(ui, |ui| {
+                        for v in [0.25_f32, 0.5, 1.0, 1.5, 2.0] {
+                            let lbl = format!("{v}x");
+                            if ui.selectable_label((spd - v).abs() < 1e-3, lbl).clicked() {
+                                app.document.dopesheet.playback_speed = v;
+                            }
+                        }
+                    });
 
-                curve_editor::show_timeline_extra_controls(app, ui);
-
-                // 音频参考轨道导入、节拍吸附与绘制顺序一键打帧
                 ui.separator();
-                let audio_resp = ui
-                    .small_button(lang.text("+ 音频", "+ Audio"))
-                    .on_hover_text(lang.text("导入本地 WAV 音频并在时间轴显示波形与节拍线", "Import WAV audio waveform for lip-sync & beat timing"));
-                app.record_tutorial_target("btn_add_audio", audio_resp.rect);
-                if audio_resp.clicked() {
-                    app.import_audio_clip_dialog();
+
+                // 分通道自动关键帧录制、IK 链同步、轨道范围与曲线窗口
+                let auto_tip = app.config.keymap.tooltip(
+                    lang.text(
+                        "自动关键帧（按通道精准写入）：开启后仅写入实际改动的通道，拖拽 IK 链骨时自动写目标骨位置",
+                        "Auto Keying (Per-Channel): keys only modified channels and redirects IK chain drags to target",
+                    ),
+                    ShortcutAction::ToggleAutoKey,
+                );
+                if svg_icons::svg_toggle_btn(
+                    ui,
+                    SvgIcon::Record,
+                    Vec2::new(24.0, 22.0),
+                    13.5,
+                    app.document.auto_key,
+                    theme::AUTO_KEY_RED,
+                    theme::palette().text_muted,
+                    &auto_tip,
+                )
+                .clicked()
+                {
+                    app.document.auto_key = !app.document.auto_key;
+                    app.status_message = if app.document.auto_key {
+                        lang.text("自动关键帧已开启（按通道写入）", "Auto-Key ON (Per-Channel)").to_string()
+                    } else {
+                        lang.text("自动关键帧已关闭（改动将标记为待 K 脏帧）", "Auto-Key OFF (Changes marked dirty)").to_string()
+                    };
                 }
-                if !app.document.skeleton.audio_tracks.is_empty() {
-                    if ui
-                        .selectable_label(app.audio.show_beats, lang.text("节拍线", "Beats"))
-                        .on_hover_text(lang.text("在时间轴显示 BPM 节拍参考线", "Show BPM beat grid"))
-                        .clicked()
-                    {
-                        app.audio.show_beats = !app.audio.show_beats;
-                    }
-                    if ui
-                        .selectable_label(app.audio.beat_snap, lang.text("对拍吸附", "Snap"))
-                        .on_hover_text(lang.text("拖动播放头时自动吸附到半拍节拍点", "Snap playhead to half-beat grid"))
-                        .clicked()
-                    {
-                        app.audio.beat_snap = !app.audio.beat_snap;
-                    }
+                if svg_icons::svg_toggle_btn(
+                    ui,
+                    SvgIcon::Ik,
+                    Vec2::new(24.0, 22.0),
+                    13.5,
+                    app.document.auto_key_bake_ik,
+                    theme::palette().accent_primary,
+                    theme::palette().text_muted,
+                    lang.text(
+                        "IK+链：关闭时自动K帧仅写目标骨位移（推荐）；开启时同步写入 IK 链骨旋转",
+                        "IK+Chain: OFF keys IK target only; ON also bakes solved IK chain rotations",
+                    ),
+                )
+                .clicked()
+                {
+                    app.document.auto_key_bake_ik = !app.document.auto_key_bake_ik;
                 }
-                if ui
-                    .small_button(lang.text("◆ 顺序帧", "◆ Order"))
-                    .on_hover_text(lang.text("在当前时间写入插槽绘制顺序关键帧", "Key current draw order at playhead"))
+                let is_all = app.document.timeline_scope == TimelineScope::AllKeyed;
+                if svg_icons::svg_toggle_btn(
+                    ui,
+                    if is_all { SvgIcon::ListAll } else { SvgIcon::Filter },
+                    Vec2::new(24.0, 22.0),
+                    13.5,
+                    is_all,
+                    theme::palette().accent_primary,
+                    theme::palette().text_muted,
+                    lang.text(
+                        "切换摄影表范围：全部有关键帧轨道 / 仅当前选中及关联 IK、物理轨道",
+                        "Toggle Dope Sheet scope: All Keyed Tracks / Selected & Related Only",
+                    ),
+                )
+                .clicked()
+                {
+                    app.document.timeline_scope = if is_all {
+                        TimelineScope::SelectedAndRelated
+                    } else {
+                        TimelineScope::AllKeyed
+                    };
+                }
+                if !app.document.dirty_bones.is_empty()
+                    && svg_icons::svg_chip_btn(
+                        ui,
+                        SvgIcon::Check,
+                        Color32::WHITE,
+                        &format!("{}", app.document.dirty_bones.len()),
+                        true,
+                        theme::AUTO_KEY_RED,
+                        lang.text(
+                            "提交全部未 K 帧手动改动到当前时间",
+                            "Commit all unsaved manual bone edits at current time",
+                        ),
+                    )
                     .clicked()
                 {
-                    app.key_current_draw_order();
+                    app.commit_dirty_keyframes();
                 }
+                let curve_open = app.document.curve_editor.open_window;
+                let graph_tip = app.config.keymap.tooltip(
+                    lang.text("弹出 / 关闭曲线编辑器窗口", "Toggle Curve Editor Window"),
+                    ShortcutAction::ToggleGraphEditor,
+                );
+                if svg_icons::svg_toggle_btn(
+                    ui,
+                    SvgIcon::Curve,
+                    Vec2::new(24.0, 22.0),
+                    14.0,
+                    curve_open,
+                    theme::palette().accent_primary,
+                    theme::palette().accent_warm,
+                    &graph_tip,
+                )
+                .clicked()
+                {
+                    app.toggle_curve_window();
+                }
+            };
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let fps = app.config.default_fps.max(1) as f32;
-                    let cur_frame = (app.document.instance.time * fps).round() as u32;
-                    let end_frame = (duration * fps).round().max(1.0) as u32;
-                    ui.label(
-                        egui::RichText::new(format!("/ {:.2}s ({end_frame}f)", duration))
-                            .size(11.5)
-                            .color(pal.text_muted),
-                    );
-                    egui::Frame::new()
-                        .fill(pal.bg_input)
-                        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{:.2}s  F{cur_frame}", app.document.instance.time))
-                                    .size(11.5)
-                                    .strong()
-                                    .color(theme::palette().accent_warm),
-                            );
-                        });
+            let draw_timecode = |app: &SericApp, ui: &mut egui::Ui| {
+                let fps = app.config.default_fps.max(1) as f32;
+                let cur_frame = (app.document.instance.time * fps).round() as u32;
+                let end_frame = (duration * fps).round().max(1.0) as u32;
+                egui::Frame::new()
+                    .fill(pal.bg_input)
+                    .stroke(Stroke::new(1.0_f32, pal.border_subtle))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{:.2}s  F{cur_frame}", app.document.instance.time))
+                                .size(11.0)
+                                .strong()
+                                .color(theme::palette().accent_warm),
+                        );
+                    });
+                ui.label(
+                    egui::RichText::new(format!("/ {:.2}s ({end_frame}f)", duration))
+                        .size(11.0)
+                        .color(pal.text_muted),
+                );
+            };
+
+            if wide_bar {
+                let right_w = 176.0_f32;
+                let row_h = 24.0_f32;
+                let (row_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::hover());
+                let left_rect = Rect::from_min_max(
+                    row_rect.min,
+                    Pos2::new((row_rect.right() - right_w - 6.0).max(row_rect.left() + 40.0), row_rect.bottom()),
+                );
+                let right_rect = Rect::from_min_max(
+                    Pos2::new(left_rect.right() + 6.0, row_rect.top()),
+                    row_rect.max,
+                );
+                let mut left_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("timeline_bar1_left")
+                        .max_rect(left_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                left_ui.set_clip_rect(left_rect);
+                draw_left_controls(app, &mut left_ui);
+
+                let mut right_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("timeline_bar1_right")
+                        .max_rect(right_rect)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                right_ui.set_clip_rect(right_rect);
+                right_ui.spacing_mut().item_spacing.x = 4.0;
+                let fps = app.config.default_fps.max(1) as f32;
+                let cur_frame = (app.document.instance.time * fps).round() as u32;
+                let end_frame = (duration * fps).round().max(1.0) as u32;
+                right_ui.label(
+                    egui::RichText::new(format!("/ {:.2}s ({end_frame}f)", duration))
+                        .size(11.0)
+                        .color(pal.text_muted),
+                );
+                egui::Frame::new()
+                    .fill(pal.bg_input)
+                    .stroke(Stroke::new(1.0_f32, pal.border_subtle))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(6, 2))
+                    .show(&mut right_ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{:.2}s  F{cur_frame}", app.document.instance.time))
+                                .size(11.0)
+                                .strong()
+                                .color(theme::palette().accent_warm),
+                        );
+                    });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    draw_left_controls(app, ui);
+                    ui.separator();
+                    draw_timecode(app, ui);
                 });
-            });
+            }
         });
 
     // 摄影表扩展工具条（倍速 | 帧/秒与帧吸附 | 预览循环区间 | 多帧批量操作与循环偏移 | 横向缩放）
@@ -492,20 +543,20 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         .unwrap_or((120.0, 0.0));
     let fps = app.config.default_fps.max(1);
 
-    // 标尺区支持 Ctrl+滚轮横向缩放，否则滚轮单帧步进
+    // 标尺区支持 Alt+滚轮 / Ctrl+滚轮 横向缩放、Shift+滚轮平移，否则滚轮单帧步进
     handle_timeline_wheel(app, ui, &ruler_resp, track_left, track_w, duration, true);
 
-    // 选区缩放柄命中（标尺底边左右边界手柄）
+    // 选区缩放柄命中（严格限定在标尺底边 10px 缩放手柄条上，避免日常移动鼠标误显示双向箭头）
     let scale_span = app.document.dopesheet.selected_time_span();
     let hovered_scale_edge = ruler_resp.hover_pos().and_then(|pos| {
         let (t0, t1) = scale_span?;
         let x0 = app.document.dopesheet.time_to_x(t0, track_left, track_w);
         let x1 = app.document.dopesheet.time_to_x(t1, track_left, track_w);
-        if (pos.y - ruler_rect.bottom()).abs() <= 11.0 || ruler_rect.contains(pos) {
-            if (pos.x - x1).abs() <= 8.0 {
+        if pos.y >= ruler_rect.bottom() - 10.0 && pos.y <= ruler_rect.bottom() + 2.0 {
+            if (pos.x - x1).abs() <= 7.0 {
                 return Some((false, t0, t1));
             }
-            if (pos.x - x0).abs() <= 8.0 {
+            if (pos.x - x0).abs() <= 7.0 {
                 return Some((true, t1, t0));
             }
         }
@@ -563,9 +614,12 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
 
     paint_ruler_bar(app, ui, ruler_bar_rect, ruler_rect, duration);
 
-    // 可滚动多行摄影表区域
+    // 可滚动多行摄影表区域（放大状态底部预留 10px 横向视野条）
+    let is_zoomed = (app.document.dopesheet.view_t_max - app.document.dopesheet.view_t_min)
+        < duration - 1e-3;
+    let pan_bar_reserve = if is_zoomed { 12.0 } else { 0.0 };
     let rows = build_dopesheet_rows(app);
-    let avail_h = ui.available_height().max(60.0);
+    let avail_h = (ui.available_height() - pan_bar_reserve).max(48.0);
     let content_h = (rows.len() as f32 * ROW_H).max(avail_h);
     let mut clicked_bone: Option<(usize, bool)> = None;
     let mut clicked_slot: Option<usize> = None;
@@ -581,9 +635,15 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut body_track_left_saved = track_left;
     let mut body_track_w_saved = track_w;
 
+    // 按住 Alt / Ctrl / Shift 滚轮缩放或平移时间轴时暂停纵向滚动，防止滚轮被 ScrollArea 抢走
+    let wheel_mod_held = ui.input(|i| {
+        i.modifiers.alt || i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift
+    });
     egui::ScrollArea::vertical()
         .id_salt("timeline_dopesheet_scroll")
+        .max_height(avail_h)
         .auto_shrink([false, false])
+        .enable_scrolling(!wheel_mod_held)
         .show(ui, |ui| {
             let (body_rect, body_resp) =
                 ui.allocate_exact_size(Vec2::new(total_w, content_h), Sense::click_and_drag());
@@ -596,7 +656,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
             body_track_left_saved = body_track_left;
             body_track_w_saved = body_track_w;
 
-            // Ctrl+滚轮缩放时间轴；内容未超出视窗时普通滚轮单帧步进
+            // Alt+滚轮 / Ctrl+滚轮缩放时间轴，Shift+滚轮平移；未溢出时普通滚轮单帧步进
             handle_timeline_wheel(
                 app,
                 ui,
@@ -607,7 +667,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 content_h <= avail_h + 1.0,
             );
 
-            // 悬停关键帧菱形或拖拽重定时显示水平拖动光标
+            // 悬停关键帧菱形显示手型指针、拖拽关键帧或视野显示抓取指针，不再误显示水平双向缩放箭头
             let hover_hit = body_resp.hover_pos().and_then(|pos| {
                 if pos.x < body_track_left {
                     return None;
@@ -627,15 +687,15 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 )?;
                 Some((target, t))
             });
-            if hover_hit.is_some()
-                || matches!(
-                    app.document.dopesheet.drag,
-                    DopeDragMode::MoveSelected { .. } | DopeDragMode::ScaleSelected { .. }
-                )
-            {
+            if matches!(app.document.dopesheet.drag, DopeDragMode::ScaleSelected { .. }) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            } else if matches!(app.document.dopesheet.drag, DopeDragMode::PanView { .. }) {
+            } else if matches!(
+                app.document.dopesheet.drag,
+                DopeDragMode::MoveSelected { .. } | DopeDragMode::PanView { .. }
+            ) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if hover_hit.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
 
             // 中键拖拽主体平移时间视野
@@ -907,6 +967,11 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
             }
         });
 
+    // 时间轴处于放大状态时，底部显示紧凑横向视野滑条，可直接拖拽平移或双击全览
+    if is_zoomed {
+        show_zoom_pan_strip(app, ui, total_w, duration);
+    }
+
     // 统一驱动持续拖拽与释放收尾（覆盖标尺刷写、视野平移、框选、批量平移与边缘缩放）
     let any_down = ui.input(|i| i.pointer.primary_down() || i.pointer.middle_down());
     let cur_ptr = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
@@ -1082,7 +1147,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     }
 }
 
-// 摄影表二排紧凑工具条（倍速、帧/秒切换、帧吸附、预览循环区间、多帧复制粘贴删除偏移、横向缩放）
+// 摄影表二排紧凑工具条（帧/秒与吸附 | 预览区间 | 关键帧操作 | 音频与工具菜单 | 横向缩放，纯流式换行零重叠）
 fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32) {
     let lang = app.config.language;
     let pal = theme::palette();
@@ -1094,25 +1159,11 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
     egui::Frame::new()
         .fill(pal.bg_panel)
         .stroke(Stroke::new(1.0_f32, pal.border_dark))
-        .inner_margin(Margin::symmetric(8, 2))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.spacing_mut().button_padding = Vec2::new(5.0, 1.5);
-
-                // 播放倍速选择器
-                let spd = app.document.dopesheet.playback_speed;
-                egui::ComboBox::from_id_salt("timeline_playback_speed")
-                    .width(52.0)
-                    .selected_text(egui::RichText::new(format!("{spd:.2}x").replace(".00", "")).size(10.5))
-                    .show_ui(ui, |ui| {
-                        for v in [0.25_f32, 0.5, 1.0, 1.5, 2.0] {
-                            let lbl = format!("{v}x");
-                            if ui.selectable_label((spd - v).abs() < 1e-3, lbl).clicked() {
-                                app.document.dopesheet.playback_speed = v;
-                            }
-                        }
-                    });
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
+                ui.spacing_mut().button_padding = Vec2::new(6.0, 1.5);
 
                 // 帧号 / 秒标尺切换 + 整数帧吸附
                 if ui
@@ -1187,92 +1238,253 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                 }
 
                 ui.separator();
-                // 摄影表多帧批量操作
+                // 关键帧基础剪贴操作
                 if sel_cnt > 0 {
                     ui.label(
-                        egui::RichText::new(format!("{}{sel_cnt}", lang.text("选", "Sel ")))
+                        egui::RichText::new(format!("{}{sel_cnt}", lang.text("已选 ", "Sel ")))
                             .size(10.5)
                             .strong()
                             .color(Color32::from_rgb(108, 198, 255)),
                     );
                 }
                 if ui
-                    .add_enabled(sel_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("复制帧", "Copy")).size(10.5)).small())
+                    .add_enabled(sel_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("复制", "Copy")).size(10.5)).small())
                     .on_hover_text(lang.text("复制选中关键帧 (Ctrl+C)", "Copy selected keys (Ctrl+C)"))
                     .clicked()
                 {
                     dopesheet_copy(app);
                 }
                 if ui
-                    .add_enabled(clip_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("粘贴帧", "Paste")).size(10.5)).small())
+                    .add_enabled(clip_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("粘贴", "Paste")).size(10.5)).small())
                     .on_hover_text(lang.text("粘贴关键帧到播放头处 (Ctrl+V)", "Paste keys at playhead (Ctrl+V)"))
                     .clicked()
                 {
                     dopesheet_paste(app, duration);
                 }
                 if ui
-                    .add_enabled(sel_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("删帧", "Del")).size(10.5)).small())
+                    .add_enabled(sel_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("删除", "Del")).size(10.5)).small())
                     .on_hover_text(lang.text("删除选中关键帧 (Delete)", "Delete selected keys (Delete)"))
                     .clicked()
                 {
                     dopesheet_delete_selected(app);
                 }
-                // Spine 风格循环偏移（Offset）
+
+                ui.separator();
+                // 音频参考与次级动画工具下拉菜单（收拢低频操作，保持主工具条清爽不拥挤）
+                let audio_resp = ui
+                    .small_button(egui::RichText::new(lang.text("+ 音频", "+ Audio")).size(10.5))
+                    .on_hover_text(lang.text("导入本地 WAV 音频并在时间轴显示波形与节拍线", "Import WAV audio waveform for lip-sync & beat timing"));
+                app.record_tutorial_target("btn_add_audio", audio_resp.rect);
+                if audio_resp.clicked() {
+                    app.import_audio_clip_dialog();
+                }
+                if !app.document.skeleton.audio_tracks.is_empty() {
+                    if ui
+                        .selectable_label(app.audio.show_beats, egui::RichText::new(lang.text("节拍线", "Beats")).size(10.5))
+                        .on_hover_text(lang.text("在时间轴显示 BPM 节拍参考线", "Show BPM beat grid"))
+                        .clicked()
+                    {
+                        app.audio.show_beats = !app.audio.show_beats;
+                    }
+                    if ui
+                        .selectable_label(app.audio.beat_snap, egui::RichText::new(lang.text("对拍", "Beat Snap")).size(10.5))
+                        .on_hover_text(lang.text("拖动播放头时自动吸附到半拍节拍点", "Snap playhead to half-beat grid"))
+                        .clicked()
+                    {
+                        app.audio.beat_snap = !app.audio.beat_snap;
+                    }
+                }
+
                 let step_1f = 1.0 / fps as f32;
-                ui.menu_button(egui::RichText::new(lang.text("循环偏移 ▾", "Offset ▾")).size(10.5), |ui| {
-                    ui.label(
-                        egui::RichText::new(if sel_cnt > 0 {
-                            lang.text("作用于已选轨道（模时长循环）", "Affects selected tracks (wraps around)")
-                        } else {
-                            lang.text("作用于整段动画全部轨道", "Affects all tracks in animation")
-                        })
-                        .size(10.5)
-                        .color(pal.text_muted),
-                    );
+                ui.menu_button(egui::RichText::new(lang.text("工具 ▾", "Tools ▾")).size(10.5), |ui| {
+                    ui.set_min_width(196.0);
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::KeyAdd,
+                        pal.accent_warm,
+                        lang.text("写入绘制顺序关键帧", "Key Draw Order"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.key_current_draw_order();
+                        ui.close_menu();
+                    }
                     ui.separator();
-                    for (lbl, dt) in [
-                        (lang.text("左移 1 帧 (-1f)", "Shift -1 frame"), -step_1f),
-                        (lang.text("右移 1 帧 (+1f)", "Shift +1 frame"), step_1f),
-                        (lang.text("左移 3 帧 (-3f)", "Shift -3 frames"), -step_1f * 3.0),
-                        (lang.text("右移 3 帧 (+3f)", "Shift +3 frames"), step_1f * 3.0),
-                        (lang.text("左移 0.10s", "Shift -0.10s"), -0.10),
-                        (lang.text("右移 0.10s", "Shift +0.10s"), 0.10),
-                    ] {
-                        if ui.button(lbl).clicked() {
-                            dopesheet_offset_cycle(app, dt, duration);
-                            ui.close_menu();
+                    ui.menu_button(lang.text("循环偏移 (Offset)", "Cycle Offset"), |ui| {
+                        ui.label(
+                            egui::RichText::new(if sel_cnt > 0 {
+                                lang.text("作用于已选轨道（模时长循环）", "Affects selected tracks (wraps around)")
+                            } else {
+                                lang.text("作用于整段动画全部轨道", "Affects all tracks in animation")
+                            })
+                            .size(10.5)
+                            .color(pal.text_muted),
+                        );
+                        ui.separator();
+                        for (lbl, dt) in [
+                            (lang.text("左移 1 帧 (-1f)", "Shift -1 frame"), -step_1f),
+                            (lang.text("右移 1 帧 (+1f)", "Shift +1 frame"), step_1f),
+                            (lang.text("左移 3 帧 (-3f)", "Shift -3 frames"), -step_1f * 3.0),
+                            (lang.text("右移 3 帧 (+3f)", "Shift +3 frames"), step_1f * 3.0),
+                            (lang.text("左移 0.10s", "Shift -0.10s"), -0.10),
+                            (lang.text("右移 0.10s", "Shift +0.10s"), 0.10),
+                        ] {
+                            if ui.button(lbl).clicked() {
+                                dopesheet_offset_cycle(app, dt, duration);
+                                ui.close_menu();
+                            }
                         }
+                    });
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::SpeedFast,
+                        pal.accent_primary,
+                        lang.text("整段动画加速 ×0.8", "Scale Animation ×0.8"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.scale_active_animation_time(0.8);
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::SpeedSlow,
+                        pal.accent_primary,
+                        lang.text("整段动画放慢 ×1.25", "Scale Animation ×1.25"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.scale_active_animation_time(1.25);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::Copy,
+                        pal.text_primary,
+                        lang.text("复制当前骨骼姿态", "Copy Current Bone Pose"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        if let Some(&pose) = app.document.instance.local_poses.get(app.selection.selected_bone) {
+                            app.document.copied_pose = Some(pose);
+                            app.status_message = lang.text("已复制当前骨骼姿态", "Copied bone pose").to_string();
+                        }
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled_ui(app.document.copied_pose.is_some(), |ui| {
+                            svg_icons::svg_menu_item(
+                                ui,
+                                SvgIcon::Paste,
+                                pal.text_primary,
+                                lang.text("粘贴姿态为关键帧", "Paste Pose as Keyframe"),
+                                None,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        if let Some(pose) = app.document.copied_pose {
+                            app.push_history_snapshot();
+                            app.upsert_pose_keyframe(app.selection.selected_bone, pose);
+                            app.document.pending_manual_poses.remove(&app.selection.selected_bone);
+                            app.document.dirty_bones.remove(&app.selection.selected_bone);
+                            app.refresh_pose();
+                            app.status_message = lang.text("已在当前时间粘贴关键帧", "Pasted keyframe").to_string();
+                        }
+                        ui.close_menu();
                     }
                 });
 
-                // 右侧横向缩放控制
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let zoomed = (app.document.dopesheet.view_t_max - app.document.dopesheet.view_t_min)
-                        < duration - 1e-3;
-                    if ui
-                        .small_button("+")
-                        .on_hover_text(lang.text("放大时间轴局部细节（Ctrl+滚轮）", "Zoom in timeline (Ctrl+Wheel)"))
-                        .clicked()
-                    {
-                        app.document.dopesheet.zoom_around(cur_t, 0.72, duration);
-                    }
-                    if ui
-                        .selectable_label(zoomed, egui::RichText::new(lang.text("全览", "Fit")).size(10.5))
-                        .on_hover_text(lang.text("重置时间轴缩放显示完整时长", "Fit full animation duration"))
-                        .clicked()
-                    {
-                        app.document.dopesheet.fit_all(duration);
-                    }
-                    if ui
-                        .small_button("-")
-                        .on_hover_text(lang.text("缩小时间轴视野", "Zoom out timeline"))
-                        .clicked()
-                    {
-                        app.document.dopesheet.zoom_around(cur_t, 1.38, duration);
-                    }
-                });
+                ui.separator();
+                // 时间轴横向缩放组（内联流式排列，任何宽度下都不会与左侧按钮重叠）
+                let zoom_pct = app.document.dopesheet.zoom_percent(duration);
+                let zoomed = zoom_pct > 100;
+                if ui
+                    .small_button("-")
+                    .on_hover_text(lang.text("缩小时间轴视野（Alt+滚轮 / Ctrl+滚轮）", "Zoom out timeline (Alt+Wheel / Ctrl+Wheel)"))
+                    .clicked()
+                {
+                    app.document.dopesheet.zoom_around(cur_t, 1.38, duration);
+                }
+                let fit_txt = if zoomed {
+                    format!("{zoom_pct}%")
+                } else {
+                    lang.text("全览", "Fit").to_string()
+                };
+                if ui
+                    .selectable_label(zoomed, egui::RichText::new(fit_txt).size(10.5))
+                    .on_hover_text(lang.text(
+                        "点击复位全览（Alt+滚轮或 Ctrl+滚轮缩放，Shift+滚轮或中键平移）",
+                        "Click to fit full duration (Alt/Ctrl+Wheel zoom, Shift+Wheel or Middle-drag pan)",
+                    ))
+                    .clicked()
+                {
+                    app.document.dopesheet.fit_all(duration);
+                }
+                if ui
+                    .small_button("+")
+                    .on_hover_text(lang.text("放大时间轴局部细节（Alt+滚轮 / Ctrl+滚轮）", "Zoom in timeline (Alt+Wheel / Ctrl+Wheel)"))
+                    .clicked()
+                {
+                    app.document.dopesheet.zoom_around(cur_t, 0.72, duration);
+                }
             });
         });
+}
+
+// 放大状态下在时间轴底部绘制紧凑横向视野滑条，方便拖动浏览局部时间段
+fn show_zoom_pan_strip(app: &mut SericApp, ui: &mut egui::Ui, total_w: f32, duration: f32) {
+    let pal = theme::palette();
+    let (strip_rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, 10.0), Sense::click_and_drag());
+    let track_left = strip_rect.left() + CHANNEL_W;
+    let track_right = (strip_rect.right() - 14.0).max(track_left + 40.0);
+    let track_w = (track_right - track_left).max(1.0);
+    let rail = Rect::from_min_max(Pos2::new(track_left, strip_rect.top() + 1.0), Pos2::new(track_right, strip_rect.bottom() - 1.0));
+    let dur = duration.max(0.1);
+    let t0 = app.document.dopesheet.view_t_min;
+    let t1 = app.document.dopesheet.view_t_max;
+    let span = (t1 - t0).clamp(0.03, dur);
+
+    if resp.double_clicked() {
+        app.document.dopesheet.fit_all(dur);
+    } else if resp.dragged_by(egui::PointerButton::Primary) {
+        let dx = ui.input(|i| i.pointer.delta().x);
+        if dx.abs() > 0.01 {
+            app.document.dopesheet.pan_by_time((dx / track_w) * dur, dur);
+        }
+    } else if resp.clicked_by(egui::PointerButton::Primary)
+        && let Some(pos) = resp.interact_pointer_pos()
+        && pos.x >= track_left
+    {
+        let target_center = ((pos.x - track_left) / track_w).clamp(0.0, 1.0) * dur;
+        let lo = (target_center - span * 0.5).clamp(0.0, (dur - span).max(0.0));
+        app.document.dopesheet.view_t_min = lo;
+        app.document.dopesheet.view_t_max = (lo + span).min(dur);
+    }
+
+    let p = ui.painter_at(strip_rect);
+    p.rect_filled(strip_rect, 0.0, pal.bg_header);
+    p.rect_filled(rail, CornerRadius::same(3), pal.bg_input);
+    let x0 = rail.left() + (app.document.dopesheet.view_t_min / dur) * rail.width();
+    let x1 = rail.left() + (app.document.dopesheet.view_t_max / dur) * rail.width();
+    let thumb = Rect::from_min_max(
+        Pos2::new(x0, rail.top() + 1.0),
+        Pos2::new(x1.max(x0 + 18.0).min(rail.right()), rail.bottom() - 1.0),
+    );
+    let col = if resp.dragged() {
+        Color32::from_rgb(108, 198, 255)
+    } else if resp.hovered() {
+        pal.accent_primary
+    } else {
+        Color32::from_rgb(76, 134, 198)
+    };
+    p.rect_filled(thumb, CornerRadius::same(3), col);
 }
 
 fn snap_timeline_time(
@@ -1290,6 +1502,7 @@ fn snap_timeline_time(
     }
 }
 
+// 处理时间轴滚轮交互：Alt+滚轮 / Ctrl+滚轮缩放时间视野，Shift+滚轮或横向滚轮平移，普通滚轮单帧步进
 fn handle_timeline_wheel(
     app: &mut SericApp,
     ui: &egui::Ui,
@@ -1302,23 +1515,50 @@ fn handle_timeline_wheel(
     if !response.hovered() {
         return;
     }
-    let (scroll_y, ctrl, hover_pos) = ui.input(|i| {
+    let (scroll_y, raw_y, scroll_x, zoom_d, alt, ctrl, shift, hover_pos) = ui.input(|i| {
         (
             i.smooth_scroll_delta.y,
+            i.raw_scroll_delta.y,
+            i.smooth_scroll_delta.x,
+            i.zoom_delta(),
+            i.modifiers.alt,
             i.modifiers.ctrl || i.modifiers.command,
+            i.modifiers.shift,
             i.pointer.hover_pos(),
         )
     });
-    if scroll_y.abs() <= 1.0 {
+    let anchor_t = hover_pos
+        .filter(|p| p.x >= track_left)
+        .map(|p| app.document.dopesheet.x_to_time(p.x, track_left, track_w, duration))
+        .unwrap_or(app.document.instance.time);
+
+    if (zoom_d - 1.0).abs() > 1e-3 {
+        let factor = (1.0 / zoom_d).clamp(0.55, 1.85);
+        app.document.dopesheet.zoom_around(anchor_t, factor, duration);
         return;
     }
-    if ctrl {
-        let anchor_t = hover_pos
-            .map(|p| app.document.dopesheet.x_to_time(p.x, track_left, track_w, duration))
-            .unwrap_or(app.document.instance.time);
-        let factor = (1.0 - scroll_y * 0.0022).clamp(0.70, 1.40);
+
+    let dy = if scroll_y.abs() > 0.1 { scroll_y } else { raw_y };
+    if (alt || ctrl) && dy.abs() > 0.1 {
+        let factor = (-dy * 0.0035).exp().clamp(0.65, 1.55);
         app.document.dopesheet.zoom_around(anchor_t, factor, duration);
-    } else if allow_step && scroll_y.abs() > 2.0 {
+        return;
+    }
+
+    let span = (app.document.dopesheet.view_t_max - app.document.dopesheet.view_t_min).max(1e-4);
+    let is_zoomed = span < duration - 1e-3;
+    if is_zoomed && shift && dy.abs() > 0.1 {
+        let dt = -(dy / track_w.max(120.0)) * span * 2.2;
+        app.document.dopesheet.pan_by_time(dt, duration);
+        return;
+    }
+    if is_zoomed && scroll_x.abs() > 0.5 {
+        let dt = -(scroll_x / track_w.max(120.0)) * span * 1.5;
+        app.document.dopesheet.pan_by_time(dt, duration);
+        return;
+    }
+
+    if allow_step && !alt && !ctrl && !shift && scroll_y.abs() > 2.0 {
         let step = 1.0 / app.config.default_fps.max(1) as f32;
         let delta = if scroll_y > 0.0 { -step } else { step };
         let next_t = (app.document.instance.time + delta).clamp(0.0, duration);
@@ -1570,7 +1810,8 @@ fn paint_ruler_bar(
             .map(|b| b.name.clone())
             .unwrap_or_else(|| lang.text("无骨骼", "No Bone").to_string())
     };
-    painter.text(
+    let left_clip = Rect::from_min_max(bar_rect.min, Pos2::new((track_left - 4.0).max(bar_rect.left()), bar_rect.bottom()));
+    ui.painter_at(left_clip).text(
         Pos2::new(bar_rect.left() + 8.0, bar_rect.center().y),
         egui::Align2::LEFT_CENTER,
         sel_title,
@@ -1579,6 +1820,16 @@ fn paint_ruler_bar(
     );
 
     let ruler_painter = ui.painter_at(ruler_rect);
+
+    // 预计算蓝色播放头胶囊区域（贴边限幅，避免 0.00s 时被左边界截断，同时用于避让刻度文字防重叠）
+    let head_x = dope.time_to_x(app.document.instance.time.clamp(0.0, duration), track_left, track_w);
+    let head_visible = head_x >= ruler_rect.left() - 22.0 && head_x <= ruler_rect.right() + 22.0;
+    let badge_rect = if head_visible {
+        let badge_cx = head_x.clamp(ruler_rect.left() + 21.0, (ruler_rect.right() - 21.0).max(ruler_rect.left() + 21.0));
+        Some(Rect::from_center_size(Pos2::new(badge_cx, ruler_rect.center().y), Vec2::new(42.0, 17.0)))
+    } else {
+        None
+    };
 
     // 局部预览循环区间高亮带
     if let Some((in_t, out_t)) = dope.preview_range {
@@ -1602,13 +1853,20 @@ fn paint_ruler_bar(
             [Pos2::new(x, ruler_rect.bottom() - 6.0), Pos2::new(x, ruler_rect.bottom())],
             Stroke::new(1.0_f32, theme::palette().border_subtle),
         );
-        ruler_painter.text(
-            Pos2::new(x + 3.0, ruler_rect.top() + 3.0),
-            egui::Align2::LEFT_TOP,
-            label,
-            egui::FontId::proportional(10.2),
-            theme::palette().text_muted,
-        );
+        let label_x = x + 3.0;
+        let label_est_w = label.len() as f32 * 6.2;
+        let collides_badge = badge_rect.is_some_and(|b| {
+            label_x < b.right() + 3.0 && (label_x + label_est_w) > b.left() - 3.0
+        });
+        if !collides_badge && label_x + label_est_w <= ruler_rect.right() - 2.0 {
+            ruler_painter.text(
+                Pos2::new(label_x, ruler_rect.top() + 3.0),
+                egui::Align2::LEFT_TOP,
+                label,
+                egui::FontId::proportional(10.2),
+                theme::palette().text_muted,
+            );
+        }
     }
 
     // 标尺上的动画事件旗帜
@@ -1622,13 +1880,16 @@ fn paint_ruler_bar(
             }
             let flag_rect = Rect::from_min_size(Pos2::new(x - 5.0, ruler_rect.top() + 3.0), Vec2::splat(14.0));
             icons::paint_icon(&ruler_painter, flag_rect, Icon::EventFlag, theme::palette().accent_warm);
-            ruler_painter.text(
-                Pos2::new(x + 9.0, ruler_rect.top() + 4.0),
-                egui::Align2::LEFT_TOP,
-                &ev.name,
-                egui::FontId::proportional(10.0),
-                theme::palette().accent_warm,
-            );
+            let txt_x = x + 9.0;
+            if badge_rect.is_none_or(|b| txt_x > b.right() + 3.0 || txt_x + 44.0 < b.left()) {
+                ruler_painter.text(
+                    Pos2::new(txt_x, ruler_rect.top() + 4.0),
+                    egui::Align2::LEFT_TOP,
+                    &ev.name,
+                    egui::FontId::proportional(10.0),
+                    theme::palette().accent_warm,
+                );
+            }
         }
     }
 
@@ -1652,17 +1913,12 @@ fn paint_ruler_bar(
     }
 
     // 蓝色胶囊播放头
-    let head_x = dope.time_to_x(app.document.instance.time.clamp(0.0, duration), track_left, track_w);
-    if head_x >= ruler_rect.left() - 22.0 && head_x <= ruler_rect.right() + 22.0 {
+    if let Some(badge) = badge_rect {
         let badge_txt = if dope.show_frames {
             format!("{}f", (app.document.instance.time * fps as f32).round() as i32)
         } else {
             format!("{:.2}", app.document.instance.time)
         };
-        let badge = Rect::from_center_size(
-            Pos2::new(head_x, ruler_rect.center().y),
-            Vec2::new(42.0, 17.0),
-        );
         ruler_painter.rect_filled(badge, CornerRadius::same(3), theme::palette().accent_primary);
         ruler_painter.text(
             badge.center(),
@@ -1763,6 +2019,14 @@ fn paint_dopesheet_body(
         }
     }
 
+    // 左侧轨道名严格裁剪在 CHANNEL_W 内，防止长名称越界重叠右侧关键帧菱形
+    let label_clip = Rect::from_min_max(
+        body_rect.min,
+        Pos2::new((track_left - 4.0).max(body_rect.left()), body_rect.bottom()),
+    )
+    .intersect(ui.clip_rect());
+    let label_painter = ui.painter_at(label_clip);
+
     // 仅绘制落入当前滚动可视区的摄影表行，740 骨全轨展开模式同样保持 O(可视行数) 开销
     let clip = ui.clip_rect();
     let first_row = ((clip.top() - body_rect.top()) / ROW_H).floor().max(0.0) as usize;
@@ -1795,7 +2059,7 @@ fn paint_dopesheet_body(
                     0.0,
                     pal.bg_subheader,
                 );
-                painter.text(
+                label_painter.text(
                     Pos2::new(body_rect.left() + 8.0, y_mid),
                     egui::Align2::LEFT_CENTER,
                     lang.text("◆ 总览 Summary", "◆ Summary"),
@@ -1833,7 +2097,7 @@ fn paint_dopesheet_body(
                 } else {
                     *tag_col
                 };
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, dot_c);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, dot_c);
                 let name = app
                     .document.skeleton
                     .bones
@@ -1845,7 +2109,7 @@ fn paint_dopesheet_body(
                 } else {
                     format!("{name} {tag}")
                 };
-                painter.text(
+                label_painter.text(
                     Pos2::new(body_rect.left() + 18.0, y_mid),
                     egui::Align2::LEFT_CENTER,
                     label,
@@ -1871,8 +2135,8 @@ fn paint_dopesheet_body(
                 } else {
                     *dot_col
                 };
-                painter.circle_filled(Pos2::new(body_rect.left() + 20.0, y_mid), 2.8, c);
-                painter.text(
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 20.0, y_mid), 2.8, c);
+                label_painter.text(
                     Pos2::new(body_rect.left() + 28.0, y_mid),
                     egui::Align2::LEFT_CENTER,
                     *label,
@@ -1888,8 +2152,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::IkTrack { constraint_idx, label } => {
                 let col = Color32::from_rgb(76, 224, 198);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::IkTrack { constraint_idx: *constraint_idx };
                     let times = collect_target_times(a, target);
@@ -1898,8 +2162,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::TransformTrack { constraint_idx, label } => {
                 let col = theme::palette().accent_warm;
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::TransformTrack { constraint_idx: *constraint_idx };
                     let times = collect_target_times(a, target);
@@ -1908,8 +2172,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::PathTrack { constraint_idx, label } => {
                 let col = Color32::from_rgb(196, 152, 255);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::PathTrack { constraint_idx: *constraint_idx };
                     let times = collect_target_times(a, target);
@@ -1918,8 +2182,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::PhysicsTrack { constraint_idx, label } => {
                 let col = Color32::from_rgb(106, 178, 255);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::PhysicsTrack { constraint_idx: *constraint_idx };
                     let times = collect_target_times(a, target);
@@ -1928,8 +2192,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::SlotColor { slot_idx, label } => {
                 let col = Color32::from_rgb(245, 162, 112);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::SlotColor { slot_idx: *slot_idx };
                     let times = collect_target_times(a, target);
@@ -1938,8 +2202,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::SlotVisible { slot_idx, label } => {
                 let col = Color32::from_rgb(138, 210, 152);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::SlotVisible { slot_idx: *slot_idx };
                     let times = collect_target_times(a, target);
@@ -1948,8 +2212,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::SlotAttachment { slot_idx, label } => {
                 let col = Color32::from_rgb(236, 198, 96);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::SlotAttachment { slot_idx: *slot_idx };
                     let times = collect_target_times(a, target);
@@ -1958,8 +2222,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::DeformTrack { slot_idx, label } => {
                 let col = Color32::from_rgb(92, 224, 212);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
                     let target = DopeKeyTarget::DeformTrack { slot_idx: *slot_idx };
                     let times = collect_target_times(a, target);
@@ -1968,8 +2232,8 @@ fn paint_dopesheet_body(
             }
             DopeRow::DrawOrder => {
                 let col = Color32::from_rgb(218, 138, 255);
-                painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(
+                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
+                label_painter.text(
                     Pos2::new(body_rect.left() + 18.0, y_mid),
                     egui::Align2::LEFT_CENTER,
                     lang.text("[绘制顺序] DrawOrder", "[DrawOrder]"),
@@ -1988,7 +2252,7 @@ fn paint_dopesheet_body(
                     } else {
                         Color32::from_rgb(104, 222, 168)
                     };
-                    painter.text(
+                    label_painter.text(
                         Pos2::new(body_rect.left() + 10.0, y_mid),
                         egui::Align2::LEFT_CENTER,
                         label,

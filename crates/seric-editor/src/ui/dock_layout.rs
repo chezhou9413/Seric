@@ -311,13 +311,24 @@ fn render_pane_header(
         Stroke::new(1.0_f32, pal.border_dark),
     );
 
+    let inner_rect = rect.shrink2(Vec2::new(4.0, 1.0));
+    let right_w = if tabs.len() > 1 { 92.0 } else { 70.0 };
+    let left_rect = Rect::from_min_max(
+        inner_rect.min,
+        Pos2::new((inner_rect.right() - right_w - 4.0).max(inner_rect.left() + 24.0), inner_rect.bottom()),
+    );
+    let right_rect = Rect::from_min_max(
+        Pos2::new(left_rect.right() + 4.0, inner_rect.top()),
+        inner_rect.max,
+    );
+
     let mut hdr_ui = ui.new_child(
         egui::UiBuilder::new()
-            .id_salt(("seric_dock_pane_hdr", pane_id))
-            .max_rect(rect.shrink2(Vec2::new(4.0, 1.0)))
+            .id_salt(("seric_dock_pane_hdr_l", pane_id))
+            .max_rect(left_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    hdr_ui.set_clip_rect(rect);
+    hdr_ui.set_clip_rect(left_rect);
     hdr_ui.spacing_mut().item_spacing.x = 3.0;
     hdr_ui.spacing_mut().button_padding = Vec2::new(4.0, 1.0);
 
@@ -327,7 +338,7 @@ fn render_pane_header(
         let fill = if is_act { pal.bg_panel } else { Color32::TRANSPARENT };
         let fg = if is_act { pal.text_primary } else { pal.text_muted };
         let label = kind.label(lang);
-        let btn_w = (label.chars().count() as f32 * 10.5 + 24.0).clamp(48.0, 108.0);
+        let btn_w = (label.chars().count() as f32 * 12.0 + 26.0).clamp(54.0, 124.0);
         let (tab_rect, resp) = hdr_ui.allocate_exact_size(Vec2::new(btn_w, rect.height() - 4.0), Sense::click_and_drag());
         hdr_ui.painter().rect_filled(tab_rect, CornerRadius::same(4), fill);
         if is_act {
@@ -395,42 +406,48 @@ fn render_pane_header(
         }
     });
 
-    // 右侧：拆分出页签 / 左右分栏 / 上下分栏 / 关闭区域
+    // 右侧独立裁剪区：拆分出页签 / 左右分栏 / 上下分栏 / 关闭区域（绝不与左侧页签重合）
     let active_kind = tabs[active];
     let can_close = !(active_kind == EditorAreaKind::Viewport && vp_count <= 1);
     let companion = default_split_companion(active_kind);
-    hdr_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if ui
-            .add_enabled(can_close, egui::Button::new(egui::RichText::new("×").size(11.0)).small())
-            .on_hover_text(lang.text("关闭当前页签并合并空间回相邻区域", "Close tab / join area"))
+    let mut act_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("seric_dock_pane_hdr_r", pane_id))
+            .max_rect(right_rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    act_ui.set_clip_rect(right_rect);
+    act_ui.spacing_mut().item_spacing.x = 2.0;
+    act_ui.spacing_mut().button_padding = Vec2::new(4.0, 1.0);
+    if act_ui
+        .add_enabled(can_close, egui::Button::new(egui::RichText::new("×").size(11.0)).small())
+        .on_hover_text(lang.text("关闭当前页签并合并空间回相邻区域", "Close tab / join area"))
+        .clicked()
+    {
+        actions.push(DockAction::CloseTab(pane_id, active));
+    }
+    if act_ui
+        .small_button(egui::RichText::new("⬓").size(10.5))
+        .on_hover_text(lang.text("上下拆分此区域（Blender 风格分栏）", "Split area top/bottom"))
+        .clicked()
+    {
+        actions.push(DockAction::SplitPane(pane_id, SplitAxis::Vertical, companion));
+    }
+    if act_ui
+        .small_button(egui::RichText::new("◫").size(10.5))
+        .on_hover_text(lang.text("左右拆分此区域（Blender 风格分栏）", "Split area left/right"))
+        .clicked()
+    {
+        actions.push(DockAction::SplitPane(pane_id, SplitAxis::Horizontal, companion));
+    }
+    if tabs.len() > 1
+        && act_ui
+            .small_button(egui::RichText::new("↗").size(10.5))
+            .on_hover_text(lang.text("将当前合并页签拆分为独立区域", "Detach active tab into separate split"))
             .clicked()
-        {
-            actions.push(DockAction::CloseTab(pane_id, active));
-        }
-        if ui
-            .small_button(egui::RichText::new("⬓").size(10.5))
-            .on_hover_text(lang.text("上下拆分此区域（Blender 风格分栏）", "Split area top/bottom"))
-            .clicked()
-        {
-            actions.push(DockAction::SplitPane(pane_id, SplitAxis::Vertical, companion));
-        }
-        if ui
-            .small_button(egui::RichText::new("◫").size(10.5))
-            .on_hover_text(lang.text("左右拆分此区域（Blender 风格分栏）", "Split area left/right"))
-            .clicked()
-        {
-            actions.push(DockAction::SplitPane(pane_id, SplitAxis::Horizontal, companion));
-        }
-        if tabs.len() > 1
-            && ui
-                .small_button(egui::RichText::new("↗").size(10.5))
-                .on_hover_text(lang.text("将当前合并页签拆分为独立区域", "Detach active tab into separate split"))
-                .clicked()
-        {
-            actions.push(DockAction::DetachTab(pane_id, active, SplitAxis::Vertical));
-        }
-    });
+    {
+        actions.push(DockAction::DetachTab(pane_id, active, SplitAxis::Vertical));
+    }
 }
 
 fn render_area_contents(app: &mut SericApp, ui: &mut egui::Ui, kind: EditorAreaKind, rect: Rect) {

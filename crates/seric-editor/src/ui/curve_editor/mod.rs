@@ -9,7 +9,6 @@ pub use state::{
 };
 
 use crate::app::{EditorMode, SericApp};
-use crate::config::keymap::ShortcutAction;
 use crate::ui::icons::{self, Icon};
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
@@ -892,89 +891,4 @@ fn current_selected_tangent_mode(app: &SericApp) -> Option<TangentMode> {
         app.document.curve_editor
             .tangent_mode_for(target, sk.channel, k.time, k.curve),
     )
-}
-
-// 渲染时间轴顶部扩展操作栏（纯 SVG 图标：曲线编辑器 / 复制姿态 / 粘贴姿态 / 整段变速）
-pub fn show_timeline_extra_controls(app: &mut SericApp, ui: &mut egui::Ui) {
-    let lang = app.config.language;
-    ui.separator();
-
-    let curve_open = app.document.curve_editor.open_window;
-    let graph_tip = app.config.keymap.tooltip(
-        lang.text("弹出 / 关闭曲线编辑器窗口", "Toggle Curve Editor Window"),
-        ShortcutAction::ToggleGraphEditor,
-    );
-    if svg_icons::svg_toggle_btn(
-        ui,
-        SvgIcon::Curve,
-        Vec2::new(24.0, 22.0),
-        14.0,
-        curve_open,
-        theme::palette().accent_primary,
-        theme::palette().accent_warm,
-        &graph_tip,
-    )
-    .clicked()
-    {
-        app.toggle_curve_window();
-    }
-
-    if svg_icons::svg_icon_btn(
-        ui,
-        SvgIcon::Copy,
-        13.0,
-        theme::palette().text_primary,
-        lang.text("复制当前时间选中骨骼姿态 (Ctrl+C)", "Copy Bone Pose (Ctrl+C)"),
-    )
-    .clicked()
-        && let Some(&pose) = app.document.instance.local_poses.get(app.selection.selected_bone)
-    {
-        app.document.copied_pose = Some(pose);
-        app.status_message = lang.text("已复制当前骨骼姿态", "Copied bone pose").to_string();
-    }
-
-    if ui
-        .add_enabled_ui(app.document.copied_pose.is_some(), |ui| {
-            svg_icons::svg_icon_btn(
-                ui,
-                SvgIcon::Paste,
-                13.0,
-                theme::palette().text_primary,
-                lang.text("粘贴已复制的骨骼姿态为关键帧 (Ctrl+V)", "Paste Pose as Keyframe (Ctrl+V)"),
-            )
-        })
-        .inner
-        .clicked()
-        && let Some(pose) = app.document.copied_pose
-    {
-        app.push_history_snapshot();
-        app.upsert_pose_keyframe(app.selection.selected_bone, pose);
-        app.document.pending_manual_poses.remove(&app.selection.selected_bone);
-        app.document.dirty_bones.remove(&app.selection.selected_bone);
-        app.refresh_pose();
-        app.status_message = lang.text("已在当前时间粘贴关键帧", "Pasted keyframe").to_string();
-    }
-
-    if svg_icons::svg_icon_btn(
-        ui,
-        SvgIcon::SpeedFast,
-        13.0,
-        theme::palette().text_muted,
-        lang.text("整段动画加速 ×0.8（压缩时间）", "Scale animation time x0.8 (faster)"),
-    )
-    .clicked()
-    {
-        app.scale_active_animation_time(0.8);
-    }
-    if svg_icons::svg_icon_btn(
-        ui,
-        SvgIcon::SpeedSlow,
-        13.0,
-        theme::palette().text_muted,
-        lang.text("整段动画放慢 ×1.25（拉伸时间）", "Scale animation time x1.25 (slower)"),
-    )
-    .clicked()
-    {
-        app.scale_active_animation_time(1.25);
-    }
 }

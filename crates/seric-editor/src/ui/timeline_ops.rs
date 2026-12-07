@@ -171,7 +171,7 @@ impl DopesheetState {
             }
             return;
         }
-        let min_span = (dur * 0.05).min(0.12).max(0.04);
+        let min_span = (dur * 0.04).min(0.10).max(0.03);
         let span = (self.view_t_max - self.view_t_min).clamp(min_span, dur);
         self.view_t_min = self.view_t_min.clamp(0.0, (dur - span).max(0.0));
         self.view_t_max = (self.view_t_min + span).min(dur);
@@ -188,13 +188,29 @@ impl DopesheetState {
     pub fn zoom_around(&mut self, center_t: f32, factor: f32, duration: f32) {
         let dur = duration.max(0.1);
         let cur_span = (self.view_t_max - self.view_t_min).max(1e-4);
-        let min_span = (dur * 0.05).min(0.12).max(0.04);
+        let min_span = (dur * 0.04).min(0.10).max(0.03);
         let new_span = (cur_span * factor).clamp(min_span, dur);
         let ratio = ((center_t - self.view_t_min) / cur_span).clamp(0.0, 1.0);
         let mut lo = center_t - new_span * ratio;
         lo = lo.clamp(0.0, (dur - new_span).max(0.0));
         self.view_t_min = lo;
         self.view_t_max = (lo + new_span).min(dur);
+    }
+
+    // 沿时间轴平移当前缩放视野（正数向右看更晚时间，负数向左看更早时间）
+    pub fn pan_by_time(&mut self, dt: f32, duration: f32) {
+        let dur = duration.max(0.1);
+        let span = (self.view_t_max - self.view_t_min).clamp(0.03, dur);
+        let lo = (self.view_t_min + dt).clamp(0.0, (dur - span).max(0.0));
+        self.view_t_min = lo;
+        self.view_t_max = (lo + span).min(dur);
+    }
+
+    // 返回当前横向缩放百分比（100% 表示完整时长全览）
+    pub fn zoom_percent(&self, duration: f32) -> u32 {
+        let dur = duration.max(0.1);
+        let span = (self.view_t_max - self.view_t_min).max(1e-4);
+        ((dur / span) * 100.0).round().clamp(100.0, 9999.0) as u32
     }
 
     // 时间转屏幕 X 坐标
@@ -1109,5 +1125,17 @@ mod tests {
         assert_eq!(shifted, 2);
         assert!((anim.bone_tracks[0].translate[0].time - 0.1).abs() < 1e-3);
         assert!((anim.bone_tracks[0].translate[1].time - 1.5).abs() < 1e-3);
+
+        // 6. 围绕锚点缩放与平移视野
+        let mut st = DopesheetState::default();
+        st.sync_view_bounds(Some(0), 2.0);
+        assert_eq!(st.zoom_percent(2.0), 100);
+        st.zoom_around(0.5, 0.5, 2.0);
+        assert_eq!(st.zoom_percent(2.0), 200);
+        assert!((st.view_t_min - 0.25).abs() < 1e-3);
+        assert!((st.view_t_max - 1.25).abs() < 1e-3);
+        st.pan_by_time(0.4, 2.0);
+        assert!((st.view_t_min - 0.65).abs() < 1e-3);
+        assert!((st.view_t_max - 1.65).abs() < 1e-3);
     }
 }

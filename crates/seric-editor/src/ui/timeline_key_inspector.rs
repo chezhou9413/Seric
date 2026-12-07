@@ -255,7 +255,7 @@ pub fn show_selected_keyframe_inspector(
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 3.0);
                 ui.spacing_mut().button_padding = Vec2::new(5.0, 1.5);
 
                 if sel_len == 1 {
@@ -331,36 +331,35 @@ pub fn show_selected_keyframe_inspector(
                     show_curve_combo(ui, "key_inspector_curve_multi", None, lang, &mut pending_curve);
                 }
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button("×")
-                        .on_hover_text(lang.text("取消关键帧选择 (Esc)", "Clear key selection (Esc)"))
-                        .clicked()
-                    {
-                        action = InspectorAction::ClearSelection;
-                    }
-                    if ui
-                        .small_button(egui::RichText::new(lang.text("删除", "Delete")).color(theme::AUTO_KEY_RED))
-                        .on_hover_text(lang.text("删除选中关键帧 (Delete)", "Delete selected keys (Delete)"))
-                        .clicked()
-                    {
-                        action = InspectorAction::Delete;
-                    }
-                    if ui
-                        .add_enabled(clip_cnt > 0, egui::Button::new(lang.text("粘贴", "Paste")).small())
-                        .on_hover_text(lang.text("粘贴已复制的关键帧到当前播放头 (Ctrl+V)", "Paste keys at playhead (Ctrl+V)"))
-                        .clicked()
-                    {
-                        action = InspectorAction::Paste;
-                    }
-                    if ui
-                        .small_button(lang.text("复制", "Copy"))
-                        .on_hover_text(lang.text("复制选中关键帧 (Ctrl+C)", "Copy selected keys (Ctrl+C)"))
-                        .clicked()
-                    {
-                        action = InspectorAction::Copy;
-                    }
-                });
+                ui.separator();
+                if ui
+                    .small_button(lang.text("复制", "Copy"))
+                    .on_hover_text(lang.text("复制选中关键帧 (Ctrl+C)", "Copy selected keys (Ctrl+C)"))
+                    .clicked()
+                {
+                    action = InspectorAction::Copy;
+                }
+                if ui
+                    .add_enabled(clip_cnt > 0, egui::Button::new(lang.text("粘贴", "Paste")).small())
+                    .on_hover_text(lang.text("粘贴已复制的关键帧到当前播放头 (Ctrl+V)", "Paste keys at playhead (Ctrl+V)"))
+                    .clicked()
+                {
+                    action = InspectorAction::Paste;
+                }
+                if ui
+                    .small_button(egui::RichText::new(lang.text("删除", "Delete")).color(theme::AUTO_KEY_RED))
+                    .on_hover_text(lang.text("删除选中关键帧 (Delete)", "Delete selected keys (Delete)"))
+                    .clicked()
+                {
+                    action = InspectorAction::Delete;
+                }
+                if ui
+                    .small_button("×")
+                    .on_hover_text(lang.text("取消关键帧选择 (Esc)", "Clear key selection (Esc)"))
+                    .clicked()
+                {
+                    action = InspectorAction::ClearSelection;
+                }
             });
         });
 
