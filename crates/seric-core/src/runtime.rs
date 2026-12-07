@@ -95,6 +95,13 @@ impl PhysicsOverride {
 // 单个叠加动画轨道（支持上一动画平滑 Cross-fade 过渡）
 #[derive(Debug, Clone)]
 pub struct TrackEntry {
+    pub id: u64,
+    pub speed: f32,
+    pub start: f32,
+    pub end: f32,
+    pub(crate) completed: bool,
+    pub(crate) fresh: bool,
+    pub(crate) retiring: Option<crate::playback::PlaybackEvent>,
     pub anim_index: usize,
     pub time: f32,
     pub looping: bool,
@@ -146,6 +153,9 @@ pub struct SkeletonInstance {
     pub physics_gravity_scale: f32,
     //只保存已启用的轨道，按编号从小到大混合。
     pub tracks: BTreeMap<usize, TrackEntry>,
+    pub(crate) playback: crate::playback::PlaybackState,
+    pub controls: crate::instance_controls::InstanceControls,
+    pub wardrobe: crate::wardrobe::Wardrobe,
     pub triggered_events: Vec<EventKeyframe>,
     pub render_revision: u64,
     pub(crate) render_slot_ranges: Vec<[u32; 2]>,
@@ -179,6 +189,8 @@ impl SkeletonInstance {
         let mut tracks = BTreeMap::new();
         if let Some(a) = initial_anim {
             tracks.insert(0, TrackEntry {
+                id: 0, speed: 1.0, start: 0.0, end: data.animations[a].duration,
+                completed: false, fresh: true, retiring: None,
                 anim_index: a,
                 time: 0.0,
                 looping: true,
@@ -213,6 +225,9 @@ impl SkeletonInstance {
             physics_wind_angle_deg: 0.0,
             physics_gravity_scale: 1.0,
             tracks,
+            playback: Default::default(),
+            controls: Default::default(),
+            wardrobe: Default::default(),
             triggered_events: Vec::new(),
             render_revision: 0,
             render_slot_ranges: Vec::new(),
@@ -638,6 +653,13 @@ impl SkeletonInstance {
         alpha: f32,
         mix_duration: f32,
     ) {
+        self.playback.queues.remove(&track_index);
+        self.switch_track(data, track_index, anim_index, looping, alpha, mix_duration);
+    }
+
+    //切换当前条目，队列推进时保留后续动作。
+    pub(crate) fn switch_track(&mut self, data: &SkeletonData, track_index: usize,
+        anim_index: Option<usize>, looping: bool, alpha: f32, mix_duration: f32) {
         let valid = anim_index.filter(|&i| i < data.animations.len());
         let prev = self.tracks.get(&track_index)
             .map(|e| (e.anim_index, e.time));
@@ -661,8 +683,12 @@ impl SkeletonInstance {
             }
         }
 
+        let retiring = self.retire_track(track_index, valid.is_some() && mix_duration > 0.0001);
         if let Some(anim_index) = valid {
+            self.playback.next_id += 1;
             self.tracks.insert(track_index, TrackEntry {
+                id: self.playback.next_id, speed: 1.0, start: 0.0, end: data.animations[anim_index].duration,
+                completed: false, fresh: true, retiring,
                 anim_index,
                 time: 0.0,
                 looping,
@@ -671,6 +697,7 @@ impl SkeletonInstance {
                 mix_time: 0.0,
                 mix_duration: mix_duration.max(0.0),
             });
+            self.playback.pending.push(crate::playback::PlaybackEvent::new("start", track_index, &self.tracks[&track_index]));
         } else {
             self.tracks.remove(&track_index);
         }
@@ -709,63 +736,10 @@ impl SkeletonInstance {
         true
     }
 
+    //各轨道共用分段时钟，跨过队列边界的剩余时间继续交给下一动作。
     pub fn update(&mut self, data: &SkeletonData, dt: f32) {
-        self.last_dt = dt.max(0.0);
-        self.triggered_events.clear();
-        if let Some(t0) = self.tracks.get_mut(&0) {
-            t0.looping = self.looping;
-        }
-
-        for entry in self.tracks.values_mut() {
-            let Some(anim) = data.animations.get(entry.anim_index) else {
-                continue;
-            };
-
-            let prev_time = entry.time;
-            let duration = anim.duration;
-            let next_time = prev_time + dt;
-
-            if duration <= 1e-6 {
-                entry.time = 0.0;
-            } else if entry.looping {
-                let wrapped = next_time.rem_euclid(duration);
-                collect_events(anim, prev_time, next_time, duration, true, &mut self.triggered_events);
-                entry.time = wrapped;
-            } else {
-                let clamped = next_time.clamp(0.0, duration);
-                collect_events(anim, prev_time, clamped, duration, false, &mut self.triggered_events);
-                entry.time = clamped;
-            }
-
-            if entry.mix_from.is_some() {
-                entry.mix_time += dt;
-                if let Some((prev_anim, prev_t)) = &mut entry.mix_from {
-                    let prev_dur = data.animations.get(*prev_anim).map(|a| a.duration).unwrap_or(0.0);
-                    *prev_t = if prev_dur > 1e-6 {
-                        (*prev_t + dt).rem_euclid(prev_dur)
-                    } else {
-                        0.0
-                    };
-                }
-                if entry.mix_time >= entry.mix_duration {
-                    entry.mix_from = None;
-                }
-            }
-        }
-
-        if let Some(t0) = self.tracks.get(&0) {
-            self.current_animation = Some(t0.anim_index);
-            self.time = t0.time;
-            if t0.mix_from.is_none() {
-                self.mix_snapshot.valid = false;
-            }
-        } else {
-            self.mix_snapshot.valid = false;
-        }
-        self.apply_animation(data);
-        self.update_world_transforms_with_dt(data, dt);
+        self.advance_playback(data, dt);
     }
-
     pub fn evaluate_at(&mut self, data: &SkeletonData, time: f32) {
         self.last_dt = 0.0;
         self.time = time.max(0.0);
@@ -773,6 +747,10 @@ impl SkeletonInstance {
         if let Some(t0) = self.tracks.get_mut(&0) {
             t0.time = self.time;
             t0.mix_from = None;
+            t0.fresh = false;
+            t0.completed = false;
+            if let Some(old) = t0.retiring.take() { crate::playback::finish(old, &mut self.playback.pending); }
+            if let Some(q) = self.playback.queues.get_mut(&0) { q.retime(Some(t0)); }
         }
         self.apply_animation(data);
         self.update_world_transforms_with_dt(data, 0.0);
@@ -784,6 +762,8 @@ impl SkeletonInstance {
 
         if let Some(anim_idx) = self.current_animation {
             let track = self.tracks.entry(0).or_insert(TrackEntry {
+                id: 0, speed: 1.0, start: 0.0, end: data.animations.get(anim_idx).map_or(0.0, |anim| anim.duration),
+                completed: false, fresh: false, retiring: None,
                 anim_index: anim_idx, time: self.time, looping: self.looping,
                 alpha: 1.0, mix_from: None, mix_time: 0.0, mix_duration: 0.0,
             });
@@ -880,6 +860,7 @@ impl SkeletonInstance {
             }
         }
         apply_slider_constraints(data, self);
+        self.apply_instance_controls(data);
     }
 
     //编辑和打键从约束前的姿态开始，显示网格和烘焙仍读取求解结果。
@@ -1376,30 +1357,4 @@ fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
         j = i;
     }
     inside
-}
-
-fn collect_events(
-    anim: &Animation,
-    prev_time: f32,
-    next_time: f32,
-    duration: f32,
-    looping: bool,
-    out: &mut Vec<EventKeyframe>,
-) {
-    if anim.events.is_empty() || next_time <= prev_time {
-        return;
-    }
-    if looping && next_time >= duration {
-        let wraps = (next_time / duration).floor() as usize;
-        out.extend(anim.events.iter().filter(|e| e.time > prev_time && e.time <= duration).cloned());
-        for _ in 1..wraps { out.extend(anim.events.iter().cloned()); }
-        let wrapped = next_time.rem_euclid(duration);
-        out.extend(anim.events.iter().filter(|e| e.time <= wrapped).cloned());
-    } else {
-        for ev in &anim.events {
-            if ev.time > prev_time && ev.time <= next_time {
-                out.push(ev.clone());
-            }
-        }
-    }
 }

@@ -534,6 +534,7 @@ fn bone(name: &str, parent: Option<usize>, length: f32, x: f32, y: f32, rotation
             shear_x: 0.0,
             shear_y: 0.0,
         },
+        control: None,
     }
 }
 

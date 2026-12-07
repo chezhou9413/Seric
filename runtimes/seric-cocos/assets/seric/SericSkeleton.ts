@@ -2,7 +2,7 @@ import { _decorator, BufferAsset, Camera, CCObject, Component, EffectAsset, Mate
 import { EDITOR, PREVIEW } from 'cc/env';
 import { SericBatch } from './SericBatch';
 import { openSericSkeleton } from './seric-runtime.mjs';
-import type { SericPose } from './seric-runtime.mjs';
+import type { SericPose, SericAtlasPart } from './seric-runtime.mjs';
 
 const { ccclass, property, requireComponent } = _decorator;
 const editingScene = EDITOR && !PREVIEW;
@@ -17,6 +17,14 @@ export class SericSkeleton extends Component {
   @property(EffectAsset) sericEffect: EffectAsset | null = null;
   @property defaultAnimation = 0;
   @property looping = true;
+  @property externalClock = false;
+  private sampledSeconds = 0;
+  //Creator Animation 的属性轨可用秒数驱动主轨道。
+  @property get sampleSeconds() { return this.sampledSeconds; }
+  set sampleSeconds(value: number) {
+    this.sampledSeconds = value;
+    if (this.externalClock) this.seek(value);
+  }
   @property({type: [Node], visible: false}) boneNodes: Node[] = [];
   @property({type: [Node], visible: false}) slotNodes: Node[] = [];
   private mountOrigin = new Vec3();
@@ -27,6 +35,7 @@ export class SericSkeleton extends Component {
   private pose: SericPose | null = null;
   private root: Node | null = null;
   private pages = new Map<number, Texture2D>();
+  private generatedPages = new Set<number>();
   private materials = new Map<number, Material>();
   private batches: SericBatch[] = [];
 
@@ -47,7 +56,8 @@ export class SericSkeleton extends Component {
         pages.set(page.id, texture);
       }
       if (next.skeleton.animations.length) next.setTrack(0, this.defaultAnimation, this.looping, 1, 0);
-      next.update(0);
+      if (this.externalClock) next.evaluate(this.sampledSeconds);
+      else next.update(0);
     } catch (error) { next.dispose(); throw error; }
     this.clear();
     this.pose = next;
@@ -83,6 +93,28 @@ export class SericSkeleton extends Component {
     this.draw();
     return true;
   }
+  //脚本通过实例直接查询轨道、排队或控制骨骼、约束与插槽。
+  get runtime() { return this.pose; }
+
+  //绑定游戏自己提供的图集，宿主持有纹理的生命周期。
+  setRuntimePage(page: number, texture: Texture2D) {
+    if (this.generatedPages.delete(page)) this.pages.get(page)?.destroy();
+    this.pages.set(page, texture);
+  }
+
+  //生成的纹理在角色卸载或同页重打包时释放。
+  packAtlas(page: number, parts: SericAtlasPart[], rgba: Uint8Array, maxSize = 2048, padding = 1) {
+    if (!this.pose) throw new Error('角色尚未加载');
+    const result = this.pose.packAtlas(page, parts, rgba, maxSize, padding);
+    const texture = new Texture2D();
+    texture.reset({width: result.width, height: result.height, format: Texture2D.PixelFormat.RGBA8888});
+    texture.uploadData(result.rgba);
+    this.setRuntimePage(page, texture);
+    this.generatedPages.add(page);
+    this.draw();
+    return result;
+  }
+
   //枚举导入时的原始名称、父子关系、动作时长和图集。
   get skeleton() { return this.pose?.skeleton ?? null; }
   //取得插槽挂点，紧凑预制体仅为请求过的名称创建节点。
@@ -182,12 +214,16 @@ export class SericSkeleton extends Component {
 
   //先提交画面，再向游戏脚本分发本帧事件。
   update(dt: number) {
-    if (editingScene) return;
+    if (editingScene || this.externalClock) return;
     const pose = this.pose;
     if (!pose) return;
     pose.update(dt);
+    if (pose !== this.pose) return;
     this.draw();
-    for (const name of pose.events()) this.node.emit('seric-event', name);
+    for (const event of pose.playbackEvents()) {
+      this.node.emit('seric-playback', event);
+      if (event.marker) this.node.emit('seric-event', event.marker.name);
+    }
   }
 
   //按原始绘制顺序重用子节点，蒙皮和裁剪后的网格来自同一套求解器。
@@ -245,5 +281,8 @@ export class SericSkeleton extends Component {
     this.root = null;
     for (const mat of this.materials.values()) mat.destroy();
     this.materials.clear();
+    for (const page of this.generatedPages) this.pages.get(page)?.destroy();
+    this.generatedPages.clear();
+    this.pages.clear();
   }
 }

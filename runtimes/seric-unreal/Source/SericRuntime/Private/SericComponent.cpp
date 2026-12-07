@@ -37,6 +37,7 @@ void USericComponent::ReleasePose()
     if (Instance) { seric_instance_free(Instance); Instance = nullptr; }
     if (Skeleton) { seric_skeleton_free(Skeleton); Skeleton = nullptr; }
     MaterialCache.Empty();
+    RuntimePages.Reset();
 }
 
 bool USericComponent::LoadSrbFromFile(const FString& AbsolutePath)
@@ -81,6 +82,7 @@ bool USericComponent::LoadBytes(const TArray<uint8>& Bytes)
     if (!Pose) { seric_skeleton_free(Next); UE_LOG(LogTemp, Error, TEXT("Seric 无法创建运行实例")); return false; }
     if (Instance) seric_instance_free(Instance);
     if (Skeleton) seric_skeleton_free(Skeleton);
+    RuntimePages.Reset();
     Skeleton = Next;
     Instance = Pose;
     HighlightedSlot.Reset();
@@ -123,7 +125,7 @@ void USericComponent::SetSkins(const TArray<int32>& SkinIndices)
             SkinIndices.IsEmpty() ? nullptr : SkinIndices.GetData(),
             static_cast<uint32>(SkinIndices.Num())
         );
-        seric_instance_update(Instance, Skeleton, 0.f);
+        seric_instance_refresh(Instance, Skeleton);
         seric_instance_build_render(Instance, Skeleton);
         RebuildProceduralMesh();
         UpdateChildTransforms(EUpdateTransformFlags::OnlyUpdateIfUsingSocket);
@@ -180,6 +182,7 @@ UMaterialInstanceDynamic* USericComponent::ResolveBatchMaterial(int32 Section, u
     {
         const int32* Page = TexturePages.Find(TextureId);
         UTexture* Texture = TextureId && Page && AtlasTextures.IsValidIndex(*Page) ? AtlasTextures[*Page].Get() : nullptr;
+        if (const auto* Runtime = RuntimePages.Find(TextureId)) Texture = Runtime->Get();
         Mid->SetTextureParameterValue(TEXT("MainTex"), Texture);
         Mid->SetVectorParameterValue(TEXT("DarkColor"), DarkColor);
     }
@@ -258,21 +261,15 @@ void USericComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActor
     Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
     if (!Instance || !Skeleton) return;
 
+    if (bExternalClock) { Seek(SampleSeconds); return; }
     seric_instance_update(Instance, Skeleton, DeltaTime);
-    const uint32 EvCount = seric_instance_event_count(Instance);
-    TArray<FString> Events;
-    TArray<char> NameBuf;
-    for (uint32 i = 0; i < EvCount; ++i)
-    {
-        NameBuf.SetNumUninitialized(int32(seric_instance_event_name(Instance, i, nullptr, 0)) + 1);
-        const size_t Len = seric_instance_event_name(Instance, i, NameBuf.GetData(), NameBuf.Num());
-        if (Len > 0)
-        {
-            Events.Emplace(UTF8_TO_TCHAR(NameBuf.GetData()));
-        }
-    }
+    const auto Events = ReadPlaybackEvents();
     seric_instance_build_render(Instance, Skeleton);
     RebuildProceduralMesh();
     UpdateChildTransforms(EUpdateTransformFlags::OnlyUpdateIfUsingSocket);
-    for (const FString& Event : Events) OnSericEvent.Broadcast(Event);
+    for (const auto& Event : Events)
+    {
+        OnPlaybackEvent.Broadcast(Event);
+        if (Event.Kind == TEXT("event")) OnSericEvent.Broadcast(Event.Marker);
+    }
 }

@@ -1,3 +1,3 @@
 {
-  "enabled_classes": ["Node2D", "Texture2D", "Shader", "ShaderMaterial", "FileAccess", "RenderingServer"]
+  "enabled_classes": ["Node2D", "Texture2D", "Image", "ImageTexture", "JSON", "Shader", "ShaderMaterial", "FileAccess", "RenderingServer"]
 }

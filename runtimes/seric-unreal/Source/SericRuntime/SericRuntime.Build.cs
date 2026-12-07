@@ -11,6 +11,7 @@ public class SericRuntime : ModuleRules
 
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "RenderCore", "RHI", "ProceduralMeshComponent" });
 
+        PrivateDependencyModuleNames.Add("Json");
         string ThirdPartyRoot = Path.Combine(ModuleDirectory, "ThirdParty", "Seric");
         PublicIncludePaths.Add(Path.Combine(ThirdPartyRoot, "include"));
 

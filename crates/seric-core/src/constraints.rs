@@ -45,7 +45,8 @@ pub fn apply_slider_constraints(data: &SkeletonData, instance: &mut SkeletonInst
         if !instance.is_constraint_active(data, c_idx) {
             continue;
         }
-        apply_slider(data, instance, slider);
+        let mix = instance.controls.constraints.get(&c_idx).copied().unwrap_or(slider.mix);
+        apply_slider(data, instance, slider, mix);
     }
 }
 
@@ -73,8 +74,8 @@ pub fn apply_world_constraints(data: &SkeletonData, instance: &mut SkeletonInsta
     }
 }
 
-fn apply_slider(data: &SkeletonData, instance: &mut SkeletonInstance, slider: &SliderConstraint) {
-    let mix = slider.mix.clamp(0.0, 1.0);
+fn apply_slider(data: &SkeletonData, instance: &mut SkeletonInstance, slider: &SliderConstraint, mix: f32) {
+    let mix = mix.clamp(0.0, 1.0);
     if mix <= 1e-4 {
         return;
     }

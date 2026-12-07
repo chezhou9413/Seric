@@ -39,7 +39,8 @@ def main():
             path = Path("seric-dotnet/bin/Release/net8.0") / file
             copy(src / path, stage / path)
         unity = Path("seric-unity/Runtime/Plugins")
-        copy(src / unity / "x86_64.meta", stage / unity / "x86_64.meta")
+        for folder in ("x86_64.meta", "macOS.meta"):
+            copy(src / unity / folder, stage / unity / folder)
         godot = Path("seric-godot/bin")
         ue = Path("seric-unreal/Source/SericRuntime/ThirdParty/Seric")
         copy(HEADER, stage / ue / "include/seric.h")
@@ -52,8 +53,9 @@ def main():
             lib = native / platform / library
             copy(lib, stage / ue / "bin" / engine / library)
             copy(lib, stage / "native" / platform / library)
-            if engine in ("Win64", "Linux"):
-                plugin = unity / "x86_64" / ("seric_unity.dll" if engine == "Win64" else library)
+            if engine in ("Win64", "Linux", "Mac"):
+                folder = "macOS" if engine == "Mac" else "x86_64"
+                plugin = unity / folder / ("seric_unity.dll" if engine == "Win64" else library)
                 copy(lib, stage / plugin)
                 metadata = plugin.with_name(plugin.name + ".meta")
                 copy(src / metadata, stage / metadata)

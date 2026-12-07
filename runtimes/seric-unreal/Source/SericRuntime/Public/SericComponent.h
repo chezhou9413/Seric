@@ -5,9 +5,13 @@
 #include "ProceduralMeshComponent.h"
 #include "SericCharacterAsset.h"
 #include "seric.h"
+#include "SericPlaybackEvent.h"
+#include "SericTrackOptions.h"
 #include "SericComponent.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSericEventSignature, const FString&, EventName);
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSericPlayback, const FSericPlaybackEvent&, Event);
 
 UCLASS(ClassGroup=(Seric), meta=(BlueprintSpawnableComponent))
 class SERICRUNTIME_API USericComponent : public UProceduralMeshComponent
@@ -50,6 +54,60 @@ public:
     //供 Details 的名称选择器列出可用插槽。
     UFUNCTION()
     TArray<FString> GetPreviewSlotOptions() const;
+
+    //追加动作，负延迟从前一个动作的尾部提前混入。
+    UFUNCTION(BlueprintCallable, Category="Seric|Animation")
+    bool QueueAnimation(const FString& Animation, int32 Track = 0, bool bLoop = false, float Delay = 0.f, float Mix = 0.2f, float Alpha = 1.f);
+
+    //对单轨道进行局部修改。
+    UFUNCTION(BlueprintCallable, Category="Seric|Animation")
+    bool SetTrackOptions(int32 Track, const FSericTrackOptions& Options);
+
+    //在角色平面使用丝线局部缩放和斜切角。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rig")
+    bool SetBoneChannels(const FString& Bone, bool bScale, FVector2D Scale, bool bShear, FVector2D Shear);
+
+    //启用单个约束的混合覆盖，关闭后恢复动画。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rig")
+    bool SetConstraintMix(const FString& Constraint, bool bOverride, float Mix);
+
+    //只改变当前角色的插槽乘色。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rendering")
+    bool SetSlotTint(const FString& Slot, bool bOverride, FLinearColor Tint);
+
+    //用运行时纹理页重映射附件，设为零恢复原图。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rendering")
+    bool RemapAttachment(const FString& Slot, const FString& Attachment, int64 Page, FVector2D TopLeft, FVector2D BottomRight);
+
+    //自动打包、上传并绑定换装图集，输入行从上向下排列。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rendering")
+    UTexture2D* PackRuntimeAtlas(int64 Page, const TArray<FSericAtlasPart>& Parts, const TArray<uint8>& Pixels, int32 MaxSize = 2048, int32 Padding = 1);
+
+    //读写共享控制协议，合图像素使用单独的字节数组并自动上传。
+    UFUNCTION(BlueprintCallable, Category="Seric", meta=(AutoCreateRefTerm="Pixels"))
+    bool RuntimeCommand(const FString& Request, const TArray<uint8>& Pixels, FString& ResultJson, TArray<uint8>& ResultPixels);
+
+    //注册游戏资源作为运行时附件的目标纹理页。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rendering")
+    void BindRuntimePage(int64 Page, UTexture2D* Texture);
+
+    //Sequencer 可以对采样秒数打关键帧。
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Seric|Animation")
+    bool bExternalClock = false;
+
+    UPROPERTY(EditAnywhere, Interp, BlueprintReadWrite, Category="Seric|Animation")
+    float SampleSeconds = 0.f;
+
+    //属性动画通过同名 setter 刷新编辑器和游戏中的画面。
+    UFUNCTION(BlueprintCallable, Category="Seric|Animation")
+    void SetSampleSeconds(float Seconds);
+
+    //给外部动画图采样独立的角色轨道。
+    UFUNCTION(BlueprintCallable, Category="Seric|Animation")
+    bool SampleTrack(int32 Track, int32 Animation, float Seconds, float Alpha = 1.f);
+
+    UPROPERTY(BlueprintAssignable, Category="Seric|Animation")
+    FOnSericPlayback OnPlaybackEvent;
 
     //清除指定动画轨道。
     UFUNCTION(BlueprintCallable, Category="Seric|Animation")
@@ -142,4 +200,7 @@ private:
     UPROPERTY(Transient)
     TArray<TObjectPtr<UMaterialInstanceDynamic>> MaterialCache;
     TMap<uint32, int32> TexturePages;
+    UPROPERTY(Transient)
+    TMap<int64, TObjectPtr<UTexture2D>> RuntimePages;
+    TArray<FSericPlaybackEvent> ReadPlaybackEvents() const;
 };

@@ -41,3 +41,17 @@
 - **Cocos Creator 3.8** 用 Seric 菜单导入角色，生成自带图集与 Effect 的预制体，然后拖入 Canvas。默认按需创建挂接节点，也可导入完整层级。[Creator 接入说明](seric-cocos/README.md)
 
 单个运行时实例播放一个骨架。多角色工程可在宿主中创建多个实例，分别设置位置、动画与绘制顺序。桌面系统的原生库各自匹配操作系统和处理器架构。iOS、Android 和独立游戏主机当前没有原生分发包。
+
+## 轨道控制、事件与换装
+
+| 运行时 | 从哪里调用 | 外部驱动与绘制 |
+| --- | --- | --- |
+| Rust / C | SkeletonInstance，或 seric_runtime_command | 获取带权重的网格、UV、着色、纹理页和 RGBA8 合图，交给宿主绘制 |
+| .NET | SericPlayer.QueueAnimation、GetTrack、SetTrackOptions、PlaybackEvent、PackAtlas | SampleTrack 接外部时钟，纹理由调用方上传 |
+| Unity | SericSkeletonRenderer、OnPlaybackEvent、PackSprites | Canvas 与遮罩、Animator 状态、Timeline 轨，URP 2D 灯光材质见包内 Sample |
+| Godot | 导入角色的 queue_animation、set_track_options、set_bone_channels、pack_atlas 或 player.runtime_control | playback_event 信号，AnimationPlayer 可对 Player.sample_seconds 打键，打开 external_clock。receive_lights 选择接收 2D 灯光 |
+| Unreal | USericComponent 的 QueueAnimation、SetTrackOptions、SetSlotTint、PackRuntimeAtlas、RuntimeCommand 蓝图节点 | OnPlaybackEvent 委托，Sequencer 可以驱动开启 External Clock 的 Sample Seconds |
+| Web | SericWebPlayer.queueAnimation、setTrackOptions、onPlaybackEvent、packAtlas | WebGL 自动绑定新图集，sampleTrack 可由游戏或音频时钟驱动 |
+| Cocos Creator | SericSkeleton.runtime 提供轨道和姿态接口，组件的 packAtlas 上传并绑定图集 | 节点派发 seric-playback，Animation 属性轨可驱动开启 externalClock 的 sampleSeconds |
+
+所有宿主共享同一份事件参数、相对片段末尾的接播延迟和附件 UV 规则。C 请求字段和二进制缓冲约定见 [C API](C-API.md)，Unity 组件配置与音游示例见[角色操作](seric-unity/Documentation~/角色操作.md)。

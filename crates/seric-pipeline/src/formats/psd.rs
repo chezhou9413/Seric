@@ -67,6 +67,7 @@ pub fn import_psd_to_skeleton(
         length: 40.0,
         inherit: InheritMode::Normal,
         setup: BonePose::default(),
+        control: None,
     }];
     let mut slots = Vec::new();
     let mut textures = Vec::new();
@@ -154,6 +155,7 @@ pub fn import_psd_to_skeleton(
                 shear_x: 0.0,
                 shear_y: 0.0,
             },
+            control: None,
         });
 
         textures.push(TextureAsset {

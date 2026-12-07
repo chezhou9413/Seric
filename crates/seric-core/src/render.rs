@@ -73,6 +73,8 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
         active_skins,
         active_bones_mask,
         skin_overrides,
+        wardrobe,
+        controls,
         vertices,
         indices,
         commands,
@@ -113,6 +115,8 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
             .get(slot_idx)
             .map(|s| (s.color, s.dark_color, s.visible))
             .unwrap_or((slot.color, slot.dark_color, slot.visible));
+        //实例乘色在最终绘制时应用，混合快照始终保留动画原色。
+        let slot_color = controls.colors.get(&slot_idx).map_or(slot_color, |t| slot_color.mul(*t));
         let Some(&bone_world) = world_transforms.get(slot.bone_index) else {
             continue;
         };
@@ -121,6 +125,7 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
             && let Some(att) =
                 resolve_attachment_parts(data, eff_skins, skin_overrides, slot_states, slot_idx)
         {
+            let remap = wardrobe.region(slot_idx, att.name());
             match att {
                 Attachment::Clipping(clip) => {
                     let deforms = slot_deforms.get(slot_idx).map(Vec::as_slice).unwrap_or_default();
@@ -160,7 +165,7 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                         push_command(
                             commands,
                             command_dark_colors,
-                            region.texture_id,
+                            remap.map_or(region.texture_id, |r| r.page),
                             slot.blend_mode as u32,
                             slot_dark_color,
                             index_offset,
@@ -239,7 +244,7 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                         push_command(
                             commands,
                             command_dark_colors,
-                            mesh.texture_id,
+                            remap.map_or(mesh.texture_id, |r| r.page),
                             slot.blend_mode as u32,
                             slot_dark_color,
                             index_offset,
@@ -247,6 +252,9 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                         );
                     }
                 }
+            }
+            if let Some(map) = remap {
+                for v in &mut vertices[vertex_start..] { (v.u, v.v) = map.uv(v.u, v.v); }
             }
         }
 

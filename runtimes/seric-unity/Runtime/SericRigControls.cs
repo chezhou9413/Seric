@@ -44,7 +44,7 @@ namespace Seric.Unity
             controls.Remove(index);
             SetBoneTarget(index, Vector2.zero, 0f, false, false);
 #if UNITY_EDITOR
-            if (previewObject && controls.Count == 0) { StopControlPreview(); return; }
+            if (previewObject && controls.Count == 0 && timelinePreviews == 0) { StopControlPreview(); return; }
 #endif
             if (IsInitialized) RefreshControlledPose();
         }
@@ -59,13 +59,28 @@ namespace Seric.Unity
         private void RefreshControlledPose()
         {
             ApplyBoneControls();
-            SericNative.seric_instance_update(_instance, _skeleton, 0f);
+            SericNative.seric_instance_refresh(_instance, _skeleton);
             SubmitPose();
         }
 
 #if UNITY_EDITOR
         private GameObject previewObject;
         private bool previousForceOff;
+        private int timelinePreviews;
+
+        //多个 Timeline 轨道共享一个编辑器预览实例。
+        internal void BeginTimelinePreview()
+        {
+            ++timelinePreviews;
+            if (!IsInitialized) PreviewControls();
+        }
+
+        //最后一个预览使用者离开后才归还编辑器临时网格。
+        internal void EndTimelinePreview()
+        {
+            timelinePreviews = Mathf.Max(0, timelinePreviews - 1);
+            if (previewObject && timelinePreviews == 0 && controls.Count == 0) StopControlPreview();
+        }
         internal Mesh DisplayMesh => _mesh ? _mesh : GetComponent<MeshFilter>().sharedMesh;
         internal MeshRenderer DisplayRenderer => _mesh ? _renderer : GetComponent<MeshRenderer>();
 

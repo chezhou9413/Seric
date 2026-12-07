@@ -10,7 +10,7 @@ pub fn pick_slots(data: &SkeletonData, pose: &SkeletonInstance, x: f32, y: f32, 
         if count == 0 { continue; }
         let cmd = pose.commands.partition_point(|c| c.index_offset <= first);
         let texture_id = pose.commands[cmd - 1].texture_id;
-        let page = data.textures.iter().find(|t| t.id == texture_id);
+        let page = pose.wardrobe.pages.get(&texture_id).or_else(|| data.textures.iter().find(|t| t.id == texture_id));
         let hit = pose.indices[first as usize..(first + count) as usize].chunks_exact(3).any(|tri| {
             let at = |i: usize| pose.vertices[tri[i] as usize];
             triangle_hit(at(0), at(1), at(2), x, y, page)

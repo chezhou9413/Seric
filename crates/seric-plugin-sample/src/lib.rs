@@ -187,6 +187,7 @@ impl SericPlugin for SampleUtilityPlugin {
                         shear_x: -src.setup.shear_x,
                         shear_y: -src.setup.shear_y,
                     },
+                    control: src.control.clone(),
                 };
                 let new_name = mirrored.name.clone();
                 skeleton.bones.push(mirrored);

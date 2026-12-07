@@ -4,8 +4,13 @@
   "displayName": "丝线 · Seric 2D Runtime",
   "description": "导入 SRB 角色预制体、骨骼层级与图集，通过 MeshRenderer 播放 Seric 骨骼动画。",
   "dependencies": {
-    "com.unity.nuget.newtonsoft-json": "3.2.1"
+    "com.unity.nuget.newtonsoft-json": "3.2.1",
+    "com.unity.ugui": "1.0.0",
+    "com.unity.timeline": "1.6.5"
   },
+  "samples": [
+    { "displayName": "URP 2D 灯光材质", "description": "为使用 URP 2D Renderer 的角色绑定四种受光混合材质。", "path": "Samples~/URP2D" }
+  ],
   "unity": "2021.3",
   "license": "MIT"
 }

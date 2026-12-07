@@ -1,0 +1,4 @@
+{
+  "name": "Seric.Unity.UI",
+  "references": ["Seric.Unity", "UnityEngine.UI"]
+}

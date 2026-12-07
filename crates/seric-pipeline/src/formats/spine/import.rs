@@ -175,6 +175,7 @@ pub fn import_spine_json_to_skeleton(
                 shear_x: json_f32(b, "shearX", 0.0),
                 shear_y: json_f32(b, "shearY", 0.0),
             },
+            control: None,
         });
     }
 

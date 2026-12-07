@@ -45,6 +45,13 @@ namespace Seric.Unity
         public struct BoneMatrix { public float a, b, c, d, tx, ty; }
 
         [DllImport(Dll)] public static extern IntPtr seric_last_error();
+        [DllImport(Dll)] public static extern IntPtr seric_runtime_command(IntPtr inst, IntPtr skel, [MarshalAs(UnmanagedType.LPUTF8Str)] string request, byte* rgba, UIntPtr length);
+        [DllImport(Dll)] public static extern IntPtr seric_reply_json(IntPtr reply);
+        [DllImport(Dll)] public static extern IntPtr seric_reply_pixels(IntPtr reply, out UIntPtr length);
+        [DllImport(Dll)] public static extern void seric_reply_free(IntPtr reply);
+        [DllImport(Dll)] public static extern UIntPtr seric_playback_event_count(IntPtr inst);
+        [DllImport(Dll)] public static extern void seric_instance_refresh(IntPtr inst, IntPtr skel);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_sample_track(IntPtr inst, IntPtr skel, uint track, int animation, float time, float alpha);
         [DllImport(Dll)] public static extern void seric_instance_evaluate(IntPtr inst, IntPtr skel, float seconds);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_bone_world(IntPtr inst, uint bone, out BoneMatrix matrix);
         [DllImport(Dll)] public static extern void seric_instance_reset_physics(IntPtr inst);

@@ -24,6 +24,11 @@ private:
     std::vector<Batch> batches;
     Ref<Shader> shaders[4];
     std::unordered_map<uint32_t, int> texture_pages;
+    std::unordered_map<uint32_t, Ref<Texture2D>> runtime_pages;
+    bool external_clock = false;
+    bool receive_lights = false;
+    double sample_seconds = 0;
+    Array playback_events() const;
     void resize_batches(size_t count);
     void index_texture_pages();
     Ref<Shader> shader_for(uint32_t blend);
@@ -46,6 +51,15 @@ public:
     void play_animation(int32_t anim_idx, bool loop, float mix_duration);
     bool set_track(int32_t track, int32_t animation, bool loop, float alpha, float mix);
     void seek(double time);
+    bool sample_track(int32_t track, int32_t animation, double seconds, float alpha);
+    void set_receive_lights(bool enabled);
+    bool get_receive_lights() const;
+    Variant runtime_control(const Dictionary& request, const PackedByteArray& rgba);
+    void bind_runtime_page(int64_t page, const Ref<Texture2D>& texture);
+    void set_external_clock(bool enabled);
+    bool get_external_clock() const;
+    void set_sample_seconds(double seconds);
+    double get_sample_seconds() const;
     void set_physics(bool enabled, float wind, float gravity);
     void reset_physics();
     PackedInt32Array pick_slots(const Vector2& local_pos) const;

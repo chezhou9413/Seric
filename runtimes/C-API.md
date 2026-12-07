@@ -43,3 +43,28 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 `seric_instance_set_bone_target(instance, bone, flags, x, y, angle)` 接收角色空间的像素与角度。flags 的位 0 控制位置，位 1 控制旋转。传 0 交还给动画。世界矩阵和子骨在下一次 update 或 evaluate 时使用新目标。
 
 `seric_instance_set_slot_attachment(instance, data, slot, name)` 使用 UTF-8 附件名，空串隐藏插槽，空指针恢复动画选择。无效名称返回 false 并保留当前选择。随后 update 并重新 build_render 即会显示结果。两个接口只修改当前实例。
+
+## 轨道、事件与运行时换装
+
+`seric_runtime_command(instance, skeleton, request, pixels, length)` 接收 UTF-8 JSON。成功后可用 `seric_reply_json` 读取结果，合图另用 `seric_reply_pixels` 读取二进制像素。两个指针都在 `seric_reply_free` 前有效。执行失败返回空指针，原因见 `seric_last_error`。每个实例独立保存队列、姿态覆盖和换装。对同一个实例的操作应在同一线程串行调用。
+
+| op | 请求字段 | 结果与单位 |
+| --- | --- | --- |
+| `queue` | `track, animation, looping, alpha, mix, delay` | 延迟相对于当前片段结束或循环的下一圈末尾，负数提前切入。空轨正延迟等待起播。mix 为过渡秒数 |
+| `getTrack` | `track` | 返回当前条目或 null，含 entry、animation、time、start、end、looping、speed、alpha、queued 和过渡时间 |
+| `getQueue` / `clearQueue` | `track` | 按接播顺序列出后续动作，或取消后续动作。直接 set_track 会替换该轨的原队列 |
+| `setTrackOptions` | `track, options` | options 的 time、start、end、speed、alpha、looping 可独立传入。时间以秒计，速度非负，权重为 0 至 1。speed 为 0 时暂停该轨 |
+| `events` | 无 | 返回最近一次 update 的事件快照，每项含 kind、track、entry、animation、time |
+| `boneTarget` | `bone, position, rotation` | 位置是角色空间像素对 [x,y]，角度为度。省略的通道恢复动画 |
+| `boneChannels` | `bone, scale, shear` | 单骨骼的局部缩放和两轴斜切，均为两个数。斜切以度计 |
+| `constraintMix` | `constraint, mix` | 单条 IK、变换、路径、物理或滑块约束使用 0 至 1 的混合量。null 恢复动画 |
+| `slotTint` | `slot, color` | RGBA 各分量在 0 至 1 之间，与动画和附件颜色相乘。null 恢复 |
+| `slotAttachment` | `slot, attachment` | 原名选择，空串隐藏，null 恢复 |
+| `remap` | `slot, attachment, page, uv?, sourceUv?` | 把现有区域或网格的 UV 映射至纹理页。保留原权重、顶点和变形。page 为 null 时恢复原图 |
+| `packAtlas` | `page, maxSize, padding, parts`，另传 pixels | 返回 width、height、regions，像素在 reply 的二进制缓冲。使用独立的非零页号；重打同页会替换该页的旧映射 |
+
+骨骼、插槽、动作和约束都可以按原名或从零开始的索引指定。纹理页使用持久 ID。合图输入按 parts 顺序连接各张图片，行从上向下，像素为非预乘 RGBA8。每项含 slot、attachment、width、height 和可选的 sourceUv。UV 矩形为左上与右下角的归一化坐标，未指定源矩形时从模板附件读取。裁过边的网格可显式传入原图在源图集中的完整矩形。运行时按高度排架并在四边扩展像素，单页放不下时返回错误。
+
+`kind` 的取值为 `start`、`interrupt`、`event`、`complete`、`end`、`dispose`。循环每圈触发一次 complete。被替换的未完成条目收到 interrupt，退场混合结束后发出 end 和 dispose。kind 为 event 时，marker 包含 time、name、int_value、float_value、string_value。重复播放同名动作时，可按 entry 区分。调用方可先用 `seric_playback_event_count` 判断本帧是否有事件，再复制到宿主回调。
+
+`seric_track_clock` 读取单条轨道的时钟，空轨返回 -1。`seric_instance_sample_track` 供外部时间轴逐帧采样带权重的单轨，传 -1 释放。绝对时间定位不补发沿途的关键帧事件。`seric_instance_refresh` 重求当前姿态并保留事件快照。C 和 .NET 宿主自己管理绘制设备，上传新页时须使用返回的同一 page ID。

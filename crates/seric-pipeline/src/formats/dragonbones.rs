@@ -348,6 +348,7 @@ pub fn import_dragonbones_to_package(
                 shear_x,
                 shear_y: 0.0,
             },
+            control: None,
         });
     }
 

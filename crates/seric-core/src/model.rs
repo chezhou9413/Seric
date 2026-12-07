@@ -124,6 +124,124 @@ impl BonePose {
     }
 }
 
+// 控制骨视口外观形状（区分控制骨与普通蒙皮骨）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BoneControlShape {
+    #[default]
+    Bone,
+    Circle,
+    Diamond,
+    Box,
+    Crosshair,
+    SliderH,
+    SliderV,
+}
+
+// 控制骨局部变换限位（在动画模式拖拽与属性编辑中实时约束范围）
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct BoneLimits {
+    #[serde(default)]
+    pub lock_x: bool,
+    #[serde(default)]
+    pub lock_y: bool,
+    #[serde(default)]
+    pub lock_rotation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_range: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_range: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_range: Option<[f32; 2]>,
+}
+
+impl BoneLimits {
+    // 判断是否启用了任意一项轴向锁定或范围限位
+    pub fn is_active(&self) -> bool {
+        self.lock_x
+            || self.lock_y
+            || self.lock_rotation
+            || self.x_range.is_some()
+            || self.y_range.is_some()
+            || self.rotation_range.is_some()
+    }
+
+    // 按锁定与区间限位裁剪目标局部姿态
+    pub fn clamp_pose(&self, pose: &mut BonePose, setup: &BonePose) {
+        if self.lock_x {
+            pose.x = setup.x;
+        } else if let Some([a, b]) = self.x_range {
+            pose.x = pose.x.clamp(a.min(b), a.max(b));
+        }
+        if self.lock_y {
+            pose.y = setup.y;
+        } else if let Some([a, b]) = self.y_range {
+            pose.y = pose.y.clamp(a.min(b), a.max(b));
+        }
+        if self.lock_rotation {
+            pose.rotation = setup.rotation;
+        } else if let Some([a, b]) = self.rotation_range {
+            pose.rotation = pose.rotation.clamp(a.min(b), a.max(b));
+        }
+    }
+
+    // 装配模式下平移控制骨时同步平移位移限位区间
+    pub fn shift_translation_ranges(&mut self, dx: f32, dy: f32) {
+        if let Some(r) = &mut self.x_range {
+            r[0] += dx;
+            r[1] += dx;
+        }
+        if let Some(r) = &mut self.y_range {
+            r[0] += dy;
+            r[1] += dy;
+        }
+    }
+}
+
+fn default_control_size() -> f32 {
+    16.0
+}
+
+// 骨骼控制骨配置（自定义外观形状、单骨颜色、控制器尺寸与局部变换限位）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoneControl {
+    #[serde(default)]
+    pub shape: BoneControlShape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(default = "default_control_size")]
+    pub size: f32,
+    #[serde(default)]
+    pub limits: BoneLimits,
+}
+
+impl Default for BoneControl {
+    fn default() -> Self {
+        Self {
+            shape: BoneControlShape::Bone,
+            color: None,
+            size: default_control_size(),
+            limits: BoneLimits::default(),
+        }
+    }
+}
+
+impl BoneControl {
+    // 构造 IK 目标控制骨预设外观（青绿十字靶心）
+    pub fn ik_target() -> Self {
+        Self {
+            shape: BoneControlShape::Crosshair,
+            color: Some([56, 228, 198]),
+            size: 15.0,
+            limits: BoneLimits::default(),
+        }
+    }
+
+    // 判断该控制配置是否完全为默认空状态（用于清理冗余配置）
+    pub fn is_empty(&self) -> bool {
+        self.shape == BoneControlShape::Bone && self.color.is_none() && !self.limits.is_active()
+    }
+}
+
 // 骨骼静态定义
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoneData {
@@ -133,6 +251,8 @@ pub struct BoneData {
     #[serde(default)]
     pub inherit: InheritMode,
     pub setup: BonePose,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<BoneControl>,
 }
 
 // 序列帧附件配置（在同一图集网格内按帧率轮播）

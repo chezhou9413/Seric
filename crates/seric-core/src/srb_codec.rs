@@ -137,7 +137,7 @@ pub(crate) fn decode_body(bytes: &[u8]) -> Result<SkeletonData, String> {
         let length = r.read_f32()?;
         let inherit = InheritMode::from_u8(r.read_u8()?)?;
         let setup = r.read_pose()?;
-        bones.push(BoneData { name, parent, length, inherit, setup });
+        bones.push(BoneData { name, parent, length, inherit, setup, control: None });
     }
 
     let tex_count = r.read_len()?;

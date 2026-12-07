@@ -3,7 +3,7 @@ using System.Text;
 namespace Seric.Runtime;
 
 //每个角色有独立的播放时钟、几何缓冲和选中插槽。
-public sealed class SericPlayer : IDisposable
+public sealed partial class SericPlayer : IDisposable
 {
     private readonly SericSkeleton _skeleton;
     private nint _instance;
@@ -47,7 +47,7 @@ public sealed class SericPlayer : IDisposable
     //换装不改变轨道时钟，挂点和网格立即应用新姿态。
     private void RefreshSkin()
     {
-        NativeMethods.seric_instance_update(_instance, _skeleton.Handle, 0);
+        NativeMethods.seric_instance_refresh(_instance, _skeleton.Handle);
         NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
     }
 
@@ -61,6 +61,8 @@ public sealed class SericPlayer : IDisposable
         NativeMethods.seric_instance_update(_instance, _skeleton.Handle, dt);
         NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
         uint evCount = NativeMethods.seric_instance_event_count(_instance);
+        var listener = PlaybackEvent;
+        var records = listener != null && NativeMethods.seric_playback_event_count(_instance) != 0 ? GetPlaybackEvents() : null;
         var dispatch = OnEventTriggered;
         if (evCount > 0 && dispatch is not null)
         {
@@ -77,6 +79,7 @@ public sealed class SericPlayer : IDisposable
             }
             foreach (string name in names) dispatch(name);
         }
+        if (records != null) foreach (var record in records) listener!(record);
     }
 
     //按原名设置动作，未知名称保留当前动作。

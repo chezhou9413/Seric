@@ -1,0 +1,4 @@
+{
+  "name": "Seric.Unity.Timeline",
+  "references": ["Seric.Unity", "Unity.Timeline"]
+}

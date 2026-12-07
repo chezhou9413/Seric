@@ -33,6 +33,19 @@ void SericNode2D::_bind_methods() {
     ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "atlas_texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_atlas_texture", "get_atlas_texture");
     ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "atlas_textures", PROPERTY_HINT_ARRAY_TYPE, "Texture2D"), "set_atlas_textures", "get_atlas_textures");
     ADD_SIGNAL(MethodInfo("seric_event", PropertyInfo(Variant::STRING, "event_name")));
+    ClassDB::bind_method(D_METHOD("runtime_control", "request", "rgba"), &SericNode2D::runtime_control, DEFVAL(PackedByteArray()));
+    ClassDB::bind_method(D_METHOD("bind_runtime_page", "page", "texture"), &SericNode2D::bind_runtime_page);
+    ClassDB::bind_method(D_METHOD("set_external_clock", "enabled"), &SericNode2D::set_external_clock);
+    ClassDB::bind_method(D_METHOD("get_external_clock"), &SericNode2D::get_external_clock);
+    ClassDB::bind_method(D_METHOD("set_sample_seconds", "seconds"), &SericNode2D::set_sample_seconds);
+    ClassDB::bind_method(D_METHOD("get_sample_seconds"), &SericNode2D::get_sample_seconds);
+    ADD_PROPERTY(PropertyInfo(Variant::BOOL, "external_clock"), "set_external_clock", "get_external_clock");
+    ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sample_seconds"), "set_sample_seconds", "get_sample_seconds");
+    ADD_SIGNAL(MethodInfo("playback_event", PropertyInfo(Variant::DICTIONARY, "event")));
+    ClassDB::bind_method(D_METHOD("sample_track", "track", "animation", "seconds", "alpha"), &SericNode2D::sample_track, DEFVAL(1.0f));
+    ClassDB::bind_method(D_METHOD("set_receive_lights", "enabled"), &SericNode2D::set_receive_lights);
+    ClassDB::bind_method(D_METHOD("get_receive_lights"), &SericNode2D::get_receive_lights);
+    ADD_PROPERTY(PropertyInfo(Variant::BOOL, "receive_lights"), "set_receive_lights", "get_receive_lights");
     ADD_SIGNAL(MethodInfo("pose_updated"));
 }
 
@@ -58,6 +71,7 @@ bool SericNode2D::load_srb_bytes(const PackedByteArray& bytes) {
     if (skeleton) seric_skeleton_free(skeleton);
     skeleton = next;
     instance = pose;
+    runtime_pages.clear();
     index_texture_pages();
     play_animation(animation_index, looping, 0.0f);
     seric_instance_evaluate(instance, skeleton, 0.0f);
@@ -90,7 +104,7 @@ void SericNode2D::set_skins(const PackedInt32Array& skin_indices) {
             skin_indices.is_empty() ? nullptr : skin_indices.ptr(),
             static_cast<uint32_t>(skin_indices.size())
         );
-        seric_instance_update(instance, skeleton, 0);
+        seric_instance_refresh(instance, skeleton);
         seric_instance_build_render(instance, skeleton);
         emit_signal("pose_updated");
         queue_redraw();
@@ -135,23 +149,20 @@ void SericNode2D::index_texture_pages() {
 }
 
 void SericNode2D::_process(double delta) {
-    if (!instance || !skeleton) return;
+    if (!instance || !skeleton || external_clock) return;
     seric_instance_update(instance, skeleton, static_cast<float>(delta));
-
-    uint32_t ev_count = seric_instance_event_count(instance);
-    std::vector<char> name;
-    PackedStringArray events;
-    for (uint32_t i = 0; i < ev_count; ++i) {
-        name.resize(seric_instance_event_name(instance, i, nullptr, 0) + 1);
-        size_t n = seric_instance_event_name(instance, i, name.data(), name.size());
-        if (n > 0) {
-            events.append(String::utf8(name.data(), static_cast<int64_t>(n)));
-        }
-    }
+    const Array events = playback_events();
     seric_instance_build_render(instance, skeleton);
     emit_signal("pose_updated");
     queue_redraw();
-    for (int64_t i = 0; i < events.size(); ++i) emit_signal("seric_event", events[i]);
+    for (int64_t i = 0; i < events.size(); ++i) {
+        const Dictionary event = events[i];
+        emit_signal("playback_event", event);
+        if (event.has("marker")) {
+            const Dictionary marker = event["marker"];
+            emit_signal("seric_event", marker["name"]);
+        }
+    }
 }
 
 //每条命令保留自己的画布项和材质，在换装或清空时释放多余项。
@@ -176,7 +187,7 @@ void SericNode2D::resize_batches(size_t count) {
 Ref<Shader> SericNode2D::shader_for(uint32_t blend) {
     if (shaders[blend].is_valid()) return shaders[blend];
     const char* mode = blend==0 ? "blend_premul_alpha" : blend==1 ? "blend_add" : "blend_disabled";
-    String source = String("shader_type canvas_item; render_mode unshaded, ") + mode + ";\n";
+    String source = String("shader_type canvas_item; render_mode ") + (receive_lights ? "" : "unshaded, ") + mode + ";\n";
     if (blend >= 2) source += "uniform sampler2D back : hint_screen_texture, repeat_disable, filter_nearest;\n";
     source += "uniform vec3 dark; varying vec4 tint; void vertex(){tint=COLOR;}\n"
               "void fragment(){vec4 t=texture(TEXTURE,UV); float a=t.a*tint.a;"
@@ -220,7 +231,9 @@ void SericNode2D::_draw() {
         }
         RID texture;
         auto page = texture_pages.find(cmd.texture_id);
-        if (cmd.texture_id != 0 && page != texture_pages.end()) {
+        auto runtime = runtime_pages.find(cmd.texture_id);
+        if (runtime != runtime_pages.end()) texture = runtime->second->get_rid();
+        else if (cmd.texture_id != 0 && page != texture_pages.end()) {
             Ref<Texture2D> t;
             if (page->second < atlas_textures.size()) t = atlas_textures[page->second];
             if (t.is_null() && page->second == 0) t = atlas_texture;

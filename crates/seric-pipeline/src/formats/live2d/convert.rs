@@ -313,6 +313,7 @@ fn build_rotation_bones(
         length: 64.0,
         inherit: InheritMode::Normal,
         setup: BonePose::default(),
+        control: None,
     }];
     let mut bone_worlds = vec![Affine2D::IDENTITY];
     let mut rot_to_bone = vec![0usize; m.rotation_deformers.len()];
@@ -358,6 +359,7 @@ fn build_rotation_bones(
             length: 48.0,
             inherit: InheritMode::Normal,
             setup,
+            control: None,
         });
         bone_worlds.push(actual_world);
         rot_to_bone[ri] = bone_idx;

@@ -448,8 +448,6 @@ enum UvMapperMode<'a> {
         mesh: &'a MeshAttachment,
         affine_u: [f32; 3],
         affine_v: [f32; 3],
-        uv_min: Vec2,
-        uv_max: Vec2,
     },
 }
 
@@ -470,25 +468,11 @@ impl<'a> UvMapper<'a> {
             }
             ContourUvSource::Mesh(mesh) => {
                 let (affine_u, affine_v) = fit_mesh_uv_affine(mesh).unwrap_or(([0.0, 0.0, 0.5], [0.0, 0.0, 0.5]));
-                let mut uv_min = Vec2::new(f32::INFINITY, f32::INFINITY);
-                let mut uv_max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
-                for &uv in &mesh.uvs {
-                    uv_min.x = uv_min.x.min(uv.x);
-                    uv_min.y = uv_min.y.min(uv.y);
-                    uv_max.x = uv_max.x.max(uv.x);
-                    uv_max.y = uv_max.y.max(uv.y);
-                }
-                if !uv_min.x.is_finite() {
-                    uv_min = Vec2::ZERO;
-                    uv_max = Vec2::new(1.0, 1.0);
-                }
                 Self {
                     mode: UvMapperMode::Mesh {
                         mesh,
                         affine_u,
                         affine_v,
-                        uv_min,
-                        uv_max,
                     },
                 }
             }
@@ -503,7 +487,7 @@ impl<'a> UvMapper<'a> {
                 let fy = (0.5 - local.y / *height).clamp(0.0, 1.0);
                 Vec2::new(uv[0] + (uv[2] - uv[0]) * fx, uv[1] + (uv[3] - uv[1]) * fy)
             }
-            UvMapperMode::Mesh { mesh, affine_u, affine_v, uv_min, uv_max } => {
+            UvMapperMode::Mesh { mesh, affine_u, affine_v } => {
                 if let Some((ti, bary)) = find_containing_tri(&mesh.vertices, &mesh.indices, p) {
                     let base = ti * 3;
                     let u0 = mesh.uvs[mesh.indices[base] as usize];
@@ -514,8 +498,9 @@ impl<'a> UvMapper<'a> {
                         u0.y * bary[0] + u1.y * bary[1] + u2.y * bary[2],
                     );
                 }
-                let u = (affine_u[0] * p.x + affine_u[1] * p.y + affine_u[2]).clamp(uv_min.x, uv_max.x);
-                let v = (affine_v[0] * p.x + affine_v[1] * p.y + affine_v[2]).clamp(uv_min.y, uv_max.y);
+                // 外扩轮廓沿既有网格平面直接线性外延 UV，不向边缘钳制以防贴图拉伸
+                let u = affine_u[0] * p.x + affine_u[1] * p.y + affine_u[2];
+                let v = affine_v[0] * p.x + affine_v[1] * p.y + affine_v[2];
                 Vec2::new(u, v)
             }
         }

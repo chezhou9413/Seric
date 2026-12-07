@@ -153,6 +153,7 @@ pub fn tool_create_project(args: &Value) -> Result<Value, String> {
                 length: 40.0,
                 inherit: InheritMode::Normal,
                 setup: BonePose::default(),
+                control: None,
             }],
             slots: Vec::new(),
             animations: vec![Animation {
@@ -233,6 +234,7 @@ pub fn tool_edit_bone(args: &Value) -> Result<Value, String> {
                     shear_x: opt_f32(args, "shear_x").unwrap_or(0.0),
                     shear_y: opt_f32(args, "shear_y").unwrap_or(0.0),
                 },
+                control: None,
             });
         }
         "update" => {

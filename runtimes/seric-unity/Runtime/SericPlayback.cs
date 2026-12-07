@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using UnityEngine;
 
 [assembly: InternalsVisibleTo("Seric.Unity.Editor")]
+[assembly: InternalsVisibleTo("Seric.Unity.Timeline")]
 
 namespace Seric.Unity
 {
@@ -127,6 +128,23 @@ namespace Seric.Unity
 #endif
             RebuildMesh();
             PoseUpdated?.Invoke();
+        }
+
+        //Canvas 使用同一次求解生成的子网格、纹理和染色。
+        public Mesh CurrentMesh => _mesh;
+
+        //按子网格索引读取真正提交到 MeshRenderer 的参数。
+        public unsafe bool GetBatchAppearance(int index, out Texture texture, out Color dark, out uint blend)
+        {
+            texture = null; dark = Color.black; blend = 0;
+            if (!IsInitialized || !_mesh || index < 0 || index >= _mesh.subMeshCount) return false;
+            var commands = SericNative.seric_instance_commands(_instance, out var count);
+            if (index >= count) return false;
+            blend = commands[index].blendMode;
+            _renderer.GetPropertyBlock(_properties, index);
+            texture = _properties.GetTexture(MainTexId);
+            dark = _properties.GetColor(DarkColorId);
+            return true;
         }
 
         //读取以角色为坐标系的骨骼仿射矩阵，平移已换算为 Unity 单位。

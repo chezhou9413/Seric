@@ -34,6 +34,14 @@ public struct SericBoneTransform
 internal static unsafe class NativeMethods
 {
     private const string LibName = "seric_ffi";
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_runtime_command(nint pose,nint data,[MarshalAs(UnmanagedType.LPUTF8Str)] string request, byte* pixels,nuint length);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_reply_json(nint reply);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_reply_pixels(nint reply,out nuint length);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern void seric_reply_free(nint reply);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nuint seric_playback_event_count(nint pose);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern void seric_instance_refresh(nint pose,nint data);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] [return: MarshalAs(UnmanagedType.I1)]
+    internal static extern bool seric_instance_sample_track(nint pose, nint data, uint track, int animation, float seconds, float alpha);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nuint seric_skeleton_name(nint skeleton, uint kind, uint index, byte* buffer, nuint capacity);

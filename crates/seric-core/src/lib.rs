@@ -47,7 +47,8 @@ pub use mesh_pen::{
     fit_mesh_uv_affine, preview_polyline_intersections, slice_mesh_along_polyline,
 };
 pub use model::{
-    Animation, Attachment, AudioClipTrack, BlendMode, BoneData, BonePose, BoneTrack, BoneWeight,
+    Animation, Attachment, AudioClipTrack, BlendMode, BoneControl, BoneControlShape, BoneData,
+    BoneLimits, BonePose, BoneTrack, BoneWeight,
     BoundingBoxAttachment, ClippingAttachment, Constraint, ControlPin, Curve, DeformTrack,
     DrawOrderGroup, DrawOrderKeyframe, DriverSource, EventKeyframe, HierarchyGroup, IkConstraint,
     IkTrack, InheritMode,
@@ -63,3 +64,6 @@ pub use runtime::{
     PathOverride, PhysicsOverride, SkeletonInstance, SlotState, TrackEntry, compute_setup_worlds,
 };
 pub use srb::{decode_srb, encode_srb, encode_srb_meta_json};
+pub mod playback;
+pub mod wardrobe;
+pub mod instance_controls;

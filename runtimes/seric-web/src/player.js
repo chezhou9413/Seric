@@ -30,7 +30,7 @@ export class SericPose {
     let data;
     if (ArrayBuffer.isView(source)) data = new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
     else if (binary) data = new Uint8Array(source);
-    else data = new TextEncoder().encode(JSON.stringify(source));
+    else data = utf8(JSON.stringify(source));
     const pointer = api.seric_web_alloc(data.length);
     try {
       new Uint8Array(api.memory.buffer, pointer, data.length).set(data);
@@ -72,7 +72,10 @@ export class SericPose {
     this.playedIndex = index;
     this.playedLoop = looping;
     this.api.seric_instance_set_animation(this.instance, this.handle, index, looping);
-    this.evaluate(0);
+    this.time = 0;
+    this.api.seric_instance_reset_physics(this.instance);
+    this.api.seric_instance_refresh(this.instance, this.handle);
+    this.frameDirty = true;
   }
 
   //按轨道设置过渡时间和权重，保留其他轨道的播放进度。
@@ -169,7 +172,7 @@ export class SericPose {
       new Int32Array(this.api.memory.buffer, ptr, this.activeSkins.length).set(this.activeSkins);
       this.api.seric_instance_set_skins(this.instance, this.handle, ptr, this.activeSkins.length);
     } finally { this.api.seric_web_free(ptr, bytes); }
-    this.api.seric_instance_update(this.instance, this.handle, 0);
+    this.api.seric_instance_refresh(this.instance, this.handle);
     this.frameDirty = true;
   }
 
@@ -177,11 +180,58 @@ export class SericPose {
   update(dt) {
     if (this.animIndex !== this.playedIndex || this.looping !== this.playedLoop) this.setAnimation(this.animIndex);
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError('时间步长无效');
-    const duration = this.skeleton.animations[this.animIndex]?.duration || 0;
-    this.time = duration > 0 ? (this.looping ? (this.time + dt) % duration : Math.min(this.time + dt, duration)) : 0;
     this.api.seric_instance_update(this.instance, this.handle, dt);
+    this.syncClock();
     this.frameDirty = true;
+    if (this.onPlaybackEvent) for (const event of this.playbackEvents()) this.onPlaybackEvent?.(event);
   }
+
+  //排队切换、局部循环和调速都从实际主轨读取。
+  syncClock() {
+    const a=this.api, p=this.scratch;
+    const index=a.seric_track_clock(this.instance,0,p,p+4);
+    this.animIndex=this.playedIndex=index;
+    this.time=index<0?0:new Float32Array(a.memory.buffer,p,1)[0];
+    this.looping=this.playedLoop=index>=0 && !!new Uint32Array(a.memory.buffer,p+4,1)[0];
+  }
+
+  //发送一个实例控制请求。
+  control(req, rgba) { const result=command(this,req,readUtf8,rgba); this.frameDirty=true; return result; }
+  //延迟相对于当前片段结束，负值表示提前过渡。
+  queueAnimation(animation, track=0, looping=false, delay=0, mix=.2, alpha=1) {
+    this.control({op:'queue',animation,track,looping,delay,mix,alpha}); this.syncClock();
+  }
+  //按实际接播次序取得后续动作。
+  getQueue(track = 0) { return command(this, {op: 'getQueue', track}, readUtf8); }
+  //保留正在播放的条目，只撤销后续接播。
+  clearQueue(track = 0) { this.control({op: 'clearQueue', track}); }
+  //对单条轨进行外部时间采样，传 -1 释放该轨。
+  sampleTrack(track, animation, seconds, alpha = 1) {
+    if (!this.api.seric_instance_sample_track(this.instance, this.handle, track, animation, seconds, alpha))
+      throw new Error(stringAt(this.api, this.api.seric_last_error(), readUtf8));
+    this.frameDirty = true;
+    if (track === 0) this.syncClock();
+  }
+  //查询当前轨道和队列长度。
+  getTrack(track=0) { return command(this,{op:'getTrack',track},readUtf8); }
+  //只修改传入的单轨参数。
+  setTrackOptions(track,options) { this.control({op:'setTrackOptions',track,options}); this.syncClock(); }
+  //一次复制本帧事件，回调里切换动作也不会破坏迭代。
+  playbackEvents() { return this.api.seric_playback_event_count(this.instance)?command(this,{op:'events'},readUtf8):[]; }
+  //按局部像素和角度手动驱动骨骼目标。
+  setBoneTarget(bone,position,rotation) { this.control({op:'boneTarget',bone,position,rotation}); }
+  //覆盖一根骨骼的局部缩放或斜切。
+  setBoneChannels(bone,scale,shear) { this.control({op:'boneChannels',bone,scale,shear}); }
+  //设置单条约束的混合量。
+  setConstraintMix(constraint,mix) { this.control({op:'constraintMix',constraint,mix}); }
+  //调整插槽 RGBA 乘色。
+  setSlotTint(slot,color) { this.control({op:'slotTint',slot,color}); }
+  //切换或隐藏现有附件。
+  setSlotAttachment(slot,attachment) { this.control({op:'slotAttachment',slot,attachment}); }
+  //把现有附件的 UV 对应到新纹理。
+  remapAttachment(slot,attachment,page,uv,sourceUv) { this.control({op:'remap',slot,attachment,page,uv,sourceUv}); }
+  //重打包所选装扮并返回像素，宿主将输出绑定到相同的页 ID。
+  packAtlas(page,parts,rgba,maxSize=2048,padding=1) { return this.control({op:'packAtlas',page,parts,maxSize,padding},rgba); }
 
   //跳转到绝对时间，不积累上一次拖动的物理状态。
   evaluate(time) {
@@ -288,6 +338,13 @@ export class SericWebPlayer extends SericPose {
 
   //将图集绑定到骨架中的纹理 ID。
   setTextureImage(id, image) { this.images.set(id, image); }
+
+  //网页播放器把合图直接交给 WebGL，当帧即可使用。
+  packAtlas(page,parts,rgba,maxSize=2048,padding=1) {
+    const result=super.packAtlas(page,parts,rgba,maxSize,padding);
+    this.setTextureImage(page,new ImageData(new Uint8ClampedArray(result.rgba.buffer),result.width,result.height));
+    return result;
+  }
 
   //把共享的原生批次绘制到独立画布。
   render(canvas, x, y, scale = 1) {
@@ -433,5 +490,49 @@ class SericWebRenderer {
     for (const {texture} of this.textures.values()) gl.deleteTexture(texture);
     gl.deleteTexture(this.white);
     gl.deleteBuffer(this.vbo); gl.deleteBuffer(this.ebo); gl.deleteVertexArray(this.vao); gl.deleteProgram(this.program);
+  }
+}
+//浏览器和 Creator 共用原生控制请求，像素单独传输。
+function utf8(text) {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text);
+  const bytes=[];
+  for(const c of text) {
+    const p=c.codePointAt(0);
+    if(p<128) bytes.push(p);
+    else if(p<2048) bytes.push(192|p>>6,128|p&63);
+    else if(p<65536) bytes.push(224|p>>12,128|(p>>6)&63,128|p&63);
+    else bytes.push(240|p>>18,128|(p>>12)&63,128|(p>>6)&63,128|p&63);
+  }
+  return Uint8Array.from(bytes);
+}
+
+//复制一份以零结尾的 UTF-8 原生字符串。
+function stringAt(api, ptr, decode) {
+  const memory=new Uint8Array(api.memory.buffer);
+  return decode(memory.subarray(ptr,memory.indexOf(0,ptr)));
+}
+
+//读取完结果后即归还原生缓冲；调用者持有的像素不受 WASM 内存增长影响。
+function command(pose, req, decode, rgba) {
+  const a=pose.api, input=utf8(JSON.stringify(req)+'\0');
+  const bytes=rgba?.byteLength ?? 0;
+  const msg=a.seric_web_alloc(input.length), pixels=bytes?a.seric_web_alloc(bytes):0;
+  let reply=0;
+  try {
+    new Uint8Array(a.memory.buffer,msg,input.length).set(input);
+    if(bytes) new Uint8Array(a.memory.buffer,pixels,bytes).set(new Uint8Array(rgba.buffer,rgba.byteOffset,bytes));
+    reply=a.seric_runtime_command(pose.instance,pose.handle,msg,pixels,bytes);
+    if(!reply) throw new Error(stringAt(a,a.seric_last_error(),decode));
+    const result=JSON.parse(stringAt(a,a.seric_reply_json(reply),decode));
+    if(req.op==='packAtlas') {
+      const ptr=a.seric_reply_pixels(reply,pose.scratch);
+      const size=new Uint32Array(a.memory.buffer,pose.scratch,1)[0];
+      result.rgba=new Uint8Array(a.memory.buffer,ptr,size).slice();
+    }
+    return result;
+  } finally {
+    if(reply) a.seric_reply_free(reply);
+    if(pixels) a.seric_web_free(pixels,bytes);
+    a.seric_web_free(msg,input.length);
   }
 }

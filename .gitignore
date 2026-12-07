@@ -109,10 +109,17 @@
 !/runtimes/seric-unity/**/*.shader.meta
 !/runtimes/seric-unity/**/*.cginc.meta
 !/runtimes/seric-unity/**/*.mat.meta
+!/runtimes/seric-unity/Runtime/UI.meta
+!/runtimes/seric-unity/Runtime/Timeline.meta
+!/runtimes/seric-unity/Samples~/
+!/runtimes/seric-unity/Samples~/URP2D/
+!/runtimes/seric-unity/Samples~/URP2D.meta
 !/runtimes/seric-unity/Runtime/Resources.meta
 !/runtimes/seric-unity/Runtime/Resources/Seric.meta
 !/runtimes/seric-unity/Runtime/Plugins.meta
 !/runtimes/seric-unity/Runtime/Plugins/x86_64.meta
+!/runtimes/seric-unity/Runtime/Plugins/macOS.meta
+!/runtimes/seric-unity/Runtime/Plugins/macOS/libseric_ffi.dylib.meta
 !/runtimes/seric-unity/Runtime/Plugins/x86_64/seric_unity.dll.meta
 !/runtimes/seric-unity/Runtime/Plugins/x86_64/libseric_ffi.so.meta
 !/runtimes/seric-unity/**/*.shader

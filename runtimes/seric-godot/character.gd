@@ -15,6 +15,7 @@ var followers: Dictionary = {}
 var highlighted_slot := ""
 signal slot_selected(slot_name: String)
 signal seric_event(event_name: String)
+signal playback_event(event: Dictionary)
 @onready var player: SericNode2D = $Player
 
 # 场景实例使用内嵌骨架与导入时选定的图集，编辑器只展示首帧。
@@ -27,6 +28,7 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		player.set_process(false)
 	player.pose_updated.connect(_sync_mounts)
+	player.playback_event.connect(func(event: Dictionary): playback_event.emit(event))
 	player.seric_event.connect(func(event_name: String): seric_event.emit(event_name))
 
 # 父节点先更新，保留运行时的镜像和斜切。
@@ -46,6 +48,48 @@ func play_animation(clip: String, looping := true, mix := 0.2, track := 0, alpha
 	var i := animation_names.find(clip)
 	if i < 0: return false
 	return player.set_track(track, i, looping, alpha, mix)
+
+# 队列延迟以当前片段末尾为基准，负值提前切换。
+func queue_animation(clip: String, track := 0, looping := false, delay := 0.0, mix := 0.2, alpha := 1.0) -> bool:
+	return not player.runtime_control({"op":"queue", "animation":clip, "track":track, "looping":looping, "delay":delay, "mix":mix, "alpha":alpha}).has("error")
+
+# 按需修改速度、权重、时间、循环区间或循环开关。
+func set_track_options(track: int, options: Dictionary) -> bool:
+	return not player.runtime_control({"op":"setTrackOptions", "track":track, "options":options}).has("error")
+
+# 返回已有条目的详情，空轨道返回 null。
+func get_track(track := 0) -> Variant:
+	return player.runtime_control({"op":"getTrack", "track":track}).get("value")
+
+# Godot 的位置向下为正，角色空间的角度随同翻转。
+func set_bone_target(bone: String, position: Variant = null, degrees: Variant = null) -> bool:
+	var xy: Variant = null if position == null else [position.x, -position.y]
+	return not player.runtime_control({"op":"boneTarget", "bone":bone, "position":xy, "rotation":null if degrees == null else -degrees}).has("error")
+
+# 局部缩放与丝线工程的斜切角分别覆盖，可逐组交还给动画。
+func set_bone_channels(bone: String, scale_xy: Variant = null, shear_xy: Variant = null) -> bool:
+	return not player.runtime_control({"op":"boneChannels", "bone":bone, "scale":null if scale_xy == null else [scale_xy.x, scale_xy.y],
+		"shear":null if shear_xy == null else [shear_xy.x, shear_xy.y]}).has("error")
+
+# 空值恢复约束自己的动画混合量。
+func set_constraint_mix(constraint: String, mix: Variant = null) -> bool:
+	return not player.runtime_control({"op":"constraintMix", "constraint":constraint, "mix":mix}).has("error")
+
+# 逐插槽乘色，传 null 恢复。
+func set_slot_tint(slot: String, tint: Variant = null) -> bool:
+	return not player.runtime_control({"op":"slotTint", "slot":slot, "color":null if tint == null else [tint.r,tint.g,tint.b,tint.a]}).has("error")
+
+# 将新的纹理区域映射到现有蒙皮附件。
+func remap_attachment(slot: String, attachment: String, page: Variant, uv: Array = [0.0,0.0,1.0,1.0]) -> bool:
+	return not player.runtime_control({"op":"remap", "slot":slot, "attachment":attachment, "page":page, "uv":uv}).has("error")
+
+# 原生合图器打包连续 RGBA8 并自动创建 ImageTexture。
+func pack_atlas(page: int, parts: Array, pixels: PackedByteArray, max_size := 2048, padding := 1) -> Dictionary:
+	return player.runtime_control({"op":"packAtlas", "page":page, "parts":parts, "maxSize":max_size, "padding":padding}, pixels)
+
+# 接收换装、骨骼、约束、插槽或合图命令，成功合图会自动绑定纹理。
+func runtime_control(request: Dictionary, rgba := PackedByteArray()) -> Dictionary:
+	return player.runtime_control(request, rgba)
 
 # 只有每个名称都存在时才切换装扮。
 func set_skins(names: PackedStringArray) -> bool:

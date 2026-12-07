@@ -179,28 +179,11 @@ namespace Seric.Unity
 
             ApplyBoneControls();
             SericNative.seric_instance_update(_instance, _skeleton, Paused ? 0f : Mathf.Max(0f, deltaSeconds) * Mathf.Max(0f, PlaybackSpeed));
-            DispatchEvents();
+            var events = SnapshotEvents();
             SubmitPose();
+            DispatchEvents(events);
         }
 
-        //将原生事件名交给 C# 监听者。
-        private unsafe void DispatchEvents()
-        {
-            uint evCount = SericNative.seric_instance_event_count(_instance);
-            if (evCount == 0 || OnSericEvent == null)
-            {
-                return;
-            }
-            byte* buf = stackalloc byte[128];
-            for (uint i = 0; i < evCount; i++)
-            {
-                ulong len = (ulong)SericNative.seric_instance_event_name(_instance, i, buf, (UIntPtr)128);
-                if (len > 0)
-                {
-                    OnSericEvent.Invoke(System.Text.Encoding.UTF8.GetString(buf, (int)len));
-                }
-            }
-        }
 
         //保留用户为每种混合模式选择的材质，图集和暗色由每批绘制单独设置。
         private Material ResolveMaterial(uint mode)
@@ -254,7 +237,8 @@ namespace Seric.Unity
             {
                 SericNative.Command cmd = cPtr[c];
                 Texture2D page = Texture2D.whiteTexture;
-                if (cmd.textureId != 0)
+                if (_runtimePages.TryGetValue(cmd.textureId, out var runtimePage)) page = runtimePage;
+                else if (cmd.textureId != 0)
                 {
                     if (!_texturePages.TryGetValue(cmd.textureId, out int i) || atlasTextures == null ||
                         i >= atlasTextures.Length || !atlasTextures[i])
@@ -296,6 +280,7 @@ namespace Seric.Unity
             if (_instance != IntPtr.Zero) SericNative.seric_instance_free(_instance);
             if (_skeleton != IntPtr.Zero) SericNative.seric_skeleton_free(_skeleton);
             _instance = _skeleton = IntPtr.Zero;
+            ReleaseRuntimePages();
             _texturePages.Clear();
             _missingPage = null;
         }
