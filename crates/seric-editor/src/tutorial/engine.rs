@@ -388,7 +388,7 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
     if ch.sandbox != SandboxPreset::None {
         if install {
             let skel = templates::build_template_skeleton(ch.sandbox, app.config.language);
-            app.replace_skeleton(ctx, skel, ch.title.clone());
+            if !app.replace_skeleton(ctx, skel, ch.title.clone()) { return; }
         } else {
             let issues = app.document.textures.sync_from_skeleton(&app.document.skeleton.textures);
             app.status_message = issues.into_iter().next().unwrap_or_else(|| ch.title.clone());

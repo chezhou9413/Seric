@@ -5,10 +5,11 @@ mod atomic_file;
 pub mod audio;
 mod img_util;
 pub use atomic_file::write_file_atomic;
-pub use assets::{copy_project_assets, copy_project_textures};
+pub use assets::{copy_project_assets, copy_project_textures, resolve_relative_assets};
 pub use audio::{DecodedAudio, compute_waveform_peaks, decode_wav_bytes, encode_mono_wav_16bit, load_wav_audio};
 pub mod formats;
 pub mod output;
+pub mod project_catalog;
 pub mod project_package;
 pub mod single_file;
 

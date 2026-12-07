@@ -1,15 +1,13 @@
-// 跨面板复用的通用控件、撤销快照辅助、几何标记与工程包扫描工具
+//跨面板复用的控件、撤销快照辅助与几何标记。
 
-use crate::app::{EditorMode, SericApp};
+use crate::app::EditorMode;
 use crate::config::history::History;
 use crate::config::i18n::Language;
 use crate::config::settings::{EditorConfig, OnionSkinLayer};
 use crate::config::workspace::WorkspacePage;
 use crate::ui::theme;
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke};
-use serde::Deserialize;
 use seric_core::{BoneWeight, Constraint, SkeletonData, Vec2 as CoreVec2};
-use std::path::{Path, PathBuf};
 
 pub const ROLE_IK_TGT: u8 = 1;
 pub const ROLE_IK_CHAIN: u8 = 2;
@@ -121,15 +119,6 @@ impl UndoCapture {
         if self.drag_stopped || self.text_lost_focus || color_released {
             history.end_drag(true);
         }
-    }
-}
-
-// 切换或重置工程前自动备份未保存的编辑内容
-pub fn backup_unsaved_before_switch(app: &mut SericApp) {
-    if app.document.history.revision() > 0
-        && let Err(err) = crate::app::backup::create_backup_now(app, "before-switch")
-    {
-        app.backup.last_backup_note = err;
     }
 }
 
@@ -348,61 +337,4 @@ pub fn polygon_vertices_editor_ui(
         any_changed = true;
     }
     any_changed
-}
-
-// .sericproj 工程包 manifest.json 摘要结构
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct PackageManifestSummary {
-    #[serde(default)]
-    pub project_name: String,
-    #[serde(default)]
-    pub source: String,
-    #[serde(default)]
-    pub license: String,
-    #[serde(default)]
-    pub bones: usize,
-    #[serde(default)]
-    pub slots: usize,
-    #[serde(default)]
-    pub animations: usize,
-    #[serde(default)]
-    pub textures: usize,
-}
-
-// 读取单文件 .seric 或工程目录的 manifest.json 摘要
-pub fn read_package_manifest(path: &Path) -> Option<PackageManifestSummary> {
-    if path.is_file() {
-        let val = seric_pipeline::single_file::read_bundle_manifest(path)?;
-        return serde_json::from_value(val).ok();
-    }
-    let text = std::fs::read_to_string(path.join("manifest.json")).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-// 递归两层扫描目录下的单文件 .seric 与 .sericproj 工程（无写盘副作用）
-pub fn scan_sericproj_packages(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    collect_packages_recursive(dir, 0, &mut out);
-    out
-}
-
-fn collect_packages_recursive(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if seric_pipeline::project_package::is_work_directory(&path) {
-            continue;
-        }
-        if path.is_dir() {
-            if path.join("project.seric").exists() {
-                out.push(path);
-            } else if depth < 2 {
-                collect_packages_recursive(&path, depth + 1, out);
-            }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("seric") {
-            out.push(path);
-        }
-    }
 }

@@ -121,6 +121,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="Seric|Physics")
     void SetSericPhysics(bool bEnabled, float Wind = 0.f, float Gravity = 1.f);
 
+    //提交额外的骨架像素位移，横轴和纵轴对应组件局部 X 和 Z。
+    UFUNCTION(BlueprintCallable, Category="Seric|Physics")
+    bool TranslatePhysics(float Dx, float Dy);
+
     //重置传送前积累的物理状态。
     UFUNCTION(BlueprintCallable, Category="Seric|Physics")
     void ResetSericPhysics();
@@ -195,6 +199,7 @@ private:
 
     SericSkeleton* Skeleton = nullptr;
     SericInstance* Instance = nullptr;
+    FVector PreviousPhysicsLocation = FVector::ZeroVector;
     int32 LastSectionCount = 0;
 
     UPROPERTY(Transient)

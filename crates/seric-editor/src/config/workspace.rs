@@ -29,6 +29,20 @@ pub struct WorkspacePage {
     pub dock_layout: Option<DockNode>,
 }
 
+//工程可携带的布局只包含页面及其停靠树。
+#[derive(Serialize)]
+pub(crate) struct WorkspaceLayout {
+    active_page: usize,
+    pages: Vec<WorkspacePage>,
+}
+
+impl super::settings::EditorConfig {
+    //为另存或后台导出建立与全局偏好独立的布局快照。
+    pub(crate) fn workspace_layout(&self) -> WorkspaceLayout {
+        WorkspaceLayout { active_page: self.active_page, pages: self.pages.clone() }
+    }
+}
+
 impl WorkspacePage {
     // 默认的商业级多页面预设
     pub fn default_pages() -> Vec<Self> {

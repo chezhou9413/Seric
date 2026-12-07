@@ -3,7 +3,7 @@
 mod mcp;
 
 use mcp::{
-    inspect_skeleton_json, load_project_with_paths, resolve_anim_index, run_stdio_mcp_server,
+    inspect_skeleton_json, load_project_with_paths as load_seric, resolve_anim_index, run_stdio_mcp_server,
 };
 use seric_core::demo::create_demo_skeleton;
 use seric_core::{encode_srb, to_json_string};
@@ -306,11 +306,6 @@ fn cmd_init_demo(args: &[String]) -> Result<String, String> {
     let demo = create_demo_skeleton();
     seric_pipeline::write_file_atomic(out, to_json_string(&demo)?).map_err(|e| format!("写入演示工程失败: {e}"))?;
     Ok(format!("已生成演示工程: {out}"))
-}
-
-fn load_seric(path: &Path) -> Result<seric_core::SkeletonData, String> {
-    let skel = load_project_with_paths(path)?;
-    Ok(skel)
 }
 
 fn print_usage() {

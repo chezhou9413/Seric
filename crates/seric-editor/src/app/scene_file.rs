@@ -1,11 +1,11 @@
 //项目、自动备份和工程包共用同一份场景描述。
 
-use super::io_ops::resolve_relative_assets;
 use super::scene::{SceneState, SecondarySkeleton};
 use super::{EditorConfig, SericApp};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use seric_core::{SkeletonData, compile_skeleton, from_json_str};
+use seric_pipeline::{resolve_relative_assets, single_file};
 use std::path::{Component, Path};
 
 //单文件直接内嵌骨架，工程包清单保存同目录内的文件名。
@@ -126,38 +126,22 @@ impl SericApp {
     pub(crate) fn read_document(&self, path: &Path) -> Result<(SkeletonData, SceneState), String> {
         let raw = std::fs::read(path)
             .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
-        if seric_pipeline::single_file::is_single_file_bundle(&raw) {
-            let entries = seric_pipeline::single_file::decode_bundle(&raw)?;
-            let cache_dir = crate::platform::user_dir("cache/projects")
-                .join(seric_pipeline::single_file::bundle_cache_key(&raw));
-            seric_pipeline::single_file::unpack_bundle_media(&entries, &cache_dir)?;
-            let proj_bytes = entries
-                .iter()
-                .find(|(k, _)| k == "project.json")
-                .map(|(_, v)| v.as_slice())
-                .ok_or_else(|| format!("单文件工程 {} 缺少 project.json", path.display()))?;
-            let file: ProjectFile<SkeletonData> = serde_json::from_slice(proj_bytes)
-                .map_err(|e| format!("解析 {} 失败：{e}", path.display()))?;
-            let prepare = |mut data: SkeletonData| {
-                compile_skeleton(&mut data)?;
-                resolve_relative_assets(&mut data, &cache_dir);
-                Ok(data)
-            };
-            let scene = match file.scene {
-                Some(scene) => SceneState::assemble(scene, &self.config, prepare)?,
-                None => SceneState::default(),
-            };
-            return Ok((prepare(file.primary)?, scene));
-        }
-
-        let text = String::from_utf8(raw)
-            .map_err(|_| format!("读取 {} 失败：文件不是有效的 UTF-8 JSON 或 Seric 容器", path.display()))?;
-        let file: ProjectFile<SkeletonData> = serde_json::from_str(&text)
+        let cache;
+        let (json, base) = if single_file::is_single_file_bundle(&raw) {
+            let bundle = single_file::Bundle::parse(&raw)?;
+            let json = bundle.project_json()?;
+            cache = crate::platform::user_dir("cache/projects").join(single_file::bundle_cache_key(&raw));
+            single_file::unpack_bundle_media(bundle.entries(), &cache)?;
+            (json, Some(cache.as_path()))
+        } else {
+            (raw.as_slice(), path.parent())
+        };
+        let file: ProjectFile<SkeletonData> = serde_json::from_slice(json)
             .map_err(|e| format!("解析 {} 失败：{e}", path.display()))?;
         let prepare = |mut data: SkeletonData| {
             compile_skeleton(&mut data)?;
-            if let Some(parent) = path.parent() {
-                resolve_relative_assets(&mut data, parent);
+            if let Some(base) = base {
+                resolve_relative_assets(&mut data, base);
             }
             Ok(data)
         };
@@ -169,45 +153,22 @@ impl SericApp {
     }
 }
 
-impl<T: std::borrow::Borrow<SkeletonData>> SceneFile<T> {
-    // 导出 Blender 风格自包含单文件 .seric（主骨架、附加角色、全部贴图与音频、可选 SRB 与布局一次性内嵌）
+impl SceneFile<SkeletonData> {
+    //把场景及其媒体写入单文件工程，附带所选布局和运行时数据。
     pub(crate) fn write_single_file(
-        &self,
+        mut self,
         dest: &Path,
         mut primary: SkeletonData,
-        workspace: Option<&EditorConfig>,
+        workspace: Option<&crate::config::workspace::WorkspaceLayout>,
         include_srb: bool,
         pretty: bool,
     ) -> Result<(usize, usize), String> {
-        let mut owned_entries: Vec<(String, Vec<u8>)> = Vec::new();
-        owned_entries.extend(
-            seric_pipeline::single_file::collect_skeleton_asset_entries(&mut primary, "assets")?,
-        );
-
-        let scene_opt = if self.secondary.is_empty() && self.active_offset == [0.0; 2] {
-            None
-        } else {
-            let mut sec_entries = Vec::with_capacity(self.secondary.len());
-            for (i, entry) in self.secondary.iter().enumerate() {
-                let mut sec_skel = entry.file.borrow().clone();
-                let prefix = format!("secondary/{i:02}/assets");
-                owned_entries.extend(
-                    seric_pipeline::single_file::collect_skeleton_asset_entries(&mut sec_skel, &prefix)?,
-                );
-                sec_entries.push(SceneEntry {
-                    file: sec_skel,
-                    offset_x: entry.offset_x,
-                    offset_y: entry.offset_y,
-                    visible: entry.visible,
-                    locked: entry.locked,
-                });
-            }
-            Some(SceneFile {
-                active_offset: self.active_offset,
-                secondary: sec_entries,
-            })
-        };
-
+        let mut owned_entries = single_file::collect_skeleton_asset_entries(&mut primary, "assets")?;
+        for (i, entry) in self.secondary.iter_mut().enumerate() {
+            let prefix = format!("secondary/{i:02}/assets");
+            owned_entries.extend(single_file::collect_skeleton_asset_entries(&mut entry.file, &prefix)?);
+        }
+        let scene_opt = (!self.secondary.is_empty() || self.active_offset != [0.0; 2]).then_some(self);
         let manifest = serde_json::json!({
             "format": "seric-single-project",
             "version": 1,
@@ -259,10 +220,9 @@ impl<T: std::borrow::Borrow<SkeletonData>> SceneFile<T> {
             bundle_refs.push((name.as_str(), bytes.as_slice()));
         }
 
-        let packed = seric_pipeline::single_file::encode_bundle(&bundle_refs)?;
-        let total_len = packed.len();
-        seric_pipeline::write_file_atomic(dest, packed)
-            .map_err(|e| format!("写入单文件工程 {} 失败：{e}", dest.display()))?;
+        let total_len = seric_pipeline::project_package::with_project_lock(dest, || {
+            single_file::write_bundle_atomic(dest, &bundle_refs)
+        })?;
         Ok((total_len, srb_len))
     }
 }

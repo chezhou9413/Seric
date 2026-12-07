@@ -8,7 +8,8 @@ use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Shape, Stroke, Vec2};
 use seric_core::Attachment;
-use std::collections::HashSet;
+mod rows;
+use rows::OutlinerHierarchy;
 
 const ROW_H: f32 = 22.0;
 const INDENT_STEP: f32 = 14.0;
@@ -391,30 +392,6 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
     }
 
     let bone_count = app.document.skeleton.bones.len();
-
-    // 单遍 O(bones + slots) 构建父子骨骼邻接表与插槽归属表
-    let mut children_by_bone: Vec<Vec<usize>> = vec![Vec::new(); bone_count];
-    let mut roots: Vec<usize> = Vec::new();
-    for (bi, b) in app.document.skeleton.bones.iter().enumerate() {
-        if let Some(p) = b.parent
-            && p < bone_count
-            && p != bi
-        {
-            children_by_bone[p].push(bi);
-        } else {
-            roots.push(bi);
-        }
-    }
-    let mut slots_by_bone: Vec<Vec<usize>> = vec![Vec::new(); bone_count];
-    for (si, s) in app.document.skeleton.slots.iter().enumerate() {
-        if s.bone_index < bone_count {
-            slots_by_bone[s.bone_index].push(si);
-        }
-    }
-    let has_kids: Vec<bool> = (0..bone_count)
-        .map(|i| !children_by_bone[i].is_empty() || !slots_by_bone[i].is_empty())
-        .collect();
-
     // 搜索过滤与纯矢量折叠/展开/锚定定位栏
     egui::Frame::new()
         .fill(pal.bg_panel)
@@ -454,11 +431,11 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     )
                     .clicked()
                     {
-                        for (i, &hk) in has_kids.iter().enumerate() {
-                            if hk {
-                                app.selection.collapsed_bones.insert(i);
-                            }
-                        }
+                        app.selection.collapsed_bones.extend(
+                            app.document.skeleton.bones.iter().filter_map(|b| b.parent)
+                                .chain(app.document.skeleton.slots.iter().map(|s| s.bone_index))
+                                .filter(|&i| i < bone_count)
+                        );
                         for g in &mut app.document.skeleton.hierarchy_groups {
                             g.collapsed = true;
                         }
@@ -523,40 +500,10 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
         }
     }
 
-    let rows = build_outliner_rows(
-        app,
-        &roots,
-        &children_by_bone,
-        &slots_by_bone,
-        &has_kids,
-        &query,
-        filtering,
-    );
-
-    // 预建骨骼与插槽的归属分组表（供右键菜单快速判断“移出当前分组”）
-    let mut bone_to_group: Vec<Option<usize>> = vec![None; bone_count];
-    let mut slot_to_group: Vec<Option<usize>> = vec![None; app.document.skeleton.slots.len()];
-    let group_labels: Vec<(usize, String, [u8; 3])> = app
-        .document
-        .skeleton
-        .hierarchy_groups
-        .iter()
-        .enumerate()
-        .map(|(gi, g)| {
-            for &b in &g.bones {
-                if b < bone_to_group.len() {
-                    bone_to_group[b] = Some(gi);
-                }
-            }
-            for &s in &g.slots {
-                if s < slot_to_group.len() {
-                    slot_to_group[s] = Some(gi);
-                }
-            }
-            (gi, g.name.clone(), g.color)
-        })
-        .collect();
-
+    let hierarchy = OutlinerHierarchy::new(&app.document.skeleton);
+    let rows = hierarchy.rows(&app.document.skeleton, &app.selection.collapsed_bones, &query);
+    let bone_to_group = &hierarchy.bone_group;
+    let slot_to_group = &hierarchy.slot_group;
     // 单遍预建骨骼角色位标记与级联隐藏表
     let roles = shared_widgets::build_bone_roles(&app.document.skeleton);
     let eff_hidden_bones = app.effective_hidden_bones();
@@ -1298,17 +1245,8 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                             pending_group_action = Some(PendingGroupAction::CreateGroupWithBone(bone_idx));
                             ui.close_menu();
                         }
-                        if !group_labels.is_empty() {
-                            ui.menu_button(lang.text("加入已有分组", "Add to Group"), |ui| {
-                                for (gi, gname, gcol) in &group_labels {
-                                    let txt = egui::RichText::new(format!("● {gname}"))
-                                        .color(Color32::from_rgb(gcol[0], gcol[1], gcol[2]));
-                                    if ui.button(txt).clicked() {
-                                        pending_group_action = Some(PendingGroupAction::AssignBone(bone_idx, *gi));
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
+                        if let Some(group) = pick_group(ui, &app.document.skeleton.hierarchy_groups, lang) {
+                            pending_group_action = Some(PendingGroupAction::AssignBone(bone_idx, group));
                         }
                         if bone_to_group.get(bone_idx).copied().flatten().is_some()
                             && ui.button(lang.text("移出当前分组", "Remove from Group")).clicked()
@@ -1480,17 +1418,8 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                             pending_group_action = Some(PendingGroupAction::CreateGroupWithSlot(slot_idx));
                             ui.close_menu();
                         }
-                        if !group_labels.is_empty() {
-                            ui.menu_button(lang.text("加入已有分组", "Add to Group"), |ui| {
-                                for (gi, gname, gcol) in &group_labels {
-                                    let txt = egui::RichText::new(format!("● {gname}"))
-                                        .color(Color32::from_rgb(gcol[0], gcol[1], gcol[2]));
-                                    if ui.button(txt).clicked() {
-                                        pending_group_action = Some(PendingGroupAction::AssignSlot(slot_idx, *gi));
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
+                        if let Some(group) = pick_group(ui, &app.document.skeleton.hierarchy_groups, lang) {
+                            pending_group_action = Some(PendingGroupAction::AssignSlot(slot_idx, group));
                         }
                         if slot_to_group.get(slot_idx).copied().flatten().is_some()
                             && ui.button(lang.text("移出当前分组", "Remove from Group")).clicked()
@@ -1708,236 +1637,22 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
     }
 }
 
-// 按严格 DFS 前序构建大纲行列表（含层级树分组文件夹，确保每个骨骼与插槽严格仅出现一次）
-fn build_outliner_rows(
-    app: &SericApp,
-    roots: &[usize],
-    children_by_bone: &[Vec<usize>],
-    slots_by_bone: &[Vec<usize>],
-    has_kids: &[bool],
-    query: &str,
-    filtering: bool,
-) -> Vec<OutlinerRow> {
-    let bone_count = app.document.skeleton.bones.len();
-    let slot_count = app.document.skeleton.slots.len();
-    let mut rows = Vec::with_capacity(
-        bone_count + slot_count + app.document.skeleton.hierarchy_groups.len(),
-    );
-
-    // 搜索过滤模式保持扁平全量检索，保证任何分组内的节点都能秒搜
-    if filtering {
-        let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
-        while let Some(bone_idx) = stack.pop() {
-            let bone_slots = &slots_by_bone[bone_idx];
-            let child_bones = &children_by_bone[bone_idx];
-            let bone_matches = app.document.skeleton.bones[bone_idx]
-                .name
-                .to_lowercase()
-                .contains(query);
-            let mut matched_slots: Vec<usize> = Vec::new();
-            for &si in bone_slots {
-                if app.document.skeleton.slots[si].name.to_lowercase().contains(query) {
-                    matched_slots.push(si);
+//右键菜单打开时才读取分组名称和颜色。
+fn pick_group(ui: &mut egui::Ui, groups: &[seric_core::HierarchyGroup], lang: crate::config::i18n::Language) -> Option<usize> {
+    let mut selected = None;
+    if !groups.is_empty() {
+        ui.menu_button(lang.text("加入已有分组", "Add to Group"), |ui| {
+            for (i, group) in groups.iter().enumerate() {
+                let [r, g, b] = group.color;
+                let name = egui::RichText::new(format!("● {}", group.name)).color(Color32::from_rgb(r, g, b));
+                if ui.button(name).clicked() {
+                    selected = Some(i);
+                    ui.close_menu();
                 }
             }
-            if bone_matches || !matched_slots.is_empty() {
-                rows.push(OutlinerRow::Bone {
-                    bone_idx,
-                    depth: 0,
-                    has_kids: has_kids[bone_idx],
-                    is_collapsed: false,
-                    is_last: true,
-                    anc_mask: 0,
-                });
-                let total_ms = matched_slots.len();
-                for (mi, si) in matched_slots.into_iter().enumerate() {
-                    rows.push(OutlinerRow::Slot {
-                        slot_idx: si,
-                        bone_idx,
-                        depth: 1,
-                        is_last: mi + 1 == total_ms,
-                        anc_mask: 0,
-                    });
-                }
-            }
-            for &cb in child_bones.iter().rev() {
-                stack.push(cb);
-            }
-        }
-        return rows;
-    }
-
-    // 预建归属分组表：确保每个骨骼与插槽仅归属最后一个声明它的有效分组
-    let mut bone_group: Vec<Option<usize>> = vec![None; bone_count];
-    let mut slot_group: Vec<Option<usize>> = vec![None; slot_count];
-    for (gi, g) in app.document.skeleton.hierarchy_groups.iter().enumerate() {
-        for &b in &g.bones {
-            if b < bone_count {
-                bone_group[b] = Some(gi);
-            }
-        }
-        for &s in &g.slots {
-            if s < slot_count {
-                slot_group[s] = Some(gi);
-            }
-        }
-    }
-
-    // 局部 DFS 辅助：在 scope_group 范围内展开一棵骨骼子树，跳过明确归属其他分组的节点
-    let push_bone_subtree = |rows: &mut Vec<OutlinerRow>,
-                             entry_bones: &[usize],
-                             base_depth: u16,
-                             base_anc_mask: u64,
-                             has_trailing_siblings: bool,
-                             scope_group: Option<usize>,
-                             emitted_slots: &mut HashSet<usize>| {
-        let mut stack: Vec<(usize, u16, bool, u64)> = Vec::with_capacity(64);
-        let total = entry_bones.len();
-        for (i, &b) in entry_bones.iter().enumerate().rev() {
-            let is_last = !has_trailing_siblings && (i + 1 == total);
-            stack.push((b, base_depth, is_last, base_anc_mask));
-        }
-        while let Some((bone_idx, depth, is_last, anc_mask)) = stack.pop() {
-            let vis_slots: Vec<usize> = slots_by_bone[bone_idx]
-                .iter()
-                .copied()
-                .filter(|&si| match slot_group[si] {
-                    None => true,
-                    Some(sg) => scope_group == Some(sg),
-                })
-                .collect();
-            let vis_children: Vec<usize> = children_by_bone[bone_idx]
-                .iter()
-                .copied()
-                .filter(|&cb| match bone_group[cb] {
-                    None => true,
-                    Some(bg) => scope_group == Some(bg),
-                })
-                .collect();
-            let node_has_kids = !vis_slots.is_empty() || !vis_children.is_empty();
-            let is_collapsed = app.selection.collapsed_bones.contains(&bone_idx);
-            let child_anc_mask = if depth == 0 {
-                0
-            } else {
-                let bit_idx = (depth - 1) as usize;
-                if !is_last && bit_idx < 64 {
-                    anc_mask | (1u64 << bit_idx)
-                } else {
-                    anc_mask
-                }
-            };
-            rows.push(OutlinerRow::Bone {
-                bone_idx,
-                depth,
-                has_kids: node_has_kids,
-                is_collapsed,
-                is_last,
-                anc_mask,
-            });
-            for &si in &vis_slots {
-                emitted_slots.insert(si);
-            }
-            if !is_collapsed {
-                let child_depth = depth.saturating_add(1);
-                let has_child_bones = !vis_children.is_empty();
-                let slen = vis_slots.len();
-                for (si_pos, &si) in vis_slots.iter().enumerate() {
-                    rows.push(OutlinerRow::Slot {
-                        slot_idx: si,
-                        bone_idx,
-                        depth: child_depth,
-                        is_last: !has_child_bones && (si_pos + 1 == slen),
-                        anc_mask: child_anc_mask,
-                    });
-                }
-                let clen = vis_children.len();
-                for (ci, &cb) in vis_children.iter().enumerate().rev() {
-                    stack.push((cb, child_depth, ci + 1 == clen, child_anc_mask));
-                }
-            }
-        }
-    };
-
-    // 1. 优先渲染所有层级树分组文件夹及其内部骨骼/插槽树
-    let mut dummy_slots = HashSet::new();
-    for (gi, g) in app.document.skeleton.hierarchy_groups.iter().enumerate() {
-        let entry_bones: Vec<usize> = g
-            .bones
-            .iter()
-            .copied()
-            .filter(|&b| {
-                b < bone_count
-                    && bone_group[b] == Some(gi)
-                    && app.document.skeleton.bones[b]
-                        .parent
-                        .and_then(|p| bone_group.get(p).copied().flatten())
-                        != Some(gi)
-            })
-            .collect();
-        let group_slots: Vec<usize> = g
-            .slots
-            .iter()
-            .copied()
-            .filter(|&s| s < slot_count && slot_group[s] == Some(gi))
-            .collect();
-        let g_has_kids = !entry_bones.is_empty() || !group_slots.is_empty();
-        rows.push(OutlinerRow::Group {
-            group_idx: gi,
-            has_kids: g_has_kids,
-            is_collapsed: g.collapsed,
         });
-        if !g.collapsed && g_has_kids {
-            let mut emitted_in_group = HashSet::new();
-            // 先预判哪些插槽不挂在组内骨骼下，作为组内直属插槽展示
-            let mut group_bone_set: HashSet<usize> = HashSet::new();
-            let mut bfs = entry_bones.clone();
-            while let Some(b) = bfs.pop() {
-                if group_bone_set.insert(b) {
-                    for &cb in &children_by_bone[b] {
-                        if bone_group[cb].is_none() || bone_group[cb] == Some(gi) {
-                            bfs.push(cb);
-                        }
-                    }
-                }
-            }
-            let direct_slots: Vec<usize> = group_slots
-                .iter()
-                .copied()
-                .filter(|&si| !group_bone_set.contains(&app.document.skeleton.slots[si].bone_index))
-                .collect();
-            let has_direct_slots = !direct_slots.is_empty();
-            push_bone_subtree(
-                &mut rows,
-                &entry_bones,
-                1,
-                0,
-                has_direct_slots,
-                Some(gi),
-                &mut emitted_in_group,
-            );
-            let dlen = direct_slots.len();
-            for (di, si) in direct_slots.into_iter().enumerate() {
-                if !emitted_in_group.contains(&si) {
-                    rows.push(OutlinerRow::Slot {
-                        slot_idx: si,
-                        bone_idx: app.document.skeleton.slots[si].bone_index,
-                        depth: 1,
-                        is_last: di + 1 == dlen,
-                        anc_mask: 0,
-                    });
-                }
-            }
-        }
     }
-
-    // 2. 渲染未归入分组的剩余骨架树
-    let ungrouped_roots: Vec<usize> = roots
-        .iter()
-        .copied()
-        .filter(|&r| bone_group[r].is_none())
-        .collect();
-    push_bone_subtree(&mut rows, &ungrouped_roots, 0, 0, false, None, &mut dummy_slots);
-    rows
+    selected
 }
 
 // 查找当前选中插槽或骨骼在大纲行表中的索引位置

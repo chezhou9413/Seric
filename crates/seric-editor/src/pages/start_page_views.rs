@@ -4,7 +4,7 @@ use super::start_page::{
     CaseItem, StartPageTab, case_matches_filter, case_tag_color, grid_column_count,
 };
 use super::templates::{self, ProjectTemplate};
-use crate::app::{AppScreen, SericApp};
+use crate::app::SericApp;
 use crate::config::i18n::Language;
 use crate::config::settings::RecentProject;
 use crate::ui::svg_icons::{self, SvgIcon};
@@ -21,18 +21,15 @@ pub(super) fn show_projects_tab(
     pal: theme::LivePalette,
 ) {
     let query = app.panels.start_page.search.trim().to_lowercase();
-    let category = app.panels.start_page.category.clone();
-
-    if query.is_empty() && category.is_empty() && !app.config.recent_projects.is_empty() {
+    if query.is_empty() && app.panels.start_page.category.is_empty() && !app.config.recent_projects.is_empty() {
         show_recent_quick_strip(app, ui, lang, pal);
         ui.add_space(12.0);
     }
 
-    let cases = app.cases.clone();
-    let filtered: Vec<(usize, &CaseItem)> = cases
+    let filtered: Vec<(usize, &CaseItem)> = app.cases
         .iter()
         .enumerate()
-        .filter(|(_, c)| case_matches_filter(c, &category, &query))
+        .filter(|(_, c)| case_matches_filter(c, &app.panels.start_page.category, &query))
         .collect();
 
     if filtered.is_empty() {
@@ -62,10 +59,8 @@ pub(super) fn show_projects_tab(
         }
     }
 
-    if let Some(idx) = open_case_idx
-        && let Some(case) = cases.get(idx)
-    {
-        open_case_item(app, ui.ctx(), case);
+    if let Some(idx) = open_case_idx {
+        open_case_item(app, ui.ctx(), idx);
     }
 }
 
@@ -76,7 +71,7 @@ fn show_recent_quick_strip(
     lang: Language,
     pal: theme::LivePalette,
 ) {
-    let recents = app.config.recent_projects.clone();
+    let recents = &app.config.recent_projects;
     let max_show = grid_column_count(ui.available_width(), 210.0, 4).min(recents.len());
     let mut open_req: Option<(String, bool)> = None;
 
@@ -378,7 +373,7 @@ pub(super) fn show_recent_tab(
     lang: Language,
     pal: theme::LivePalette,
 ) {
-    let recents = app.config.recent_projects.clone();
+    let recents = &app.config.recent_projects;
     if recents.is_empty() {
         ui.add_space(28.0);
         ui.vertical_centered(|ui| {
@@ -727,8 +722,9 @@ fn show_empty_filter_state(
     });
 }
 
-fn open_case_item(app: &mut SericApp, ctx: &egui::Context, case: &CaseItem) {
-    match &case.path {
+//只取用户点选的工程路径，列表绘制直接借用目录条目。
+fn open_case_item(app: &mut SericApp, ctx: &egui::Context, idx: usize) {
+    let opened = match app.cases[idx].path.clone().as_deref() {
         Some(p) if p.is_file() => app.open_seric_file_path(ctx, p),
         Some(dir) => app.open_project_package_path(ctx, dir),
         None => {
@@ -737,11 +733,10 @@ fn open_case_item(app: &mut SericApp, ctx: &egui::Context, case: &CaseItem) {
                 ctx,
                 demo,
                 "已打开官方演示：丝线灵偶 · 跃起挥斩".to_string(),
-            );
+            )
         }
-    }
-    app.document.playing = true;
-    app.panels.screen = AppScreen::Editor;
+    };
+    if opened { app.document.playing = true; }
 }
 
 fn open_recent_path(app: &mut SericApp, ctx: &egui::Context, path: &str, is_pkg: bool) {

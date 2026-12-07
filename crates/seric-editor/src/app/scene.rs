@@ -190,7 +190,7 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let file_multi = tmp.join("multi.seric");
         app.scene
-            .describe(|s| s)
+            .describe(SkeletonData::clone)
             .write_single_file(&file_multi, app.document.skeleton.clone(), None, true, false)
             .unwrap();
 
@@ -202,7 +202,7 @@ mod tests {
         let file_single = tmp.join("single.seric");
         app.scene = SceneState::default();
         app.scene
-            .describe(|s| s)
+            .describe(SkeletonData::clone)
             .write_single_file(&file_single, app.document.skeleton.clone(), None, false, false)
             .unwrap();
         let (_, empty_scene) = app.read_document(&file_single).unwrap();

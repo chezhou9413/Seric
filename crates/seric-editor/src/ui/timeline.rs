@@ -15,7 +15,7 @@ use crate::ui::timeline_key_inspector::{
 use crate::ui::timeline_ops::{
     BoneChannelKind, DopeDragMode, DopeKeyId, DopeKeyTarget, DopesheetState, apply_batch_retime,
     collect_summary_times, collect_target_times, copy_selected_keys, delete_selected_dope_keys,
-    offset_cycle_tracks, paste_clipboard_keys,
+    offset_cycle_tracks, paste_clipboard_keys, repeat_selected_to_end,
 };
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Vec2};
 use seric_core::Constraint;
@@ -440,6 +440,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     match show_selected_keyframe_inspector(app, ui, duration) {
         InspectorAction::Copy => dopesheet_copy(app),
         InspectorAction::Paste => dopesheet_paste(app, duration),
+        InspectorAction::RepeatToEnd => dopesheet_repeat_to_end(app),
         InspectorAction::Delete => dopesheet_delete_selected(app),
         InspectorAction::ClearSelection => app.document.dopesheet.selected_keys.clear(),
         InspectorAction::None => {}
@@ -644,6 +645,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         .max_height(avail_h)
         .auto_shrink([false, false])
         .enable_scrolling(!wheel_mod_held)
+        .drag_to_scroll(false)
         .show(ui, |ui| {
             let (body_rect, body_resp) =
                 ui.allocate_exact_size(Vec2::new(total_w, content_h), Sense::click_and_drag());
@@ -709,10 +711,10 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 };
             }
 
-            // 左键开始拖拽：命中关键帧 -> 批量平移选中帧（含总览整列拖动）；命中空白 -> 拉框多选关键帧
+            //用按下位置判定拖动对象，快速移动超过菱形范围时仍然抓住原帧。
             let additive = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
             if body_resp.drag_started_by(egui::PointerButton::Primary)
-                && let Some(pos) = body_resp.interact_pointer_pos()
+                && let Some(pos) = ui.input(|i| i.pointer.press_origin())
                 && pos.x >= body_track_left
                 && let Some(ai) = app.document.instance.current_animation
             {
@@ -742,10 +744,16 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     clicked_key_target = Some(target);
                     if let Some(orig_anim) = app.document.skeleton.animations.get(ai).cloned() {
                         app.document.history.begin_drag(&app.document.skeleton);
+                        let dope = &app.document.dopesheet;
+                        let grab_offset = hit_t - dope.x_to_time(pos.x, body_track_left, body_track_w, duration);
+                        let (first, last) = dope.selected_keys.iter().map(|k| k.time_sec()).fold((hit_t, hit_t), |(a, b), t| (a.min(t), b.max(t)));
                         app.seek_to_time(hit_t);
                         app.document.dopesheet.drag = DopeDragMode::MoveSelected {
                             anim_idx: ai,
                             anchor_time: hit_t,
+                            grab_offset,
+                            delta_bounds: (-first.max(0.0), (duration - last).max(0.0)),
+                            last_delta: 0.0,
                             orig_anim,
                             orig_keys: app.document.dopesheet.selected_keys.clone(),
                             moved: false,
@@ -791,7 +799,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                                 .dopesheet
                                 .selected_keys
                                 .iter()
-                                .position(|k| k.target == target && (k.time_ms - id.time_ms).abs() <= 6)
+                                .position(|k| *k == id)
                             {
                                 app.document.dopesheet.selected_keys.remove(p);
                             } else {
@@ -914,6 +922,10 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
                 if ctx_sel_cnt > 0 {
                     ui.separator();
+                    if ui.add_enabled(ctx_sel_cnt > 1, egui::Button::new(lang.text("循环关键帧到动画末尾", "Repeat Keys to Animation End"))).clicked() {
+                        pending_ctx_action = Some(InspectorAction::RepeatToEnd);
+                        ui.close_menu();
+                    }
                     ui.menu_button(lang.text("设置缓动曲线", "Set Curve"), |ui| {
                         for (lbl, preset) in curve_presets(lang) {
                             if ui.button(lbl).clicked() {
@@ -976,9 +988,10 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     let any_down = ui.input(|i| i.pointer.primary_down() || i.pointer.middle_down());
     let cur_ptr = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
     if !matches!(app.document.dopesheet.drag, DopeDragMode::None) {
-        if any_down && let Some(pos) = cur_ptr {
-            let drag_snap = app.document.dopesheet.drag.clone();
-            match drag_snap {
+        let released = ui.input(|i| i.pointer.any_released());
+        if (any_down || released) && let Some(pos) = cur_ptr {
+            let mut drag = std::mem::replace(&mut app.document.dopesheet.drag, DopeDragMode::None);
+            match &mut drag {
                 DopeDragMode::ScrubRuler => {
                     let raw_t = app
                         .document
@@ -992,18 +1005,21 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     orig_min,
                     orig_max,
                 } => {
-                    let span = (orig_max - orig_min).max(1e-4);
-                    let dt = -((pos.x - start_x) / track_w.max(1.0)) * span;
-                    let lo = (orig_min + dt).clamp(0.0, (duration - span).max(0.0));
+                    let span = (*orig_max - *orig_min).max(1e-4);
+                    let dt = -((pos.x - *start_x) / track_w.max(1.0)) * span;
+                    let lo = (*orig_min + dt).clamp(0.0, (duration - span).max(0.0));
                     app.document.dopesheet.view_t_min = lo;
                     app.document.dopesheet.view_t_max = (lo + span).min(duration);
                 }
                 DopeDragMode::MoveSelected {
                     anim_idx,
                     anchor_time,
+                    grab_offset,
+                    delta_bounds,
+                    last_delta,
                     orig_anim,
                     orig_keys,
-                    ..
+                    moved,
                 } => {
                     let raw_t = app.document.dopesheet.x_to_time(
                         pos.x,
@@ -1011,17 +1027,16 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         body_track_w_saved,
                         duration,
                     );
-                    let target_t = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
-                    let dt = target_t - anchor_time;
-                    if let Some(anim) = app.document.skeleton.animations.get_mut(anim_idx) {
-                        let new_sel = apply_batch_retime(&orig_anim, anim, &orig_keys, |t| {
+                    let target_t = snap_timeline_time(app, raw_t + *grab_offset, active_bpm, beat_start, fps, duration);
+                    let dt = (target_t - *anchor_time).clamp(delta_bounds.0, delta_bounds.1);
+                    if dt != *last_delta && let Some(anim) = app.document.skeleton.animations.get_mut(*anim_idx) {
+                        let new_sel = apply_batch_retime(orig_anim, anim, orig_keys, |t| {
                             (t + dt).clamp(0.0, duration)
                         });
                         app.document.dopesheet.selected_keys = new_sel;
-                        if let DopeDragMode::MoveSelected { moved, .. } = &mut app.document.dopesheet.drag {
-                            *moved = *moved || dt.abs() > 1e-4;
-                        }
-                        app.seek_to_time(target_t);
+                        *last_delta = dt;
+                        *moved = dt != 0.0;
+                        app.seek_to_time(*anchor_time + dt);
                     }
                 }
                 DopeDragMode::ScaleSelected {
@@ -1030,31 +1045,31 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     orig_edge_t,
                     orig_anim,
                     orig_keys,
-                    ..
+                    moved,
                 } => {
                     let raw_t = app
                         .document
                         .dopesheet
                         .x_to_time(pos.x, track_left, track_w, duration);
                     let new_edge = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
-                    let old_span = orig_edge_t - pivot_t;
+                    let old_span = *orig_edge_t - *pivot_t;
                     if old_span.abs() > 1e-3
-                        && let Some(anim) = app.document.skeleton.animations.get_mut(anim_idx)
+                        && let Some(anim) = app.document.skeleton.animations.get_mut(*anim_idx)
                     {
-                        let factor = ((new_edge - pivot_t) / old_span).clamp(0.05, 8.0);
-                        let new_sel = apply_batch_retime(&orig_anim, anim, &orig_keys, |t| {
-                            (pivot_t + (t - pivot_t) * factor).clamp(0.0, duration)
+                        let factor = ((new_edge - *pivot_t) / old_span).clamp(0.05, 8.0);
+                        let new_sel = apply_batch_retime(orig_anim, anim, orig_keys, |t| {
+                            (*pivot_t + (t - *pivot_t) * factor).clamp(0.0, duration)
                         });
                         app.document.dopesheet.selected_keys = new_sel;
-                        if let DopeDragMode::ScaleSelected { moved, .. } = &mut app.document.dopesheet.drag {
-                            *moved = *moved || (factor - 1.0).abs() > 1e-3;
-                        }
+                        *moved = (factor - 1.0).abs() > 1e-3;
                         app.refresh_pose();
                     }
                 }
                 DopeDragMode::BoxSelect { .. } | DopeDragMode::None => {}
             }
-        } else {
+            app.document.dopesheet.drag = drag;
+        }
+        if !any_down {
             let finished = std::mem::replace(&mut app.document.dopesheet.drag, DopeDragMode::None);
             match finished {
                 DopeDragMode::BoxSelect { start, additive } => {
@@ -1114,6 +1129,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         match act {
             InspectorAction::Copy => dopesheet_copy(app),
             InspectorAction::Paste => dopesheet_paste(app, duration),
+            InspectorAction::RepeatToEnd => dopesheet_repeat_to_end(app),
             InspectorAction::Delete => dopesheet_delete_selected(app),
             InspectorAction::ClearSelection => app.document.dopesheet.selected_keys.clear(),
             InspectorAction::None => {}
@@ -1298,6 +1314,12 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                 let step_1f = 1.0 / fps as f32;
                 ui.menu_button(egui::RichText::new(lang.text("工具 ▾", "Tools ▾")).size(10.5), |ui| {
                     ui.set_min_width(196.0);
+                    if ui.add_enabled(sel_cnt > 1, egui::Button::new(lang.text("循环关键帧到动画末尾", "Repeat Keys to Animation End")))
+                        .on_hover_text(lang.text("用前两个时间点的间隔衔接下一轮，保留已有关键帧。", "Repeat with the first spacing between cycles, preserving existing keys."))
+                        .clicked() {
+                        dopesheet_repeat_to_end(app);
+                        ui.close_menu();
+                    }
                     if svg_icons::svg_menu_item(
                         ui,
                         SvgIcon::KeyAdd,
@@ -1639,6 +1661,23 @@ fn dopesheet_paste(app: &mut SericApp, duration: f32) {
         app.document.dopesheet.selected_keys = pasted;
         app.refresh_pose();
         app.status_message = format!("已在 {paste_t:.2}s 粘贴 {n} 个关键帧");
+    }
+}
+
+//将循环结果作为一次可撤销的编辑提交，保留原选区和剪贴板。
+fn dopesheet_repeat_to_end(app: &mut SericApp) {
+    let Some(ai) = app.document.instance.current_animation else { return };
+    let Some(mut anim) = app.document.skeleton.animations.get(ai).cloned() else { return };
+    let lang = app.config.language;
+    match repeat_selected_to_end(&mut anim, &app.document.dopesheet.selected_keys) {
+        None => app.status_message = lang.text("请选择至少两个不同时间的关键帧", "Select keys at two or more different times").to_owned(),
+        Some(0) => app.status_message = lang.text("动画末尾前没有可填入的空位", "No unoccupied key times remain before the end").to_owned(),
+        Some(count) => {
+            app.push_history_snapshot();
+            app.document.skeleton.animations[ai] = anim;
+            app.refresh_pose();
+            app.status_message = format!("{} {count}", lang.text("循环生成的关键帧数", "Repeated keys added"));
+        }
     }
 }
 

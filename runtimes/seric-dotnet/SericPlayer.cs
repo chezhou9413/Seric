@@ -118,6 +118,9 @@ public sealed partial class SericPlayer : IDisposable
     //清除之前的物理积分。
     public void ResetPhysics() => NativeMethods.seric_instance_reset_physics(_instance);
 
+    //把宿主在骨架平面内的像素位移传给下一次物理积分。
+    public bool TranslatePhysics(float dx, float dy) => NativeMethods.seric_instance_translate_physics(_instance, dx, dy);
+
     //按当前帧前后顺序取得角色局部坐标下的可见插槽。
     public unsafe string[] PickSlots(float x, float y)
     {

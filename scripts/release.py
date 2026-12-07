@@ -7,9 +7,10 @@ import subprocess
 import tarfile
 import tomllib
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
-ROOT = Path(__file__).resolve().parents[1]
+from package_files import ROOT, file_sha256
+
 DIST = ROOT / "dist"
 
 
@@ -121,7 +122,7 @@ def main():
     for name in names:
         package = DIST / name
         checksum = DIST / (name + ".sha256")
-        digest = hashlib.sha256(package.read_bytes()).hexdigest()
+        digest = file_sha256(package)
         if checksum.read_text(encoding="ascii").split() != [digest, name]:
             raise ValueError(f"{name} 的校验文件不匹配")
         checked_contents(package, version, shared)

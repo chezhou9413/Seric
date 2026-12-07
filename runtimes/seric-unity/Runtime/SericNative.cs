@@ -55,6 +55,8 @@ namespace Seric.Unity
         [DllImport(Dll)] public static extern void seric_instance_evaluate(IntPtr inst, IntPtr skel, float seconds);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_bone_world(IntPtr inst, uint bone, out BoneMatrix matrix);
         [DllImport(Dll)] public static extern void seric_instance_reset_physics(IntPtr inst);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool seric_instance_translate_physics(IntPtr inst, float dx, float dy);
         [DllImport(Dll)] public static extern void seric_instance_set_physics_params(IntPtr inst, [MarshalAs(UnmanagedType.I1)] bool enabled, float windOffset, float gravityScale);
         [DllImport(Dll)] public static extern uint seric_instance_bounding_box_vertices(IntPtr inst, IntPtr skel, uint slot, float* xy, uint capacity);
     }

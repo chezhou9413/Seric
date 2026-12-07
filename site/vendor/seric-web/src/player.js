@@ -162,6 +162,9 @@ export class SericPose {
   //角色瞬移后清除积分状态。
   resetPhysics() { this.api.seric_instance_reset_physics(this.instance); }
 
+  //提交额外的骨架像素位移，供下一次 update 推进物理惯性。
+  translatePhysics(dx, dy) { return !!this.api.seric_instance_translate_physics(this.instance, dx, dy); }
+
   //将多套皮肤按叠放顺序交给运行时。
   setSkins(indices) {
     const count = this.skeleton.skins?.length ?? 0;

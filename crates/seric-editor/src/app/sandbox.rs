@@ -97,8 +97,6 @@ mod tests {
             EditorConfig::default(),
             PluginHost::default(),
             TutorialSystem::default(),
-            Vec::new(),
-            Vec::new(),
         );
         for preset in [SandboxPreset::None, SandboxPreset::Blank] {
             app.document.skeleton.name = "原工程".into();

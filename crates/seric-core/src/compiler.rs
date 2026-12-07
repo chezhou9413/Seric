@@ -81,6 +81,9 @@ pub fn compile_skeleton(data: &mut SkeletonData) -> Result<(), String> {
             phy_t.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
         }
         anim.draw_order.sort_by(|a, b| a.time.total_cmp(&b.time));
+        if anim.events.iter().any(|event| !event.time.is_finite()) {
+            return Err(format!("动画 '{}' 包含无效的事件时间", anim.name));
+        }
         anim.events.sort_by(|a, b| a.time.total_cmp(&b.time));
     }
 

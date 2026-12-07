@@ -507,7 +507,13 @@ pub unsafe extern "C" fn seric_instance_command_dark_color(
     true
 }
 
-// 重置实例中全部物理弹簧约束的惯性状态（切换角色姿态或瞬移时调用）
+//提交宿主平移，单位为骨架像素，正方向为右和上。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_translate_physics(instance: *mut SkeletonInstance, dx: f32, dy: f32) -> bool {
+    unsafe { instance.as_mut() }.is_some_and(|inst| inst.translate_physics(dx, dy))
+}
+
+//重置实例中全部物理弹簧约束的惯性状态（切换角色姿态或瞬移时调用）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seric_instance_reset_physics(instance: *mut SkeletonInstance) {
     if instance.is_null() {

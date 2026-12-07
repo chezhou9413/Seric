@@ -7,8 +7,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from package_desktop import HEADER, ROOT, copy, linux_permissions, sources
-from package_web_runtimes import core_notices, publish
+from package_files import (
+    HEADER, ROOT, RUNTIME_SOURCES, copy, copy_runtime, core_notices, linux_permissions, publish_archive,
+)
 
 
 def main():
@@ -28,13 +29,8 @@ def main():
         copy(ROOT / "LICENSE.txt", stage / "LICENSE.txt")
         copy(HEADER, stage / "include/seric.h")
         core_notices(stage / "licenses")
-        for runtime in ("seric-dotnet", "seric-godot", "seric-unreal", "seric-unity", "seric-web"):
-            sources(src / runtime, stage / runtime)
-        cocos = Path("seric-cocos")
-        for folder in ("assets", "extensions"):
-            shutil.copytree(src / cocos / folder, stage / cocos / folder)
-        for file in ("README.md", "Binaryen-LICENSE.txt"):
-            copy(src / cocos / file, stage / cocos / file)
+        for runtime in RUNTIME_SOURCES:
+            copy_runtime(runtime, stage / runtime)
         for file in ("Seric.Runtime.dll", "Seric.Runtime.deps.json"):
             path = Path("seric-dotnet/bin/Release/net8.0") / file
             copy(src / path, stage / path)
@@ -72,14 +68,14 @@ def main():
             for file in sorted(stage.rglob("*")):
                 if file.is_file():
                     output.write(file, name + "/" + file.relative_to(stage).as_posix())
-        publish(archive, dist)
+        publish_archive(archive, dist)
         package = stage / "seric-unity"
         copy(ROOT / "LICENSE.txt", package / "LICENSE.txt")
         shutil.copytree(stage / "licenses", package / "licenses")
         archive = stage.parent / f"com.seric.runtime-{version}.tgz"
         with tarfile.open(archive, "w:gz") as output:
             output.add(package, arcname="package", filter=linux_permissions)
-        publish(archive, dist)
+        publish_archive(archive, dist)
 
 
 if __name__ == "__main__":

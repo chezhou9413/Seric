@@ -264,68 +264,46 @@ pub fn sample_physics(
     Some(pa.lerp(pb, alpha))
 }
 
-// 原地采样并混合 FFD 自由网格顶点偏移，零堆分配复用目标缓冲区容量
-pub fn sample_deform_into(keys: &[KeyframeDeform], time: f32, dst: &mut Vec<Vec2>, alpha: f32) {
-    if keys.is_empty() {
-        return;
-    }
-    let full = alpha >= 1.0 - 1e-6;
-    if time <= keys[0].time {
-        let src = &keys[0].offsets;
-        if full {
-            dst.clear();
-            dst.extend_from_slice(src);
-        } else {
-            if dst.len() < src.len() {
-                dst.resize(src.len(), Vec2::ZERO);
-            }
-            for (d, s) in dst.iter_mut().zip(src.iter()) {
-                *d = d.lerp(*s, alpha);
-            }
+//将单帧变形按轨道权重混入已有偏移，部分混合保留较长轨道的尾部。
+fn blend_deform_key(dst: &mut Vec<Vec2>, offsets: &[Vec2], alpha: f32) {
+    if alpha >= 1.0 - 1e-6 {
+        dst.clear();
+        dst.extend_from_slice(offsets);
+    } else {
+        if dst.len() < offsets.len() {
+            dst.resize(offsets.len(), Vec2::ZERO);
         }
-        return;
-    }
-    let last = keys.len() - 1;
-    if time >= keys[last].time {
-        let src = &keys[last].offsets;
-        if full {
-            dst.clear();
-            dst.extend_from_slice(src);
-        } else {
-            if dst.len() < src.len() {
-                dst.resize(src.len(), Vec2::ZERO);
-            }
-            for (d, s) in dst.iter_mut().zip(src.iter()) {
-                *d = d.lerp(*s, alpha);
-            }
+        for (value, &offset) in dst.iter_mut().zip(offsets) {
+            *value = value.lerp(offset, alpha);
         }
-        return;
     }
+}
 
+//在原缓冲区采样网格变形，复用已分配的顶点容量。
+pub fn sample_deform_into(keys: &[KeyframeDeform], time: f32, dst: &mut Vec<Vec2>, alpha: f32) {
+    let Some(first) = keys.first() else { return };
+    if time <= first.time {
+        blend_deform_key(dst, &first.offsets, alpha);
+        return;
+    }
+    let last = &keys[keys.len() - 1];
+    if time >= last.time {
+        blend_deform_key(dst, &last.offsets, alpha);
+        return;
+    }
     let idx = keys.partition_point(|k| k.time <= time);
     let a = &keys[idx - 1];
     let b = &keys[idx];
     let span = b.time - a.time;
     if span <= 1e-6 {
-        let src = &b.offsets;
-        if full {
-            dst.clear();
-            dst.extend_from_slice(src);
-        } else {
-            if dst.len() < src.len() {
-                dst.resize(src.len(), Vec2::ZERO);
-            }
-            for (d, s) in dst.iter_mut().zip(src.iter()) {
-                *d = d.lerp(*s, alpha);
-            }
-        }
+        blend_deform_key(dst, &b.offsets, alpha);
         return;
     }
     let t = sample_curve(a.curve, (time - a.time) / span);
     let len = a.offsets.len().max(b.offsets.len());
-    if full {
+    if alpha >= 1.0 - 1e-6 {
         dst.clear();
-        dst.reserve(len.saturating_sub(dst.capacity()));
+        dst.reserve(len);
         for i in 0..len {
             let va = a.offsets.get(i).copied().unwrap_or(Vec2::ZERO);
             let vb = b.offsets.get(i).copied().unwrap_or(Vec2::ZERO);

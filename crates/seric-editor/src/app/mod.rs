@@ -103,13 +103,13 @@ impl SericApp {
         tutorial.reload_catalog(&plugin_host.plugins);
         tutorial.show_onboarding_modal = !config.onboarding_seen;
 
-        let managed_projects = project_manager::scan_projects(Path::new(&config.projects_root));
-        let cases = start_page::scan_case_gallery();
-        Self::from_catalogs(config, plugin_host, tutorial, managed_projects, cases)
+        let mut app = Self::from_catalogs(config, plugin_host, tutorial);
+        app.refresh_project_manager();
+        app
     }
 
-    //已发现的插件、教程和工程目录用于组装内存中的初始会话。
-    fn from_catalogs(config: EditorConfig, plugin_host: PluginHost, tutorial: TutorialSystem, managed_projects: Vec<ManagedProject>, cases: Vec<CaseItem>) -> Self {
+    //使用已载入的插件与教程组装初始会话。
+    fn from_catalogs(config: EditorConfig, plugin_host: PluginHost, tutorial: TutorialSystem) -> Self {
         let skeleton = create_demo_skeleton();
 
         let initial_mode = config.pages[config.active_page].mode;
@@ -140,8 +140,8 @@ impl SericApp {
             keymap_search: String::new(),
             keymap_filter_category: None,
             keymap_only_conflicts: false,
-            cases,
-            managed_projects,
+            cases: Vec::new(),
+            managed_projects: Vec::new(),
             project_search: String::new(),
             pending_delete_project: None,
             gl_renderer: Arc::new(Mutex::new(GlBatchRenderer::default())),
@@ -173,8 +173,7 @@ impl SericApp {
             if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sericproj"))
                 || (path.is_dir() && path.join("project.seric").is_file())
             {
-                app.open_project_package_path(ctx, &path);
-                if app.document.instance.current_animation.is_some() {
+                if app.open_project_package_path(ctx, &path) && app.document.instance.current_animation.is_some() {
                     app.document.playing = true;
                 }
             } else if path.is_file() {
@@ -217,8 +216,15 @@ impl SericApp {
         self.tutorial.active_highlight_target()
     }
 
+    //刷新用户工程和示例目录，并在状态栏显示读取失败的原因。
     pub fn refresh_project_manager(&mut self) {
-        self.managed_projects = project_manager::scan_projects(Path::new(&self.config.projects_root));
+        match project_manager::scan_projects(Path::new(&self.config.projects_root)) {
+            Ok(projects) => self.managed_projects = projects,
+            Err(error) => {
+                self.managed_projects.clear();
+                self.status_message = error;
+            }
+        }
         self.cases = start_page::scan_case_gallery();
     }
 
@@ -266,7 +272,7 @@ impl SericApp {
     pub fn open_template_project(&mut self, ctx: &egui::Context, preset: SandboxPreset) {
         let skel = templates::build_template_skeleton(preset, self.config.language);
         let name = skel.name.clone();
-        self.replace_skeleton(ctx, skel, format!("已从模版创建：{name}"));
+        if !self.replace_skeleton(ctx, skel, format!("已从模版创建：{name}")) { return; }
         if self.document.skeleton.bones.len() > 1 {
             self.select_single_bone(1);
         }
@@ -974,12 +980,20 @@ impl SericApp {
         self.view.pan = egui::Vec2::new(-mid_x * zoom, mid_y * zoom);
     }
 
-    pub fn replace_skeleton(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String) {
-        if self.document.history.revision() > 0
+    //切换前按用户设置保存当前编辑，备份失败时保留原工程。
+    pub fn replace_skeleton(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String) -> bool {
+        let backup = self.document.history.revision() > 0
             && self.config.auto_backup_enabled
-            && self.tutorial.sandbox_backup.is_none()
-        {
-            let _ = backup::create_backup_now(self, "before-switch");
+            && self.tutorial.sandbox_backup.is_none();
+        self.replace_with_backup(ctx, data, msg, backup.then_some("before-switch"))
+    }
+
+    //普通切换、重置和恢复各自指定所需快照，成功后才替换文档。
+    pub(crate) fn replace_with_backup(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String, tag: Option<&str>) -> bool {
+        if let Some(tag) = tag && let Err(error) = backup::create_backup_now(self, tag) {
+            self.backup.last_backup_note = error.clone();
+            self.status_message = format!("切换前备份失败：{error}");
+            return false;
         }
         self.stop_audio_playback();
         self.panels.screen = AppScreen::Editor;
@@ -1028,6 +1042,7 @@ impl SericApp {
         } else {
             format!("{msg}（部分贴图未找到: {}）", errs[0])
         };
+        true
     }
 
     //同步同一工程的编辑结果，保留撤销栈并清除失效的文档引用。

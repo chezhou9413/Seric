@@ -12,7 +12,9 @@ use crate::runtime::{
     update_bone_subtree_world,
 };
 
-// 物理约束运行时状态（存储每条 PhysicsConstraint 的滞后位移、旋转、伸缩与速度）
+pub(crate) const MIN_PHYSICS_DT: f32 = 1e-5;
+
+//物理约束运行时状态，记录滞后位移、旋转、伸缩与速度。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PhysicsState {
     pub initialized: bool,
@@ -744,6 +746,7 @@ fn apply_physics(
         return;
     }
 
+    let host_motion = instance.pending_physics_translation;
     let bone_len = data.bones[b].length.max(16.0);
     let st = &mut instance.physics_states[state_idx];
     if !st.initialized {
@@ -751,15 +754,15 @@ fn apply_physics(
         st.prev_y = w.ty;
         st.prev_rot_deg = world_rot;
         st.initialized = true;
-        return;
+        if host_motion == Vec2::ZERO { return; }
     }
 
-    if dt > 1e-5 {
+    if dt > MIN_PHYSICS_DT {
         let clamped_dt = dt.min(0.1);
         let max_step_disp = phy.limit.max(20.0);
-        let raw_dx = w.tx - st.prev_x;
-        let raw_dy = w.ty - st.prev_y;
-        let move_dist = (raw_dx * raw_dx + raw_dy * raw_dy).sqrt();
+        let raw_dx = (w.tx - st.prev_x) + host_motion.x;
+        let raw_dy = (w.ty - st.prev_y) + host_motion.y;
+        let move_dist = raw_dx.hypot(raw_dy);
         let (move_dx, move_dy) = if move_dist > max_step_disp {
             let s = max_step_disp / move_dist;
             (raw_dx * s, raw_dy * s)

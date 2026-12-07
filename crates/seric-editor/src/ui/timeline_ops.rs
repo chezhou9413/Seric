@@ -1,5 +1,7 @@
 // 摄影表时间轴状态与批量关键帧运算（多选、框选、缩放、平移、复制粘贴、整列拖动、循环偏移与帧网格）
 
+mod repeat;
+pub(crate) use repeat::repeat_selected_to_end;
 use eframe::egui::Pos2;
 use seric_core::{
     Animation, BoneTrack, DeformTrack, DrawOrderKeyframe, EventKeyframe, IkTrack,
@@ -7,7 +9,7 @@ use seric_core::{
     KeyframePhysics, KeyframeTransform, KeyframeVec2, PathTrack, PhysicsTrack, SlotTrack,
     TransformTrack,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // 骨骼四通道分类（用于精确标识单条关键帧轨）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,11 +37,18 @@ pub enum DopeKeyTarget {
     DrawOrder,
 }
 
-// 单个选中的摄影表关键帧（按毫秒量化时间戳定位）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+//保留原始时间以精确移动分数帧，用毫秒标识同一列。
+#[derive(Debug, Clone, Copy)]
 pub struct DopeKeyId {
     pub target: DopeKeyTarget,
     pub time_ms: i64,
+    time: f32,
+}
+
+impl PartialEq for DopeKeyId {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target && self.time_ms == other.time_ms
+    }
 }
 
 impl DopeKeyId {
@@ -47,11 +56,12 @@ impl DopeKeyId {
         Self {
             target,
             time_ms: quantize_ms(time),
+            time,
         }
     }
 
     pub fn time_sec(self) -> f32 {
-        self.time_ms as f32 / 1000.0
+        self.time
     }
 }
 
@@ -105,6 +115,9 @@ pub enum DopeDragMode {
     MoveSelected {
         anim_idx: usize,
         anchor_time: f32,
+        grab_offset: f32,
+        delta_bounds: (f32, f32),
+        last_delta: f32,
         orig_anim: Animation,
         orig_keys: Vec<DopeKeyId>,
         moved: bool,
@@ -255,10 +268,7 @@ impl DopesheetState {
 
     // 判断指定轨道在时间 t 附近的关键帧是否已被选中
     pub fn is_key_selected(&self, target: DopeKeyTarget, t: f32) -> bool {
-        let q = quantize_ms(t);
-        self.selected_keys
-            .iter()
-            .any(|k| k.target == target && (k.time_ms - q).abs() <= 6)
+        self.selected_keys.contains(&DopeKeyId::new(target, t))
     }
 }
 
@@ -301,13 +311,8 @@ pub fn collect_summary_times(anim: &Animation) -> Vec<f32> {
 
 fn dedup_sorted_times(mut times: Vec<f32>) -> Vec<f32> {
     times.sort_by(|a, b| a.total_cmp(b));
-    let mut out = Vec::with_capacity(times.len());
-    for t in times {
-        if out.last().is_none_or(|prev: &f32| (t - *prev).abs() > 0.005) {
-            out.push(t);
-        }
-    }
-    out
+    times.dedup_by_key(|t| quantize_ms(*t));
+    times
 }
 
 // 收集单个轨道目标下的全部时间戳（供命中检测、框选与绘制）
@@ -397,7 +402,7 @@ pub fn collect_target_times(anim: &Animation, target: DopeKeyTarget) -> Vec<f32>
 fn matches_selection(keys: &[DopeKeyId], leaf: DopeKeyTarget, t: f32) -> bool {
     let q = quantize_ms(t);
     keys.iter().any(|k| {
-        if (k.time_ms - q).abs() > 7 {
+        if k.time_ms != q {
             return false;
         }
         match (k.target, leaf) {
@@ -411,10 +416,34 @@ fn matches_selection(keys: &[DopeKeyId], leaf: DopeKeyTarget, t: f32) -> bool {
     })
 }
 
-fn remap_vec_keys<T, G, S>(
+//按轨道索引选区，批量编辑时每个关键帧只查本通道、所属骨骼和总览行。
+type SelectedTimes = HashMap<DopeKeyTarget, HashSet<i64>>;
+
+fn index_selected_times(keys: &[DopeKeyId]) -> SelectedTimes {
+    let mut times = SelectedTimes::new();
+    for key in keys {
+        times.entry(key.target).or_default().insert(key.time_ms);
+    }
+    times
+}
+
+fn track_selection(times: &SelectedTimes, target: DopeKeyTarget) -> impl Fn(f32) -> bool + '_ {
+    let header = match target {
+        DopeKeyTarget::BoneChannel { bone_idx, .. } => times.get(&DopeKeyTarget::BoneHeader { bone_idx }),
+        _ => None,
+    };
+    let columns = [times.get(&target), header, times.get(&DopeKeyTarget::Summary)];
+    move |t| {
+        let stamp = quantize_ms(t);
+        columns.iter().flatten().any(|column| column.contains(&stamp))
+    }
+}
+
+//只还原并排序当前选区涉及的轨道，拖过其他帧再拖回时保持原载荷。
+fn remap_vec_keys<T: Clone, G, S>(
     src: &[T],
     dst: &mut [T],
-    keys: &[DopeKeyId],
+    keys: &SelectedTimes,
     leaf: DopeKeyTarget,
     get_t: G,
     set_t: S,
@@ -423,9 +452,14 @@ fn remap_vec_keys<T, G, S>(
     G: Fn(&T) -> f32,
     S: Fn(&mut T, f32),
 {
-    for (s, d) in src.iter().zip(dst.iter_mut()) {
-        let t = get_t(s);
-        if matches_selection(keys, leaf, t) {
+    let selected = track_selection(keys, leaf);
+    if !src.iter().any(|key| selected(get_t(key))) {
+        return;
+    }
+    dst.clone_from_slice(src);
+    for d in dst.iter_mut() {
+        let t = get_t(d);
+        if selected(t) {
             set_t(d, remap(t));
         }
     }
@@ -436,10 +470,10 @@ fn remap_vec_keys<T, G, S>(
 pub fn apply_batch_retime(
     orig: &Animation,
     dst: &mut Animation,
-    orig_keys: &[DopeKeyId],
+    selection: &[DopeKeyId],
     remap: impl Fn(f32) -> f32,
 ) -> Vec<DopeKeyId> {
-    *dst = orig.clone();
+    let orig_keys = &index_selected_times(selection);
     for (tr_s, tr_d) in orig.bone_tracks.iter().zip(dst.bone_tracks.iter_mut()) {
         let bi = tr_s.bone_index;
         remap_vec_keys(
@@ -506,11 +540,11 @@ pub fn apply_batch_retime(
     }
     remap_vec_keys(&orig.draw_order, &mut dst.draw_order, orig_keys, DopeKeyTarget::DrawOrder, |k| k.time, |k, nt| k.time = nt, &remap);
     // 总览行整列拖动时同步重定时该时刻的动画事件
-    if orig_keys.iter().any(|k| k.target == DopeKeyTarget::Summary) {
+    if orig_keys.contains_key(&DopeKeyTarget::Summary) {
         remap_vec_keys(&orig.events, &mut dst.events, orig_keys, DopeKeyTarget::Summary, |k| k.time, |k, nt| k.time = nt, &remap);
     }
 
-    orig_keys
+    selection
         .iter()
         .map(|k| DopeKeyId::new(k.target, remap(k.time_sec())))
         .collect()
@@ -664,7 +698,7 @@ pub fn paste_clipboard_keys(
     let mut seen = HashSet::new();
     let mut record = |target: DopeKeyTarget, t: f32| {
         let id = DopeKeyId::new(target, t);
-        if seen.insert(id) {
+        if seen.insert((target, id.time_ms)) {
             pasted.push(id);
         }
     };
@@ -1084,6 +1118,24 @@ mod tests {
             transform_tracks: Vec::new(),
             physics_tracks: Vec::new(),
         }
+    }
+
+    //分数帧拖动后仍能精确循环，保留邻帧、碰撞位置和动画末尾。
+    #[test]
+    fn repeat_dragged_keys_to_end() {
+        let frame = 1.0 / 24.0;
+        let target = DopeKeyTarget::BoneChannel { bone_idx: 1, channel: BoneChannelKind::Translate };
+        let key = |time, x| KeyframeVec2 { time, x, y: 0.0, curve: Curve::Linear };
+        let mut anim = sample_anim();
+        anim.duration = 5.0 * frame;
+        anim.bone_tracks[0].translate = vec![key(0.0, 1.0), key(frame, 2.0), key(frame + 0.003, 9.0), key(4.0 * frame, 8.0)];
+        let original = anim.clone();
+        let keys = [DopeKeyId::new(target, 0.0), DopeKeyId::new(target, frame)];
+        let moved = apply_batch_retime(&original, &mut anim, &keys, |t| t + frame);
+        assert_eq!(repeat_selected_to_end(&mut anim, &moved), Some(2));
+        let values: Vec<_> = anim.bone_tracks[0].translate.iter().map(|k| (quantize_ms(k.time), k.x)).collect();
+        assert_eq!(values, vec![(42, 1.0), (45, 9.0), (83, 2.0), (125, 1.0), (167, 8.0), (208, 1.0)]);
+        assert_eq!(repeat_selected_to_end(&mut anim, &moved), Some(0));
     }
 
     #[test]

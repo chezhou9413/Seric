@@ -1,7 +1,18 @@
-use seric_core::TextureAsset;
+use seric_core::{SkeletonData, TextureAsset};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+
+//将工程中的相对媒体路径转换为当前工程或解包缓存下的路径。
+pub fn resolve_relative_assets(data: &mut SkeletonData, base: &Path) {
+    for path in data.textures.iter_mut().map(|texture| &mut texture.path)
+        .chain(data.audio_tracks.iter_mut().map(|clip| &mut clip.path))
+    {
+        if !path.is_empty() && Path::new(path).is_relative() {
+            *path = base.join(&*path).to_string_lossy().into_owned();
+        }
+    }
+}
 
 //工程另存和格式导出都先确认全部源贴图，再复制并改写交付目录内的相对路径。
 pub fn copy_project_textures(

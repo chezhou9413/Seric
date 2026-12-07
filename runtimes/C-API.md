@@ -35,8 +35,10 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 | 部件点选 | 调用 pick_slots 前先 build_render。坐标为角色局部像素，Y 向上。返回命中总数，最多写 capacity 项，顺序从前到后。capacity 设为 1 即可取最前者。新版引擎角色包还会排除透明像素。 |
 | 主动选择 | highlight_slot 的参数为插槽编号或 -1，越界返回 false 并保留旧值。随后 build_render，画面中其余部件会淡化。需要自行绘制轮廓时，render_slot_ranges 会构建几何并返回每一插槽的索引起点和数量。 |
 | 挂接与碰撞 | bone_world 返回角色空间仿射矩阵。先查插槽所属骨骼即可定位装备。point_world、bounding_box_vertices 和 bounding_box_hit_test 读取作者制作的 Point 和 BoundingBox，坐标同样在角色空间。 |
-| 物理 | set_physics_params 接收开关、风力偏移和重力倍数。reset_physics 清除积分。 |
+| 物理 | set_physics_params 接收开关、风力偏移和重力倍数。translate_physics 传入角色在场景里的位移。reset_physics 清除积分和待处理位移。 |
 | 释放 | 各只读数组指针的有效期止于实例重建几何或释放。先 instance_free，再 skeleton_free。 |
+
+在调用 `seric_instance_update` 前，将角色世界位置相对上一帧的差值转换到当前骨架的局部坐标，再调用 `seric_instance_translate_physics(instance, dx, dy)`。两个分量均为像素，X 向右，Y 向上。启用物理时，多次调用会累加位移，下一个有效物理步会消费一次。零时长的姿态刷新会保留待处理位移。传入非有限值或累加溢出会返回 `false`。角色瞬移后，同步宿主记录的上一帧位置并调用 `seric_instance_reset_physics`，即可从新位置开始模拟。
 
 ## 手动驱动与装备
 

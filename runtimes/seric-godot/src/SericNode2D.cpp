@@ -19,6 +19,7 @@ void SericNode2D::_bind_methods() {
     ClassDB::bind_method(D_METHOD("seek", "seconds"), &SericNode2D::seek);
     ClassDB::bind_method(D_METHOD("set_physics", "enabled", "wind", "gravity"), &SericNode2D::set_physics);
     ClassDB::bind_method(D_METHOD("reset_physics"), &SericNode2D::reset_physics);
+    ClassDB::bind_method(D_METHOD("translate_physics", "dx", "dy"), &SericNode2D::translate_physics);
     ClassDB::bind_method(D_METHOD("pick_slots", "local_position"), &SericNode2D::pick_slots);
     ClassDB::bind_method(D_METHOD("highlight_slot", "slot"), &SericNode2D::highlight_slot);
     ClassDB::bind_method(D_METHOD("set_skin", "skin_idx"), &SericNode2D::set_skin);
@@ -71,6 +72,7 @@ bool SericNode2D::load_srb_bytes(const PackedByteArray& bytes) {
     if (skeleton) seric_skeleton_free(skeleton);
     skeleton = next;
     instance = pose;
+    if (is_inside_tree()) previous_physics_position = get_global_position();
     runtime_pages.clear();
     index_texture_pages();
     play_animation(animation_index, looping, 0.0f);
@@ -148,8 +150,20 @@ void SericNode2D::index_texture_pages() {
     }
 }
 
+//进树时记录出生位置，重新挂接父节点也从新位置开始。
+void SericNode2D::_enter_tree() { previous_physics_position = get_global_position(); }
+
+//将世界平移还原到角色像素平面，再按 Godot 的纵轴方向换算。
 void SericNode2D::_process(double delta) {
-    if (!instance || !skeleton || external_clock) return;
+    if (!instance || !skeleton) return;
+    const Transform2D transform = get_global_transform();
+    const Vector2 movement = transform.get_origin() - previous_physics_position;
+    previous_physics_position = transform.get_origin();
+    if (external_clock) return;
+    if (delta > 0.0 && movement != Vector2() && transform.basis_determinant() != 0) {
+        const Vector2 local = transform.affine_inverse().basis_xform(movement);
+        translate_physics(local.x, -local.y);
+    }
     seric_instance_update(instance, skeleton, static_cast<float>(delta));
     const Array events = playback_events();
     seric_instance_build_render(instance, skeleton);

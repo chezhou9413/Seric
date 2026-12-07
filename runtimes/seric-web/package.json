@@ -1,6 +1,6 @@
 {
   "name": "@seric/web-runtime",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Seric skeletal animation runtime for WebAssembly and WebGL 2",
   "type": "module",
   "main": "./src/index.js",

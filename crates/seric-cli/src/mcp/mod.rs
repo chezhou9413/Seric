@@ -9,7 +9,8 @@ pub mod server;
 use serde_json::Value;
 
 pub use pipeline_ops::resolve_anim_index;
-pub use project_ops::{inspect_skeleton_json, load_project_with_paths};
+pub(crate) use project_file::load_project_with_paths;
+pub use project_ops::inspect_skeleton_json;
 pub use server::run_stdio_mcp_server;
 
 // 分发并执行单个 MCP 工具

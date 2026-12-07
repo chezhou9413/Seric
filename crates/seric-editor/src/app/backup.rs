@@ -151,13 +151,11 @@ pub fn scan_backups(dir: &Path) -> Result<Vec<BackupEntry>, String> {
 
 //先完整读取要恢复的场景，再保留当前工程的恢复前快照。
 pub fn restore_backup(app: &mut SericApp, ctx: &egui::Context, path: &Path) {
-    match app
-        .read_document(path)
-        .and_then(|project| create_backup_now(app, "before-restore").map(|_| project))
-    {
+    match app.read_document(path) {
         Ok((data, scene)) => {
-            app.replace_skeleton(ctx, data, format!("已从备份恢复：{}", path.display()));
-            app.scene = scene;
+            if app.replace_with_backup(ctx, data, format!("已从备份恢复：{}", path.display()), Some("before-restore")) {
+                app.scene = scene;
+            }
         }
         Err(err) => app.status_message = err,
     }

@@ -84,6 +84,8 @@ bool seric_instance_point_world(const SericInstance* instance, const SericSkelet
 bool seric_instance_bounding_box_hit_test(const SericInstance* instance, const SericSkeleton* skeleton, uint32_t slot_index, float world_x, float world_y);
 uint32_t seric_instance_bounding_box_vertices(const SericInstance* instance, const SericSkeleton* skeleton, uint32_t slot_index, float* out_xy, uint32_t vertex_capacity);
 void seric_instance_reset_physics(SericInstance* instance);
+//提交骨架局部像素位移（右、上为正），在下一个物理步产生惯性。
+bool seric_instance_translate_physics(SericInstance* instance, float dx, float dy);
 /* 跨宿主控制。请求为 UTF-8 JSON，图像为从上向下的 RGBA8；返回空指针时读取 seric_last_error。 */
 typedef struct SericReply SericReply;
 SericReply* seric_runtime_command(SericInstance* instance, const SericSkeleton* skeleton, const char* request, const uint8_t* pixels, size_t size);

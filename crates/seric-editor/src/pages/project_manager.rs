@@ -1,11 +1,11 @@
 // 独立工程管理与导入弹窗：清晰双行卡片防文字重叠、目录筛选、导入/新建、复制与安全删除
 
 use crate::app::SericApp;
-use crate::ui::shared_widgets::read_package_manifest;
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use seric_core::{encode_srb, from_json_str};
+use seric_pipeline::project_catalog::{self, PackageManifestSummary, ProjectEntry, read_package_manifest};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -21,95 +21,52 @@ pub struct ManagedProject {
     pub load_error: Option<String>,
 }
 
-// 扫描指定工程根目录（含两级子目录）下的全部 .sericproj 与 .seric 工程（不创建目录）
-pub fn scan_projects(root: &Path) -> Vec<ManagedProject> {
-    let mut out = Vec::new();
-    collect_in_dir(root, 0, &mut out);
+//首次启动时工程目录可以尚未创建，其他读取错误交给界面提示。
+pub fn scan_projects(root: &Path) -> Result<Vec<ManagedProject>, String> {
+    let entries = match project_catalog::scan_projects(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("读取工程目录 {} 失败：{e}", root.display())),
+    };
+    let mut out: Vec<_> = entries.into_iter().map(inspect_project).collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+    Ok(out)
 }
 
-fn collect_in_dir(dir: &Path, depth: usize, out: &mut Vec<ManagedProject>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+//优先使用摘要展示工程，仅在缺少清单时解析主骨架。
+fn inspect_project(entry: ProjectEntry) -> ManagedProject {
+    let ProjectEntry { path, is_package } = entry;
+    let file = if is_package { path.join("project.seric") } else { path.clone() };
+    let size_kb = std::fs::metadata(&file).map(|meta| (meta.len() / 1024).max(1)).unwrap_or(0);
+    let summary = match read_package_manifest(&path) {
+        Some(summary) => Ok(summary),
+        None => summarize_document(&file),
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if seric_pipeline::project_package::is_work_directory(&path) { continue; }
-        if path.is_dir() {
-            let proj_file = path.join("project.seric");
-            if proj_file.exists() {
-                out.push(inspect_project(&proj_file, &path, true));
-            } else if depth < 2 {
-                collect_in_dir(&path, depth + 1, out);
-            }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("seric") {
-            out.push(inspect_project(&path, &path, false));
-        }
+    let (summary, load_error) = match summary {
+        Ok(summary) => (summary, None),
+        Err(error) => (PackageManifestSummary::default(), Some(error)),
+    };
+    let name = if summary.project_name.is_empty() {
+        path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "未命名工程".to_owned())
+    } else { summary.project_name };
+    ManagedProject {
+        name, path, is_package, size_kb, load_error, bones: summary.bones,
+        slots: summary.slots, animations: summary.animations, textures: summary.textures,
     }
 }
 
-fn inspect_project(json_file: &Path, entry_path: &Path, is_package: bool) -> ManagedProject {
-    let fallback = entry_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "未命名工程".to_string());
-    let size_kb = std::fs::metadata(json_file)
-        .map(|meta| (meta.len() / 1024).max(1))
-        .unwrap_or(0);
-    if let Some(m) = read_package_manifest(entry_path) {
-        return ManagedProject {
-            name: if m.project_name.is_empty() { fallback } else { m.project_name },
-            path: entry_path.to_path_buf(),
-            is_package,
-            bones: m.bones,
-            slots: m.slots,
-            animations: m.animations,
-            textures: m.textures,
-            size_kb,
-            load_error: None,
-        };
-    }
-    let text = match std::fs::read_to_string(json_file) {
-        Ok(t) => t,
-        Err(err) => {
-            return ManagedProject {
-                name: fallback,
-                path: entry_path.to_path_buf(),
-                is_package,
-                bones: 0,
-                slots: 0,
-                animations: 0,
-                textures: 0,
-                size_kb,
-                load_error: Some(format!("读取失败: {err}")),
-            };
-        }
-    };
-    match from_json_str(&text) {
-        Ok(skel) => ManagedProject {
-            name: skel.name,
-            path: entry_path.to_path_buf(),
-            is_package,
-            bones: skel.bones.len(),
-            slots: skel.slots.len(),
-            animations: skel.animations.len(),
-            textures: skel.textures.len(),
-            size_kb,
-            load_error: None,
-        },
-        Err(err) => ManagedProject {
-            name: fallback,
-            path: entry_path.to_path_buf(),
-            is_package,
-            bones: 0,
-            slots: 0,
-            animations: 0,
-            textures: 0,
-            size_kb,
-            load_error: Some(format!("工程 JSON 解析失败: {err}")),
-        },
-    }
+//没有摘要的工程从主骨架取统计信息，内嵌媒体无需解包。
+fn summarize_document(path: &Path) -> Result<PackageManifestSummary, String> {
+    let raw = std::fs::read(path).map_err(|e| format!("读取失败：{e}"))?;
+    let json = if seric_pipeline::single_file::is_single_file_bundle(&raw) {
+        seric_pipeline::single_file::Bundle::parse(&raw)?.project_json()?
+    } else { raw.as_slice() };
+    let text = std::str::from_utf8(json).map_err(|e| format!("工程 JSON 编码无效：{e}"))?;
+    let skel = from_json_str(text)?;
+    Ok(PackageManifestSummary {
+        project_name: skel.name, bones: skel.bones.len(), slots: skel.slots.len(),
+        animations: skel.animations.len(), textures: skel.textures.len(), ..Default::default()
+    })
 }
 
 // 渲染独立工程管理与导入弹窗内容（顶部双排清爽工具栏 + 防重叠双行工程卡片）
@@ -186,10 +143,10 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
         });
 
     let filter = app.project_search.trim().to_ascii_lowercase();
-    let list = app.managed_projects.clone();
+    let list = &app.managed_projects;
     let mut open_item: Option<(PathBuf, bool)> = None;
     let mut compile_item: Option<(PathBuf, bool)> = None;
-    let mut duplicate_item: Option<ManagedProject> = None;
+    let mut duplicate_item: Option<PathBuf> = None;
     let mut delete_item: Option<(PathBuf, bool)> = None;
 
     egui::CentralPanel::default()
@@ -202,16 +159,16 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                     egui::Frame::new()
                         .inner_margin(Margin::same(16))
                         .show(ui, |ui| {
-                            let filtered: Vec<&ManagedProject> = list
+                            let mut filtered = list
                                 .iter()
                                 .filter(|p| {
                                     filter.is_empty()
                                         || p.name.to_ascii_lowercase().contains(&filter)
                                         || p.path.to_string_lossy().to_ascii_lowercase().contains(&filter)
                                 })
-                                .collect();
+                                .peekable();
 
-                            if filtered.is_empty() {
+                            if filtered.peek().is_none() {
                                 ui.add_space(48.0);
                                 ui.vertical_centered(|ui| {
                                     ui.label(
@@ -327,7 +284,7 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                                                     compile_item = Some((item.path.clone(), item.is_package));
                                                 }
                                                 if ui.small_button(lang.text("复制", "Duplicate")).clicked() {
-                                                    duplicate_item = Some(item.clone());
+                                                    duplicate_item = Some(item.path.clone());
                                                 }
                                                 if ui
                                                     .add(
@@ -411,17 +368,8 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
             Ok(n) => app.status_message = format!("已编译 SRB -> {}（{n} 字节）", srb_path.display()),
             Err(e) => app.status_message = format!("编译 SRB 失败: {e}"),
         }
-    } else if let Some(item) = duplicate_item {
-        let stem = item.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "copy".into());
-        let parent = item.path.parent().unwrap_or_else(|| Path::new("."));
-        let res = if item.is_package {
-            let dst = parent.join(format!("{stem}_copy.sericproj"));
-            copy_dir_recursive(&item.path, &dst).map(|()| dst)
-        } else {
-            let dst = parent.join(format!("{stem}_copy.seric"));
-            std::fs::copy(&item.path, &dst).map(|_| dst).map_err(|e| e.to_string())
-        };
-        match res {
+    } else if let Some(path) = duplicate_item {
+        match seric_pipeline::project_package::duplicate_project(&path) {
             Ok(dst) => {
                 app.status_message = format!("已复制工程副本到 {}", dst.display());
                 app.refresh_project_manager();
@@ -442,18 +390,4 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
             Err(e) => app.status_message = format!("删除失败: {e}"),
         }
     }
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
 }

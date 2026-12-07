@@ -2,77 +2,89 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use seric_core::{SkeletonData, compile_skeleton, encode_srb, from_json_str};
-use seric_pipeline::{project_package, write_file_atomic};
+use seric_pipeline::single_file::{self, Bundle};
+use seric_pipeline::{project_package, resolve_relative_assets, write_file_atomic};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Original {
-    pub(super) file: PathBuf,
-    pub(super) asset_root: Option<PathBuf>,
+    file: PathBuf,
     package: Option<PathBuf>,
-    bundle: Option<Vec<(String, Vec<u8>)>>,
     raw_bytes: Vec<u8>,
-    text: String,
 }
 
-//在单文件容器或工程包就绪后读取主骨架，保留原始载荷供提交时核对并发修改。
+//编辑动作只读取骨架，保留原始文件供提交时核对。
 pub(super) fn load(path: &Path) -> Result<(SkeletonData, Original), String> {
-    let path =
-        std::path::absolute(path).map_err(|e| format!("解析 {} 失败：{e}", path.display()))?;
-    let is_package = path.is_dir()
-        || path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("sericproj"));
-    let file = if is_package {
-        path.join("project.seric")
-    } else {
-        path.clone()
-    };
-    let raw_bytes = project_package::with_project_lock(&path, || {
-        std::fs::read(&file).map_err(|e| format!("读取工程 {} 失败：{e}", file.display()))
-    })?;
-    if !is_package && seric_pipeline::single_file::is_single_file_bundle(&raw_bytes) {
-        let entries = seric_pipeline::single_file::decode_bundle(&raw_bytes)?;
-        let project_bytes = entries
-            .iter()
-            .find(|(name, _)| name == "project.json")
-            .map(|(_, bytes)| bytes)
-            .ok_or_else(|| format!("单文件工程 {} 缺少 project.json", file.display()))?;
-        let text = String::from_utf8(project_bytes.clone())
-            .map_err(|_| format!("单文件工程 {} 内 project.json 编码无效", file.display()))?;
-        let cache_dir = std::env::temp_dir()
-            .join("seric-cli-cache")
-            .join(seric_pipeline::single_file::bundle_cache_key(&raw_bytes));
-        seric_pipeline::single_file::unpack_bundle_media(&entries, &cache_dir)?;
-        let skeleton = from_json_str(&text)?;
-        return Ok((
-            skeleton,
-            Original {
-                file,
-                asset_root: Some(cache_dir),
-                package: None,
-                bundle: Some(entries),
-                raw_bytes,
-                text,
-            },
-        ));
+    let original = Original::read(path)?;
+    let skeleton = original.skeleton()?.0;
+    Ok((skeleton, original))
+}
+
+//渲染和导出将相对媒体路径解析到工程目录或单文件缓存。
+pub(crate) fn load_project_with_paths(path: &Path) -> Result<SkeletonData, String> {
+    let original = Original::read(path)?;
+    let (mut skeleton, bundle) = original.skeleton()?;
+    if let Some(bundle) = bundle {
+        let cache = std::env::temp_dir().join("seric-cli-cache")
+            .join(single_file::bundle_cache_key(&original.raw_bytes));
+        single_file::unpack_bundle_media(bundle.entries(), &cache)?;
+        resolve_relative_assets(&mut skeleton, &cache);
+    } else if let Some(dir) = original.file.parent() {
+        resolve_relative_assets(&mut skeleton, dir);
     }
-    let text = String::from_utf8(raw_bytes.clone())
-        .map_err(|_| format!("读取工程 {} 失败：内容不是有效的 UTF-8", file.display()))?;
-    let skeleton = from_json_str(&text)?;
-    Ok((
-        skeleton,
-        Original {
-            file,
-            asset_root: None,
-            package: is_package.then_some(path),
-            bundle: None,
-            raw_bytes,
-            text,
-        },
-    ))
+    Ok(skeleton)
 }
 
 impl Original {
+    //在工程锁内读取主文件，确保各条目来自同一版本。
+    fn read(path: &Path) -> Result<Self, String> {
+        let path = std::path::absolute(path).map_err(|e| format!("解析 {} 失败：{e}", path.display()))?;
+        let is_package = path.is_dir() || path.extension().is_some_and(|s| s.eq_ignore_ascii_case("sericproj"));
+        let file = if is_package { path.join("project.seric") } else { path.clone() };
+        let raw_bytes = project_package::with_project_lock(&path, || {
+            std::fs::read(&file).map_err(|e| format!("读取工程 {} 失败：{e}", file.display()))
+        })?;
+        Ok(Self { file, package: is_package.then_some(path), raw_bytes })
+    }
+
+    //普通工程直接借用 JSON，单文件工程只建立条目索引。
+    fn bundle(&self) -> Result<Option<Bundle<'_>>, String> {
+        (self.package.is_none() && single_file::is_single_file_bundle(&self.raw_bytes))
+            .then(|| Bundle::parse(&self.raw_bytes)).transpose()
+    }
+
+    //从同一份原文读取骨架和场景字段。
+    fn project_json<'a>(&'a self, bundle: Option<&Bundle<'a>>) -> Result<&'a [u8], String> {
+        bundle.map_or(Ok(self.raw_bytes.as_slice()), Bundle::project_json)
+    }
+
+    //编译主骨架并保留索引，以便需要媒体的调用者解包。
+    fn skeleton(&self) -> Result<(SkeletonData, Option<Bundle<'_>>), String> {
+        let bundle = self.bundle()?;
+        let text = std::str::from_utf8(self.project_json(bundle.as_ref())?)
+            .map_err(|_| format!("工程 {} 的 JSON 不是有效的 UTF-8", self.file.display()))?;
+        Ok((from_json_str(text)?, bundle))
+    }
+
+    //持锁分块核对原文件，提交前识别并发更改。
+    fn check_current(&self) -> Result<(), String> {
+        let compare = || -> std::io::Result<bool> {
+            let mut reader = BufReader::new(std::fs::File::open(&self.file)?);
+            let mut remaining = self.raw_bytes.as_slice();
+            loop {
+                let chunk = reader.fill_buf()?;
+                if chunk.is_empty() { return Ok(remaining.is_empty()); }
+                let Some(rest) = remaining.strip_prefix(chunk) else { return Ok(false) };
+                remaining = rest;
+                let len = chunk.len();
+                reader.consume(len);
+            }
+        };
+        if !compare().map_err(|e| format!("核对 {} 失败：{e}", self.file.display()))? {
+            return Err("工程已被其他操作更改，请重新读取后再编辑".into());
+        }
+        Ok(())
+    }
     //只解析保存所需的场景字段，逐字保留附加骨架与内嵌资源。
     pub(super) fn save(&self, data: &mut SkeletonData) -> Result<(), String> {
         #[derive(Deserialize)]
@@ -88,54 +100,37 @@ impl Original {
             scene: Option<&'a RawValue>,
         }
         compile_skeleton(data)?;
-        let original: Scene =
-            serde_json::from_str(&self.text).map_err(|e| format!("读取原场景失败：{e}"))?;
+        let bundle = self.bundle()?;
+        let original: Scene = serde_json::from_slice(self.project_json(bundle.as_ref())?)
+            .map_err(|e| format!("读取原场景失败：{e}"))?;
         let json = serde_json::to_vec_pretty(&Document {
             primary: data,
             scene: original.scene,
         })
         .map_err(|e| format!("序列化工程失败：{e}"))?;
-        let current = || {
-            let content = std::fs::read(&self.file)
-                .map_err(|e| format!("核对 {} 失败：{e}", self.file.display()))?;
-            if content != self.raw_bytes {
-                return Err("工程已被其他操作更改，请重新读取后再编辑".to_string());
-            }
-            Ok(())
-        };
-        if let Some(entries) = &self.bundle {
+        if let Some(bundle) = bundle {
             project_package::with_project_lock(&self.file, || {
-                current()?;
+                self.check_current()?;
                 let srb = encode_srb(data)?;
-                let mut rebuilt: Vec<(String, Vec<u8>)> = Vec::with_capacity(entries.len() + 1);
-                let mut wrote_srb = false;
-                for (name, bytes) in entries {
-                    if name == "project.json" {
-                        rebuilt.push((name.clone(), json.clone()));
-                    } else if name == "runtime/skeleton.srb" {
-                        rebuilt.push((name.clone(), srb.clone()));
-                        wrote_srb = true;
-                    } else if name == "manifest.json" {
-                        let updated = updated_manifest_slice(bytes, data)?;
-                        rebuilt.push((name.clone(), updated));
-                    } else {
-                        rebuilt.push((name.clone(), bytes.clone()));
+                let manifest = bundle.get("manifest.json")
+                    .map(|bytes| updated_manifest_slice(bytes, data)).transpose()?;
+                let mut entries = bundle.entries().to_vec();
+                for (name, bytes) in &mut entries {
+                    match *name {
+                        "project.json" => *bytes = &json,
+                        "runtime/skeleton.srb" => *bytes = &srb,
+                        "manifest.json" => *bytes = manifest.as_deref().unwrap(),
+                        _ => {}
                     }
                 }
-                if !wrote_srb {
-                    rebuilt.push(("runtime/skeleton.srb".to_string(), srb));
+                if bundle.get("runtime/skeleton.srb").is_none() {
+                    entries.push(("runtime/skeleton.srb", &srb));
                 }
-                let refs: Vec<(&str, &[u8])> = rebuilt
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_slice()))
-                    .collect();
-                let packed = seric_pipeline::single_file::encode_bundle(&refs)?;
-                write_file_atomic(&self.file, packed)
-                    .map_err(|e| format!("写入 {} 失败：{e}", self.file.display()))
+                single_file::write_bundle_atomic(&self.file, &entries).map(|_| ())
             })
         } else if let Some(dir) = &self.package {
             project_package::update_primary(dir, |ready| {
-                current()?;
+                self.check_current()?;
                 std::fs::create_dir(ready.join("runtime"))
                     .map_err(|e| format!("准备运行时目录失败：{e}"))?;
                 write_file_atomic(ready.join("runtime/skeleton.srb"), encode_srb(data)?)
@@ -149,7 +144,7 @@ impl Original {
             })
         } else {
             project_package::with_project_lock(&self.file, || {
-                current()?;
+                self.check_current()?;
                 write_file_atomic(&self.file, &json)
                     .map_err(|e| format!("写入 {} 失败：{e}", self.file.display()))
             })

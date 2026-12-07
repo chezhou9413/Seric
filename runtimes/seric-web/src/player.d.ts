@@ -64,6 +64,7 @@ export class SericWebPlayer {
   clearTrack(track: number): void;
   setPhysics(enabled: boolean, wind?: number, gravity?: number): void;
   resetPhysics(): void;
+  translatePhysics(dx: number, dy: number): boolean;
   getBoneTransform(bone: string | number): { a: number; b: number; c: number; d: number; x: number; y: number } | null;
   evaluate(time: number): void;
   update(dt: number): void;

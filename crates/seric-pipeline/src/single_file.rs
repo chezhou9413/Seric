@@ -1,5 +1,6 @@
-// Blender 风格自包含单文件 .seric 工程容器（单文件内嵌骨架、多角色场景、贴图、音频与布局）
-
+//单文件工程的媒体收集、摘要读取与解包。
+mod codec;
+pub use codec::{Bundle, decode_bundle, encode_bundle, write_bundle_atomic};
 use seric_core::SkeletonData;
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -11,89 +12,17 @@ pub const BUNDLE_MAGIC: &[u8; 8] = b"SERICB1\0";
 
 // 判断字节流是否为自包含单文件 .seric 容器
 pub fn is_single_file_bundle(bytes: &[u8]) -> bool {
-    bytes.len() >= BUNDLE_MAGIC.len() && &bytes[..BUNDLE_MAGIC.len()] == BUNDLE_MAGIC
+    bytes.starts_with(BUNDLE_MAGIC)
 }
 
-// 校验容器内部相对路径，禁止绝对路径或父目录穿越
+//校验容器中的相对路径，拒绝空片段、父级和平台路径前缀。
 fn validate_entry_path(path: &str) -> Result<(), String> {
-    if path.is_empty() || path.contains('\\') || path.starts_with('/') {
+    if path.contains(['\\', ':', '\0']) || path.split('/').any(|part| {
+        part.is_empty() || !matches!(Path::new(part).components().next(), Some(Component::Normal(_)))
+    }) {
         return Err(format!("工程容器内路径无效：{path}"));
     }
-    let mut has_normal = false;
-    for comp in Path::new(path).components() {
-        match comp {
-            Component::Normal(_) => has_normal = true,
-            _ => return Err(format!("工程容器内路径包含非法片段：{path}")),
-        }
-    }
-    if !has_normal {
-        return Err(format!("工程容器内路径为空：{path}"));
-    }
     Ok(())
-}
-
-// 将多条命名二进制载荷编码为单个 .seric 容器字节流
-pub fn encode_bundle(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
-    let mut seen = HashSet::with_capacity(entries.len());
-    let mut total_size = BUNDLE_MAGIC.len() + 4;
-    for &(name, data) in entries {
-        validate_entry_path(name)?;
-        if !seen.insert(name) {
-            return Err(format!("工程容器内条目重复：{name}"));
-        }
-        total_size += 4 + name.len() + 8 + data.len();
-    }
-
-    let mut out = Vec::with_capacity(total_size);
-    out.extend_from_slice(BUNDLE_MAGIC);
-    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-    for &(name, data) in entries {
-        let nb = name.as_bytes();
-        out.extend_from_slice(&(nb.len() as u32).to_le_bytes());
-        out.extend_from_slice(nb);
-        out.extend_from_slice(&(data.len() as u64).to_le_bytes());
-        out.extend_from_slice(data);
-    }
-    Ok(out)
-}
-
-// 解码单文件 .seric 容器，返回全部命名条目
-pub fn decode_bundle(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if !is_single_file_bundle(bytes) {
-        return Err("不是有效的 Seric 单文件工程格式".to_string());
-    }
-    let mut pos = BUNDLE_MAGIC.len();
-    if pos + 4 > bytes.len() {
-        return Err("工程文件头损坏（缺少条目计数）".to_string());
-    }
-    let count = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-    pos += 4;
-
-    let mut entries = Vec::with_capacity(count.min(4096));
-    for _ in 0..count {
-        if pos + 4 > bytes.len() {
-            return Err("工程文件损坏（路径长度截断）".to_string());
-        }
-        let name_len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-        pos += 4;
-        if pos + name_len + 8 > bytes.len() {
-            return Err("工程文件损坏（条目元数据截断）".to_string());
-        }
-        let name = std::str::from_utf8(&bytes[pos..pos + name_len])
-            .map_err(|_| "工程容器条目名称不是有效 UTF-8".to_string())?
-            .to_owned();
-        validate_entry_path(&name)?;
-        pos += name_len;
-
-        let data_len = u64::from_le_bytes(bytes[pos..pos + 8].try_into().unwrap()) as usize;
-        pos += 8;
-        if pos + data_len > bytes.len() {
-            return Err(format!("工程文件损坏（条目 {name} 数据截断）"));
-        }
-        entries.push((name, bytes[pos..pos + data_len].to_vec()));
-        pos += data_len;
-    }
-    Ok(entries)
 }
 
 // 快速读取单文件 .seric 中的 manifest.json（按偏移跳过大体积贴图，供首页与工程管理器扫描）
@@ -105,25 +34,28 @@ pub fn read_bundle_manifest(path: &Path) -> Option<serde_json::Value> {
         return None;
     }
     let count = u32::from_le_bytes(hdr[8..12].try_into().ok()?) as usize;
-    for _ in 0..count.min(4096) {
+    let manifest_name = b"manifest.json";
+    for _ in 0..count {
         let mut lb = [0u8; 4];
         f.read_exact(&mut lb).ok()?;
         let name_len = u32::from_le_bytes(lb) as usize;
-        if name_len == 0 || name_len > 1024 {
-            return None;
-        }
-        let mut nb = vec![0u8; name_len];
-        f.read_exact(&mut nb).ok()?;
-        let name = std::str::from_utf8(&nb).ok()?;
+        let is_manifest = if name_len == manifest_name.len() {
+            let mut name = [0; b"manifest.json".len()];
+            f.read_exact(&mut name).ok()?;
+            &name == manifest_name
+        } else {
+            f.seek(SeekFrom::Current(name_len as i64)).ok()?;
+            false
+        };
         let mut db = [0u8; 8];
         f.read_exact(&mut db).ok()?;
         let data_len = u64::from_le_bytes(db);
-        if name == "manifest.json" && data_len <= 1024 * 1024 {
+        if is_manifest && data_len <= 1024 * 1024 {
             let mut body = vec![0u8; data_len as usize];
             f.read_exact(&mut body).ok()?;
             return serde_json::from_slice(&body).ok();
         }
-        f.seek(SeekFrom::Current(data_len as i64)).ok()?;
+        f.seek(SeekFrom::Current(i64::try_from(data_len).ok()?)).ok()?;
     }
     None
 }
@@ -190,12 +122,16 @@ pub fn bundle_cache_key(bytes: &[u8]) -> String {
 }
 
 // 将单文件容器内嵌的贴图、音频等媒体条目解包到本机缓存目录
-pub fn unpack_bundle_media(entries: &[(String, Vec<u8>)], cache_dir: &Path) -> Result<(), String> {
+pub fn unpack_bundle_media(
+    entries: &[(impl AsRef<str>, impl AsRef<[u8]>)],
+    cache_dir: &Path,
+) -> Result<(), String> {
     fs::create_dir_all(cache_dir)
         .map_err(|e| format!("创建工程缓存目录 {} 失败：{e}", cache_dir.display()))?;
     for (rel, data) in entries {
+        let (rel, data) = (rel.as_ref(), data.as_ref());
         if matches!(
-            rel.as_str(),
+            rel,
             "project.json" | "manifest.json" | "workspace.json" | "runtime/skeleton.srb"
         ) {
             continue;

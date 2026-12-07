@@ -337,14 +337,13 @@ fn markers(
     events: &mut Vec<PlaybackEvent>,
     legacy: &mut Vec<EventKeyframe>,
 ) {
-    for key in &anim.events {
-        if key.time <= to && (key.time > from || (include_start && key.time == from)) {
-            legacy.push(key.clone());
-            let mut event = PlaybackEvent::new("event", track, e);
-            event.time = key.time;
-            event.marker = Some(key.clone());
-            events.push(event);
-        }
+    let start = anim.events.partition_point(|key| key.time < from || (!include_start && key.time == from));
+    for key in anim.events[start..].iter().take_while(|key| key.time <= to) {
+        legacy.push(key.clone());
+        let mut event = PlaybackEvent::new("event", track, e);
+        event.time = key.time;
+        event.marker = Some(key.clone());
+        events.push(event);
     }
 }
 

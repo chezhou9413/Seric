@@ -1,10 +1,7 @@
 """从同一目标的 Release 产物制作桌面分发包。"""
 import argparse
-import hashlib
 import json
-import os
 import plistlib
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -12,8 +9,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-HEADER = ROOT / "crates/seric-ffi/include/seric.h"
+from package_files import (
+    HEADER, ROOT, RUNTIME_SOURCES, copy, copy_runtime, copy_sources, linux_permissions, notices, publish_archive,
+)
+
 TARGETS = {
     "x86_64-pc-windows-gnullvm": ("windows", "x64"),
     "x86_64-unknown-linux-gnu": ("linux", "x86_64"),
@@ -21,39 +20,6 @@ TARGETS = {
     "x86_64-apple-darwin": ("macos", "x86_64"),
     "aarch64-apple-darwin": ("macos", "arm64"),
 }
-
-
-def copy(src, dst):
-    """复制必需文件，缺少构建产物时直接报告原路径。"""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
-
-
-def sources(src, dst):
-    """复制运行时源码，过滤宿主机曾经生成的目标文件。"""
-    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
-        "bin", "lib", "obj", "Plugins", "*.dll", "*.so", "*.dylib", "*.lib", "*.a", "__pycache__"))
-
-
-def notices(metadata, dst):
-    """从本次构建的依赖包收集许可证和版本清单。"""
-    dst.mkdir()
-    resolved = {n["id"] for n in metadata["resolve"]["nodes"]}
-    lines = ["package\tversion\tlicense"]
-    for pkg in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
-        if not pkg["source"] or pkg["id"] not in resolved:
-            continue
-        lines.append("\t".join([pkg["name"], pkg["version"], pkg["license"] or "see license file"]))
-        folder = Path(pkg["manifest_path"]).parent
-        for parent, _, names in os.walk(folder):
-            for name in names:
-                upper = name.upper()
-                path = Path(parent) / name
-                if ("LICENSE" in upper or upper.startswith(("COPYING", "NOTICE", "COPYRIGHT"))
-                        or (pkg["name"] == "epaint_default_fonts" and path.suffix == ".txt")
-                        or str(path) == pkg.get("license_file")):
-                    copy(path, dst / (pkg["name"] + "-" + pkg["version"]) / path.relative_to(folder))
-    (dst / "dependencies.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def runtime_files(args, base, system, arch):
@@ -67,17 +33,13 @@ def runtime_files(args, base, system, arch):
     dest = base / "runtimes"
     copy(source / "README.md", dest / "README.md")
     copy(source / "C-API.md", dest / "C-API.md")
-    for runtime in ("seric-unity", "seric-unreal", "seric-dotnet", "seric-godot", "seric-web"):
-        sources(source / runtime, dest / runtime)
-    shutil.copytree(source / "seric-cocos/assets", dest / "seric-cocos/assets")
-    shutil.copytree(source / "seric-cocos/extensions", dest / "seric-cocos/extensions")
-    copy(source / "seric-cocos/README.md", dest / "seric-cocos/README.md")
-    copy(source / "seric-cocos/Binaryen-LICENSE.txt", dest / "seric-cocos/Binaryen-LICENSE.txt")
+    for runtime in RUNTIME_SOURCES:
+        copy_runtime(runtime, dest / runtime)
     managed = Path("bin/Release/net8.0")
     for name in ("Seric.Runtime.dll", "Seric.Runtime.deps.json"):
         copy(source / "seric-dotnet" / managed / name, dest / "seric-dotnet" / managed / name)
     copy(native, dest / "seric-dotnet" / managed / lib)
-    unity_folder = "x86_64" if win or arch == "x86_64" else "ARM64"
+    unity_folder = "macOS" if system == "macos" else ("x86_64" if win or arch == "x86_64" else "ARM64")
     unity_plugins = Path("seric-unity/Runtime/Plugins")
     unity_lib = unity_plugins / unity_folder / ("seric_unity.dll" if win else lib)
     copy(native, dest / unity_lib)
@@ -127,10 +89,10 @@ def stage(args, base, system, arch, version, metadata):
         file = bindir / (name + suffix)
         copy(args.artifacts / file.name, file)
         file.chmod(0o755)
-    for folder in ("locales", "tutorials"):
-        shutil.copytree(ROOT / folder, resources / folder)
-    for plugin in ("js_bounce_anim", "lua_pose_tools", "py_rig_helper"):
-        shutil.copytree(ROOT / "plugins" / plugin, resources / "plugins" / plugin)
+    copy_sources(ROOT / "locales", resources / "locales", ("README.md", "??-??.json"))
+    copy_sources(ROOT / "tutorials", resources / "tutorials", ("README.md", "0[1-8]_*.json"))
+    for plugin, entry in (("js_bounce_anim", "main.js"), ("lua_pose_tools", "main.lua"), ("py_rig_helper", "main.py")):
+        copy_sources(ROOT / "plugins" / plugin, resources / "plugins" / plugin, ("plugin.json", entry))
     plugin = "seric_plugin_sample.dll" if win else "libseric_plugin_sample." + ("dylib" if mac else "so")
     copy(args.artifacts / plugin, resources / "plugins" / plugin)
     for doc in ("plugin-dev-guide.md", "ai-mcp-guide.md"):
@@ -150,15 +112,6 @@ def stage(args, base, system, arch, version, metadata):
         for path in [resources / "plugins" / plugin, bindir / "seric", bindir / "seric-plugin-host", base / "Seric.app"]:
             subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", base / "Seric.app"], check=True)
-
-
-def linux_permissions(info):
-    """让解压后的工具可执行，并移除构建机挂载目录的用户和权限信息。"""
-    executable = Path(info.name).name in ("seric-editor", "seric", "seric-plugin-host")
-    info.mode = 0o755 if info.isdir() or executable else 0o644
-    info.uid = info.gid = 0
-    info.uname = info.gname = "root"
-    return info
 
 
 def main():
@@ -191,11 +144,7 @@ def main():
                 for item in sorted(base.rglob("*")):
                     if item.is_file():
                         output.write(item, name + "/" + item.relative_to(base).as_posix())
-        result = args.out / archive.name
-        archive.replace(result)
-    digest = hashlib.sha256(result.read_bytes()).hexdigest()
-    result.with_name(result.name + ".sha256").write_text(digest + "  " + result.name + "\n", encoding="ascii")
-    print(result, digest)
+        publish_archive(archive, args.out)
 
 
 if __name__ == "__main__":

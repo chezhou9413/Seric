@@ -18,6 +18,7 @@ pub enum InspectorAction {
     None,
     Copy,
     Paste,
+    RepeatToEnd,
     Delete,
     ClearSelection,
 }
@@ -329,6 +330,12 @@ pub fn show_selected_keyframe_inspector(
                     );
                     ui.separator();
                     show_curve_combo(ui, "key_inspector_curve_multi", None, lang, &mut pending_curve);
+                    if ui.small_button(lang.text("循环到末尾", "Repeat to End"))
+                        .on_hover_text(lang.text("按选区的节奏重复关键帧，直到动画结束", "Repeat the selected keys at their original spacing until the animation ends"))
+                        .clicked()
+                    {
+                        action = InspectorAction::RepeatToEnd;
+                    }
                 }
 
                 ui.separator();

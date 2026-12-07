@@ -1,6 +1,6 @@
 {
   "name": "@seric/cocos-runtime",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "scripts": { "build": "node build-core.mjs", "check": "tsc --project tsconfig.json" },

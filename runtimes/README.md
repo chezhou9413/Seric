@@ -18,13 +18,15 @@
 
 **换装与外部装备**分别使用皮肤列表和挂点。按名换装会先检查整组名称，成功后按数组顺序覆盖冲突插槽。空列表恢复默认附件。运行 `seric init-demo demo.seric` 和 `seric export-character demo.seric characters/Demo` 可生成各引擎示例使用的角色。用“剑柄”插槽挂接装备，用“炽焰赤刃”皮肤切换外观。
 
+Unity 的 GameObject、Godot 的 Node2D、UE5 的 Actor 和 Cocos Creator 的角色节点在场景中平移时，播放组件会自动把位移传入骨架。带有物理约束的头发或披风会随角色移动产生惯性。需要自行驱动时，C 使用 `seric_instance_translate_physics`，.NET 使用 `TranslatePhysics`，Web 使用 `SericPose.translatePhysics`。每段位移只需提交一次，单位为骨架局部像素。[坐标和调用顺序](C-API.md)
+
 ## 各平台的交付内容
 
 | 平台 | 原生库 | 取得方式 |
 | --- | --- | --- |
 | Windows x64 | `seric_ffi.dll` | 桌面便携包内含 C 头文件、MSVC 与 MinGW 导入库和 Win64 Godot 4.3 扩展。 |
 | Linux x86_64 | `libseric_ffi.so` | 桌面压缩包内含 C 头文件和 Linux x86_64 Godot 4.3 扩展。 |
-| Linux ARM64 | `libseric_ffi.so` | 0.0.1 SDK 包含 glibc 原生库及 Godot 4.3 ARM64 扩展。 |
+| Linux ARM64 | `libseric_ffi.so` | 0.0.2 SDK 包含 glibc 原生库及 Godot 4.3 ARM64 扩展。 |
 | macOS Apple Silicon 和 Intel | `libseric_ffi.dylib` | 通用运行时包的同一份库含 arm64、x86_64 两种架构，最低目标 macOS 11。完整编辑器与 Godot 扩展可在装有 Xcode 命令行工具的 Mac 上从源码生成。 |
 | 浏览器 | `seric_ffi.wasm` | Web 目录附 JavaScript 模块和 TypeScript 声明。网页提供 WebAssembly 与 WebGL 2 后可播放，单文件 HTML 导出已内嵌播放器。 |
 

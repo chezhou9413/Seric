@@ -8,7 +8,7 @@ use seric_core::{
 };
 use seric_pipeline::{
     import_dragonbones_to_package, import_live2d_to_package, import_psd_to_skeleton,
-    import_spine_to_package, merge_psd_into_skeleton, pack_skeleton_atlas,
+    import_spine_to_package, merge_psd_into_skeleton, pack_skeleton_atlas, resolve_relative_assets,
 };
 use std::path::{Path, PathBuf};
 
@@ -19,67 +19,12 @@ impl SericApp {
         dir
     }
 
-    // 导出 Blender 风格自包含单文件工程（.seric：内嵌全部贴图、音频、多角色场景、布局与 SRB）
+    //导出内嵌运行时骨架的便携工程。
     pub fn export_project_package_dialog(&mut self) {
-        let safe_name: String = self
-            .document
-            .skeleton
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let default_name = if safe_name.trim_matches('_').is_empty() {
-            "seric_project.seric".to_string()
-        } else {
-            format!("{safe_name}.seric")
-        };
-        let Some(path) = rfd::FileDialog::new()
-            .set_directory(Self::default_samples_dir())
-            .set_file_name(&default_name)
-            .add_filter("Seric 单文件工程", &["seric"])
-            .save_file()
-        else {
-            return;
-        };
-        if self.config.auto_backup_enabled && self.tutorial.sandbox_backup.is_none()
-            && let Err(err) = super::backup::create_backup_now(self, "pre_pkg")
-        {
-            self.status_message = err;
-            return;
-        }
-        let tex_count = self.document.skeleton.textures.len();
-        match self.scene.describe(|s| s).write_single_file(
-            &path,
-            self.document.skeleton.clone(),
-            Some(&self.config),
-            true,
-            false,
-        ) {
-            Ok((total_len, srb_len)) => {
-                self.config.push_recent(
-                    self.document.skeleton.name.clone(),
-                    path.to_string_lossy().into_owned(),
-                    false,
-                );
-                self.save_config();
-                self.status_message = format!(
-                    "已导出单文件工程 {}（{:.1} KB · 含 {tex_count} 张贴图 · SRB {srb_len} 字节）",
-                    path.display(),
-                    total_len as f64 / 1024.0
-                );
-            }
-            Err(err) => self.status_message = err,
-        }
+        self.save_single_file_dialog(true);
     }
-
     // 按指定目录路径直接打开 .sericproj 工程包并登记到最近工程
-    pub fn open_project_package_path(&mut self, ctx: &egui::Context, pkg_dir: &Path) {
+    pub fn open_project_package_path(&mut self, ctx: &egui::Context, pkg_dir: &Path) -> bool {
         let res = seric_pipeline::project_package::with_project_lock(pkg_dir, || {
             let path = pkg_dir.join("project.seric");
             let text = std::fs::read_to_string(&path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
@@ -89,39 +34,16 @@ impl SericApp {
             Ok((data, scene))
         });
 
-        match res {
-            Ok((data, scene)) => {
-                let name = data.name.clone();
-                self.config.push_recent(name, pkg_dir.to_string_lossy().into_owned(), true);
-                self.save_config();
-                self.replace_skeleton(ctx, data, format!("已导入工程包 {}", pkg_dir.display()));
-                self.scene = scene;
-                // 若首条动画为静态默认帧，优先切换到 Idle 或首个有效动态动画方便直接查看
-                let pick = self
-                    .document.skeleton
-                    .animations
-                    .iter()
-                    .position(|a| a.name.eq_ignore_ascii_case("idle") && a.duration > 0.1)
-                    .or_else(|| {
-                        if self.document.skeleton.animations.first().is_some_and(|a| a.duration <= 0.1) {
-                            self.document.skeleton.animations.iter().position(|a| a.duration > 0.1)
-                        } else {
-                            None
-                        }
-                    });
-                if let Some(idx) = pick {
-                    self.document.instance.set_animation(&self.document.skeleton, Some(idx), true);
-                    self.view.mode = super::EditorMode::Animate;
-                    self.refresh_pose();
-                }
-                self.fit_camera_to_skeleton();
-            }
-            Err(err) => self.status_message = format!("导入工程包失败: {err}"),
-        }
+        self.finish_open_project(ctx, pkg_dir, true, res)
     }
 
-    // 保存自包含单文件 .seric 工程（内嵌全部贴图、音频、多角色场景与布局，与 Blender 单文件一致）
+    //保存可继续编辑的单文件工程。
     pub fn save_seric_dialog(&mut self) {
+        self.save_single_file_dialog(false);
+    }
+
+    //普通保存和便携导出共用命名、备份及最近工程登记。
+    fn save_single_file_dialog(&mut self, include_srb: bool) {
         let safe_name: String = self
             .document
             .skeleton
@@ -136,7 +58,7 @@ impl SericApp {
             })
             .collect();
         let default_name = if safe_name.trim_matches('_').is_empty() {
-            "project.seric".to_string()
+            if include_srb { "seric_project.seric" } else { "project.seric" }.to_string()
         } else {
             format!("{safe_name}.seric")
         };
@@ -149,31 +71,31 @@ impl SericApp {
             return;
         };
         if self.config.auto_backup_enabled && self.tutorial.sandbox_backup.is_none()
-            && let Err(err) = super::backup::create_backup_now(self, "pre_save")
+            && let Err(err) = super::backup::create_backup_now(self, if include_srb { "pre_pkg" } else { "pre_save" })
         {
             self.status_message = err;
             return;
         }
         let tex_count = self.document.skeleton.textures.len();
-        match self.scene.describe(|s| s).write_single_file(
+        match self.scene.describe(SkeletonData::clone).write_single_file(
             &path,
             self.document.skeleton.clone(),
-            Some(&self.config),
-            false,
+            Some(&self.config.workspace_layout()),
+            include_srb,
             false,
         ) {
-            Ok((total_len, _)) => {
+            Ok((total_len, srb_len)) => {
                 self.config.push_recent(
                     self.document.skeleton.name.clone(),
                     path.to_string_lossy().into_owned(),
                     false,
                 );
                 self.save_config();
-                self.status_message = format!(
-                    "已保存单文件工程 {}（{:.1} KB · 内嵌 {tex_count} 张贴图）",
-                    path.display(),
-                    total_len as f64 / 1024.0
-                );
+                self.status_message = if include_srb {
+                    format!("已导出单文件工程 {}（{:.1} KB · 含 {tex_count} 张贴图 · SRB {srb_len} 字节）", path.display(), total_len as f64 / 1024.0)
+                } else {
+                    format!("已保存单文件工程 {}（{:.1} KB · 内嵌 {tex_count} 张贴图）", path.display(), total_len as f64 / 1024.0)
+                };
             }
             Err(err) => self.status_message = format!("保存失败: {err}"),
         }
@@ -192,36 +114,45 @@ impl SericApp {
     }
 
     // 按指定路径打开单个 .seric 工程文件并登记最近工程
-    pub fn open_seric_file_path(&mut self, ctx: &egui::Context, path: &Path) {
-        match self.read_document(path) {
-            Ok((data, scene)) => {
-                let name = data.name.clone();
-                self.config.push_recent(name, path.to_string_lossy().into_owned(), false);
-                self.save_config();
-                self.replace_skeleton(ctx, data, format!("已打开工程 {}", path.display()));
-                self.scene = scene;
-                let pick = self
-                    .document
-                    .skeleton
-                    .animations
-                    .iter()
-                    .position(|a| a.name.eq_ignore_ascii_case("idle") && a.duration > 0.1)
-                    .or_else(|| {
-                        if self.document.skeleton.animations.first().is_some_and(|a| a.duration <= 0.1) {
-                            self.document.skeleton.animations.iter().position(|a| a.duration > 0.1)
-                        } else {
-                            None
-                        }
-                    });
-                if let Some(idx) = pick {
-                    self.document.instance.set_animation(&self.document.skeleton, Some(idx), true);
-                    self.view.mode = super::EditorMode::Animate;
-                    self.refresh_pose();
-                }
-                self.fit_camera_to_skeleton();
+    pub fn open_seric_file_path(&mut self, ctx: &egui::Context, path: &Path) -> bool {
+        let project = self.read_document(path);
+        self.finish_open_project(ctx, path, false, project)
+    }
+
+    //两种工程入口在切换成功后统一登记最近记录，并定位首个可预览动作。
+    fn finish_open_project(
+        &mut self, ctx: &egui::Context, path: &Path, is_package: bool,
+        project: Result<(SkeletonData, super::scene::SceneState), String>,
+    ) -> bool {
+        let (data, scene) = match project {
+            Ok(document) => document,
+            Err(error) => {
+                self.status_message = format!("读取工程 {} 失败：{error}", path.display());
+                return false;
             }
-            Err(err) => self.status_message = format!("读取工程失败: {err}"),
+        };
+        let name = data.name.clone();
+        let action = if is_package { "已导入工程包" } else { "已打开工程" };
+        if !self.replace_skeleton(ctx, data, format!("{action} {}", path.display())) {
+            return false;
         }
+        self.scene = scene;
+        self.config.push_recent(name, path.to_string_lossy().into_owned(), is_package);
+        self.save_config();
+        let animations = &self.document.skeleton.animations;
+        let idle = animations.iter().position(|a| a.name.eq_ignore_ascii_case("idle") && a.duration > 0.1);
+        let pick = idle.or_else(|| {
+            if animations.first().is_some_and(|a| a.duration <= 0.1) {
+                animations.iter().position(|a| a.duration > 0.1)
+            } else { None }
+        });
+        if let Some(idx) = pick {
+            self.document.instance.set_animation(&self.document.skeleton, Some(idx), true);
+            self.view.mode = super::EditorMode::Animate;
+            self.refresh_pose();
+            self.fit_camera_to_skeleton();
+        }
+        true
     }
 
     // 编译并导出 .srb 二进制运行资产
@@ -594,10 +525,12 @@ impl SericApp {
         let _ = std::fs::create_dir_all(&root);
         let out_seric = root.join(format!("{stem}.seric"));
         super::scene::SceneState::default()
-            .describe(|s| s)
+            .describe(SkeletonData::clone)
             .write_single_file(&out_seric, skel, None, true, false)?;
         let _ = std::fs::remove_dir_all(staging_dir);
-        self.open_seric_file_path(ctx, &out_seric);
+        if !self.open_seric_file_path(ctx, &out_seric) {
+            return Err(format!("工程已写入 {}，打开失败：{}", out_seric.display(), self.status_message));
+        }
         self.refresh_project_manager();
         self.panels.screen = AppScreen::Editor;
         Ok(out_seric)
@@ -613,14 +546,6 @@ fn temp_import_staging_dir(stem: &str) -> PathBuf {
     crate::platform::user_dir("cache")
         .join("import_staging")
         .join(format!("{stem}_{}_{ts}", std::process::id()))
-}
-
-pub(super) fn resolve_relative_assets(data: &mut SkeletonData, base_dir: &Path) {
-    for path in data.textures.iter_mut().map(|tex| &mut tex.path).chain(data.audio_tracks.iter_mut().map(|clip| &mut clip.path)) {
-        if !path.is_empty() && Path::new(path).is_relative() {
-            *path = base_dir.join(&*path).to_string_lossy().into_owned();
-        }
-    }
 }
 
 // 计算导入 PNG 贴图的非透明像素紧致包围盒，自动裁去四周空白透明区并保持与原图中心的相对偏移

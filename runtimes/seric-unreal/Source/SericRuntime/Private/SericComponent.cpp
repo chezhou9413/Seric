@@ -85,6 +85,7 @@ bool USericComponent::LoadBytes(const TArray<uint8>& Bytes)
     RuntimePages.Reset();
     Skeleton = Next;
     Instance = Pose;
+    PreviousPhysicsLocation = GetComponentLocation();
     HighlightedSlot.Reset();
     IndexTexturePages();
     return true;
@@ -262,6 +263,14 @@ void USericComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActor
     if (!Instance || !Skeleton) return;
 
     if (bExternalClock) { Seek(SampleSeconds); return; }
+    const FVector Location = GetComponentLocation();
+    const FVector Movement = Location - PreviousPhysicsLocation;
+    PreviousPhysicsLocation = Location;
+    if (DeltaTime > 0.f && !Movement.IsZero())
+    {
+        const FVector Local = GetComponentTransform().InverseTransformVector(Movement) * FMath::Max(0.01f, PixelsPerUnit);
+        TranslatePhysics(Local.X, Local.Z);
+    }
     seric_instance_update(Instance, Skeleton, DeltaTime);
     const auto Events = ReadPlaybackEvents();
     seric_instance_build_render(Instance, Skeleton);

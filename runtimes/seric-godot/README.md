@@ -2,7 +2,7 @@
 
 将含有当前平台 GDExtension 和原生库的整个目录复制到 `res://addons/seric/`。在 **Project Settings → Plugins** 启用 **Seric 角色导入**。在丝线导出“引擎角色包”，把导出目录整体放到 Godot 工程中。
 
-0.0.1 SDK 内的 Godot 扩展提供 Windows x64、Linux x86_64 和 Linux ARM64 二进制。macOS 提供双架构 Seric 原生核心。在装有 Xcode 命令行工具、Python 3 和 SCons 的 Mac 上，从 SDK 根目录执行以下命令可构建 Apple Silicon 的 Godot 扩展。将 godot-cpp 参数替换成 Godot 4.3 对应的 godot-cpp 源码目录。Intel Mac 把两处 arm64 都改为 x86_64。
+0.0.2 SDK 内的 Godot 扩展提供 Windows x64、Linux x86_64 和 Linux ARM64 二进制。macOS 提供双架构 Seric 原生核心。在装有 Xcode 命令行工具、Python 3 和 SCons 的 Mac 上，从 SDK 根目录执行以下命令可构建 Apple Silicon 的 Godot 扩展。将 godot-cpp 参数替换成 Godot 4.3 对应的 godot-cpp 源码目录。Intel Mac 把两处 arm64 都改为 x86_64。
 
 ```sh
 python3 seric-godot/build_unix.py --godot-cpp /path/to/godot-cpp-4.3 \

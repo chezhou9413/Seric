@@ -1,6 +1,6 @@
 // MCP 工程查询与骨架/动画/约束编程编辑工具集
 
-use super::{opt_f32, req_str};
+use super::{load_project_with_paths, opt_f32, req_str};
 use serde_json::{Value, json};
 use seric_core::demo::create_demo_skeleton;
 use seric_core::{
@@ -9,18 +9,6 @@ use seric_core::{
     TransformConstraint, compile_skeleton, encode_srb, remove_bone, to_json_string,
 };
 use std::path::Path;
-
-//导出及渲染使用经过工程目录或单文件解包目录解析的媒体路径。
-pub fn load_project_with_paths(path: &Path) -> Result<SkeletonData, String> {
-    let (mut skel, source) = super::project_file::load(path)?;
-    if let Some(base) = source.asset_root.as_deref().or_else(|| source.file.parent()) {
-        for media in skel.textures.iter_mut().map(|t| &mut t.path)
-            .chain(skel.audio_tracks.iter_mut().map(|a| &mut a.path)) {
-            if Path::new(media).is_relative() { *media = base.join(&*media).to_string_lossy().into_owned(); }
-        }
-    }
-    Ok(skel)
-}
 
 // 输出完整工程结构摘要 JSON
 pub fn inspect_skeleton_json(skel: &SkeletonData) -> Value {
@@ -102,37 +90,15 @@ pub fn inspect_skeleton_json(skel: &SkeletonData) -> Value {
 
 pub fn tool_list_projects(args: &Value) -> Result<Value, String> {
     let root = Path::new(args.get("root_dir").and_then(Value::as_str).unwrap_or("samples"));
-    let rd = std::fs::read_dir(root)
+    let entries = seric_pipeline::project_catalog::scan_projects(root)
         .map_err(|e| format!("读取扫描根目录 '{}' 失败: {e}", root.display()))?;
-    let mut found = Vec::new();
-    collect_projects_from_entries(rd, 2, &mut found);
-    Ok(json!({ "root": root.display().to_string(), "projects": found }))
+    let projects: Vec<_> = entries.into_iter().map(|entry| json!({
+        "name": entry.path.file_stem().unwrap_or_default().to_string_lossy(),
+        "path": entry.path.display().to_string(),
+        "kind": if entry.is_package { "package" } else { "file" },
+    })).collect();
+    Ok(json!({ "root": root.display().to_string(), "projects": projects }))
 }
-
-fn collect_projects_from_entries(rd: std::fs::ReadDir, depth: usize, out: &mut Vec<Value>) {
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if seric_pipeline::project_package::is_work_directory(&p) { continue; }
-        if p.is_dir() && p.join("project.seric").is_file() {
-            out.push(json!({
-                "name": p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-                "path": p.display().to_string(),
-                "kind": "package"
-            }));
-        } else if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("seric") {
-            out.push(json!({
-                "name": p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-                "path": p.display().to_string(),
-                "kind": "file"
-            }));
-        } else if p.is_dir() && depth > 0
-            && let Ok(sub_rd) = std::fs::read_dir(&p)
-        {
-            collect_projects_from_entries(sub_rd, depth - 1, out);
-        }
-    }
-}
-
 pub fn tool_inspect_project(args: &Value) -> Result<Value, String> {
     let skel = load_project_with_paths(Path::new(req_str(args, "project_path")?))?;
     Ok(inspect_skeleton_json(&skel))

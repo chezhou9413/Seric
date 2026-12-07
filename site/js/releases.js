@@ -1,7 +1,7 @@
-//同步 GitHub Releases 最新发行包链接，提供 v0.0.1 静态基线保证任何网络环境下均可点击下载。
+//从 GitHub 读取最新发行包，查询失败时使用随官网发布的版本号。
 import { REPO_URL, RELEASES_URL } from './i18n-data.js';
 
-const FALLBACK_TAG = 'v0.0.1';
+const FALLBACK_TAG = 'v0.0.2';
 const RELEASE_API = 'https://api.github.com/repos/chezhou9413/Seric/releases/latest';
 
 export function buildReleaseState(tag = FALLBACK_TAG, assetsMap = null, htmlUrl = RELEASES_URL) {
@@ -11,8 +11,8 @@ export function buildReleaseState(tag = FALLBACK_TAG, assetsMap = null, htmlUrl 
     htmlUrl,
     resolveAsset(defaultName) {
       const ver = tag.replace(/^v/, '');
-      const candidate = defaultName.replace('0.0.1', ver);
-      const url = assetsMap?.get(candidate) || assetsMap?.get(defaultName) || `${baseDownload}/${candidate}`;
+      const candidate = defaultName.replace('{version}', ver);
+      const url = assetsMap?.get(candidate) || `${baseDownload}/${candidate}`;
       const shaName = `${candidate}.sha256`;
       const shaUrl = assetsMap?.get(shaName) || `${baseDownload}/${shaName}`;
       return { name: candidate, url, shaUrl };

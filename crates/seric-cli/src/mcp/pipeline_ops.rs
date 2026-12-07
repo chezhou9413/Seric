@@ -1,6 +1,6 @@
 // MCP 格式转换、图集打包、二进制编译与离线渲染工具集
 
-use super::project_ops::load_project_with_paths;
+use super::load_project_with_paths;
 use super::{opt_f32, req_str};
 use serde_json::{Value, json};
 use seric_core::{SkeletonData, encode_srb, to_json_string};

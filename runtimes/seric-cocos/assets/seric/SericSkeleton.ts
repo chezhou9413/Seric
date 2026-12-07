@@ -30,6 +30,8 @@ export class SericSkeleton extends Component {
   private mountOrigin = new Vec3();
   private mountAxisX = new Vec3();
   private mountAxisY = new Vec3();
+  private previousPhysicsPosition = new Vec3();
+  private physicsLocal = new Vec3();
   private importedMounts = false;
   private mounts = new Map<string, { node: Node; bone: number; slot: boolean; name: string }>();
   private pose: SericPose | null = null;
@@ -61,6 +63,7 @@ export class SericSkeleton extends Component {
     } catch (error) { next.dispose(); throw error; }
     this.clear();
     this.pose = next;
+    this.node.getWorldPosition(this.previousPhysicsPosition);
     this.importedMounts = asset === this.skeletonAsset && this.boneNodes.length === next.skeleton.bones.length;
     for (const mount of this.mounts.values()) {
       mount.bone = this.mountBone(mount.name, mount.slot);
@@ -173,7 +176,11 @@ export class SericSkeleton extends Component {
   }
 
   //跳转到指定时间并立即刷新网格。
-  seek(seconds: number) { this.pose?.evaluate(seconds); this.draw(); }
+  seek(seconds: number) {
+    this.node.getWorldPosition(this.previousPhysicsPosition);
+    this.pose?.evaluate(seconds);
+    this.draw();
+  }
 
   //返回骨架求值后的挂点，坐标位于角色节点的局部空间。
   getPoint(slot: number) { return this.pose?.getPointWorld(slot) ?? null; }
@@ -209,14 +216,27 @@ export class SericSkeleton extends Component {
   clearTrack(track: number) { this.pose?.clearTrack(track); }
   //配置角色物理驱动。
   setPhysics(enabled: boolean, wind = 0, gravity = 1) { this.pose?.setPhysics(enabled, wind, gravity); }
-  //重置角色瞬移前的物理状态。
-  resetPhysics() { this.pose?.resetPhysics(); }
+  //提交额外的骨架像素位移，右和上为正。
+  translatePhysics(dx: number, dy: number) { return this.pose?.translatePhysics(dx, dy) ?? false; }
+  //瞬移后从当前位置重新开始积分。
+  resetPhysics() {
+    this.node.getWorldPosition(this.previousPhysicsPosition);
+    this.pose?.resetPhysics();
+  }
 
   //先提交画面，再向游戏脚本分发本帧事件。
   update(dt: number) {
-    if (editingScene || this.externalClock) return;
+    if (editingScene) return;
     const pose = this.pose;
     if (!pose) return;
+    const position = this.node.worldPosition;
+    if (!this.externalClock && dt > 0 && !Vec3.strictEquals(position, this.previousPhysicsPosition)) {
+      //旧原点在当前节点平面中的坐标即反向位移。
+      this.node.inverseTransformPoint(this.physicsLocal, this.previousPhysicsPosition);
+      pose.translatePhysics(-this.physicsLocal.x, -this.physicsLocal.y);
+    }
+    this.previousPhysicsPosition.set(position);
+    if (this.externalClock) return;
     pose.update(dt);
     if (pose !== this.pose) return;
     this.draw();
@@ -261,7 +281,10 @@ export class SericSkeleton extends Component {
   }
 
   //显隐跟随组件，重新启用时继续当前动画。
-  onEnable() { if (this.root) this.root.active = true; }
+  onEnable() {
+    this.node.getWorldPosition(this.previousPhysicsPosition);
+    if (this.root) this.root.active = true;
+  }
   //组件被禁用时一并隐藏它创建的网格。
   onDisable() { if (this.root) this.root.active = false; }
   //卸载场景时释放动态资源。

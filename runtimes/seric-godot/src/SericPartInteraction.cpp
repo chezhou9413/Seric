@@ -47,5 +47,13 @@ void SericNode2D::set_physics(bool enabled, float wind, float gravity) {
     if (instance) seric_instance_set_physics_params(instance, enabled, wind, gravity);
 }
 
-//传送或时间跳转前清除物理积累。
-void SericNode2D::reset_physics() { if (instance) seric_instance_reset_physics(instance); }
+//额外位移使用骨架像素，右和上为正。
+bool SericNode2D::translate_physics(float dx, float dy) {
+    return instance && seric_instance_translate_physics(instance, dx, dy);
+}
+
+//传送或跳转后从当前位置重新开始积分。
+void SericNode2D::reset_physics() {
+    if (is_inside_tree()) previous_physics_position = get_global_position();
+    if (instance) seric_instance_reset_physics(instance);
+}

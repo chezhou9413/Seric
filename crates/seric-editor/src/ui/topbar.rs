@@ -127,12 +127,13 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().text_muted, lang.text("重置内置演示", "Reset Demo"), None).clicked() {
-                        shared_widgets::backup_unsaved_before_switch(app);
+                        let backup = (app.document.history.revision() > 0).then_some("before-switch");
                         let demo = create_demo_skeleton();
-                        app.replace_skeleton(
+                        app.replace_with_backup(
                             ctx,
                             demo,
                             lang.text("已重置为内置演示工程", "Reset to built-in demo").to_string(),
+                            backup,
                         );
                         ui.close_menu();
                     }

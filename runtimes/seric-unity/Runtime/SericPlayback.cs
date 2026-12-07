@@ -106,6 +106,7 @@ namespace Seric.Unity
         public void EvaluateAt(float seconds)
         {
             if (!IsInitialized) return;
+            RebasePhysicsPosition();
             ApplyBoneControls();
             SericNative.seric_instance_evaluate(_instance, _skeleton, Mathf.Max(0f, seconds));
             SubmitPose();
@@ -199,8 +200,18 @@ namespace Seric.Unity
         }
         private float[] _boxCoordinates = Array.Empty<float>();
 
-        //清除瞬移或切换姿态前积累的物理惯性。
-        public void ResetPhysics() { if (IsInitialized) SericNative.seric_instance_reset_physics(_instance); }
+        //记录当前世界位置作为下一帧的位移起点。
+        internal void RebasePhysicsPosition() => previousPhysicsPosition = transform.position;
+
+        //提交游戏额外提供的骨架像素位移，右和上为正。
+        public bool TranslatePhysics(float dx, float dy) => IsInitialized && SericNative.seric_instance_translate_physics(_instance, dx, dy);
+
+        //瞬移后从当前位置重新开始物理积分。
+        public void ResetPhysics()
+        {
+            RebasePhysicsPosition();
+            if (IsInitialized) SericNative.seric_instance_reset_physics(_instance);
+        }
 
         //设置骨架物理约束的启用状态、风力偏移和重力比例。
         public void SetPhysicsParameters(bool enabled, float windOffset, float gravityScale)

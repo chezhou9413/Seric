@@ -7,7 +7,7 @@ use super::templates;
 use crate::app::{AppScreen, SericApp};
 use crate::config::i18n::Language;
 use crate::ui::icons::{self, Icon};
-use crate::ui::shared_widgets::{read_package_manifest, scan_sericproj_packages};
+use seric_pipeline::project_catalog::{read_package_manifest, scan_projects};
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
@@ -60,7 +60,9 @@ pub fn scan_case_gallery() -> Vec<CaseItem> {
 
     let mut pkg_dirs: Vec<PathBuf> = Vec::new();
     for dir in crate::platform::resource_dirs("samples") {
-        pkg_dirs.extend(scan_sericproj_packages(&dir));
+        if let Ok(entries) = scan_projects(&dir) {
+            pkg_dirs.extend(entries.into_iter().map(|entry| entry.path));
+        }
     }
     pkg_dirs.sort_by(|a, b| {
         let rank = |p: &Path| {

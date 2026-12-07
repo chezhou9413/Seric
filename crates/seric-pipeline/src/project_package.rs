@@ -1,5 +1,7 @@
 //编辑器与命令行共用工程包的读写锁、整包提交及中断恢复。
 mod files;
+mod duplicate;
+pub use duplicate::duplicate_project;
 use files::{carry_files, is_link, original_files};
 use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::ffi::OsString;

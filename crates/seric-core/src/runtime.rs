@@ -147,6 +147,7 @@ pub struct SkeletonInstance {
     bone_targets: Vec<Option<(Vec2, f32, u32)>>,
     slot_equipment: BTreeMap<usize, Option<String>>,
     pub physics_states: Vec<PhysicsState>,
+    pub(crate) pending_physics_translation: Vec2,
     pub physics_enabled: bool,
     pub physics_wind_offset: f32,
     pub physics_wind_angle_deg: f32,
@@ -220,6 +221,7 @@ impl SkeletonInstance {
             active_bones_mask: Vec::new(),
             active_constraints_mask: Vec::new(),
             physics_states: Vec::new(),
+            pending_physics_translation: Vec2::ZERO,
             physics_enabled: true,
             physics_wind_offset: 0.0,
             physics_wind_angle_deg: 0.0,
@@ -358,8 +360,22 @@ impl SkeletonInstance {
         self.draw_order.extend(0..data.slots.len());
     }
 
-    // 重置全部物理约束的速度与滞后状态（用于复位或切换不连续动作）
+    //累加宿主在骨架坐标系中的平移，供下次物理步与骨骼自身的运动一起求解。
+    pub fn translate_physics(&mut self, dx: f32, dy: f32) -> bool {
+        let pending = self.pending_physics_translation;
+        let next = Vec2::new(pending.x + dx, pending.y + dy);
+        if !next.x.is_finite() || !next.y.is_finite() {
+            return false;
+        }
+        if self.physics_enabled {
+            self.pending_physics_translation = next;
+        }
+        true
+    }
+
+    //重置全部物理约束的速度、滞后和未积分的宿主位移。
     pub fn reset_physics(&mut self) {
+        self.pending_physics_translation = Vec2::ZERO;
         for st in &mut self.physics_states {
             *st = PhysicsState::default();
         }
@@ -885,6 +901,9 @@ impl SkeletonInstance {
         if !data.constraints.is_empty() {
             apply_world_constraints(data, self, dt);
         }
+        if dt > crate::constraints::MIN_PHYSICS_DT {
+            self.pending_physics_translation = Vec2::ZERO;
+        }
     }
 }
 
@@ -931,32 +950,26 @@ pub fn compute_setup_worlds(bones: &[BoneData]) -> Vec<Affine2D> {
     let n = bones.len();
     let mut worlds = vec![Affine2D::IDENTITY; n];
     let mut state = vec![0u8; n];
-    fn resolve(
-        idx: usize,
-        bones: &[BoneData],
-        worlds: &mut [Affine2D],
-        state: &mut [u8],
-    ) {
-        if state[idx] == 2 {
-            return;
+    let mut chain = Vec::new();
+    for start in 0..n {
+        let mut idx = start;
+        while state[idx] == 0 {
+            state[idx] = 1;
+            chain.push(idx);
+            let Some(parent) = bones[idx].parent.filter(|&p| p < n) else { break };
+            idx = parent;
         }
-        state[idx] = 1;
-        let b = &bones[idx];
-        let p = b.setup;
-        let local = Affine2D::from_trs_shear(
-            p.x, p.y, p.rotation, p.scale_x, p.scale_y, p.shear_x, p.shear_y,
-        );
-        worlds[idx] = match b.parent {
-            Some(par) if par < bones.len() && state[par] != 1 => {
-                resolve(par, bones, worlds, state);
-                combine_with_inherit(worlds[par], local, p, b.inherit)
-            }
-            _ => local,
-        };
-        state[idx] = 2;
-    }
-    for i in 0..n {
-        resolve(i, bones, &mut worlds, &mut state);
+        //沿父链回填矩阵，未编译的数据遇到环或无效父级时从局部姿态开始。
+        while let Some(idx) = chain.pop() {
+            let bone = &bones[idx];
+            let p = bone.setup;
+            let local = Affine2D::from_trs_shear(p.x, p.y, p.rotation, p.scale_x, p.scale_y, p.shear_x, p.shear_y);
+            worlds[idx] = match bone.parent {
+                Some(parent) if state.get(parent) == Some(&2) => combine_with_inherit(worlds[parent], local, p, bone.inherit),
+                _ => local,
+            };
+            state[idx] = 2;
+        }
     }
     worlds
 }

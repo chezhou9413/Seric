@@ -63,6 +63,9 @@ internal static unsafe class NativeMethods
     public static extern void seric_instance_reset_physics(nint instance);
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_translate_physics(nint instance, float dx, float dy);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
     public static extern bool seric_instance_command_dark_color(nint instance, uint command, out float r, out float g, out float b);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]

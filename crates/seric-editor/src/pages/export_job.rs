@@ -1,7 +1,7 @@
 //后台导出持有工程快照，完成时将结果交回编辑器。
 use super::{ExportState, ExportTarget};
 use crate::app::SericApp;
-use crate::config::settings::EditorConfig;
+use crate::config::workspace::WorkspaceLayout;
 use eframe::egui;
 use seric_core::{Attachment, Constraint, SkeletonData, encode_srb, to_json_string};
 use seric_pipeline::{
@@ -22,12 +22,12 @@ pub(super) fn start_export(app: &mut SericApp, ctx: &egui::Context) {
     let skeleton = app.document.skeleton.clone();
     let options = app.panels.export_state.clone();
     let scene = (options.target == ExportTarget::ProjectPackage).then(|| app.scene.describe(SkeletonData::clone));
-    let config = app.config.clone();
+    let layout = (scene.is_some() && options.pkg_include_workspace).then(|| app.config.workspace_layout());
     let ctx = ctx.clone();
     match std::thread::Builder::new()
         .name("seric-export".into())
         .spawn(move || {
-            let result = write_export(&skeleton, &options, &config, scene.as_ref());
+            let result = write_export(skeleton, &options, layout.as_ref(), scene);
             ctx.request_repaint();
             result
         }) {
@@ -83,10 +83,10 @@ fn strip_unused_textures(skel: &mut SkeletonData) {
 
 //依照提交时的工程和选项写入产物。
 fn write_export(
-    skeleton: &SkeletonData,
+    mut skeleton: SkeletonData,
     options: &ExportState,
-    config: &EditorConfig,
-    scene: Option<&crate::app::scene_file::SceneFile<SkeletonData>>,
+    layout: Option<&WorkspaceLayout>,
+    scene: Option<crate::app::scene_file::SceneFile<SkeletonData>>,
 ) -> ExportResult {
     let dir = PathBuf::from(options.output_dir.trim());
     let stem = if options.file_stem.trim().is_empty() {
@@ -112,7 +112,7 @@ fn write_export(
     match options.target {
         ExportTarget::SrbBinary | ExportTarget::EngineCharacter => {
             let out = dir.join(format!("{stem}.srb"));
-            let mut filtered = skeleton.clone();
+            let mut filtered = skeleton;
             let selected = options.srb_only_selected_anim.then_some(options.anim_index);
             let mut mapping = Vec::with_capacity(filtered.constraints.len());
             let mut next = 0usize;
@@ -160,14 +160,13 @@ fn write_export(
         }
         ExportTarget::ProjectPackage => {
             let out = dir.join(format!("{stem}.seric"));
-            let mut portable = skeleton.clone();
             if options.pkg_strip_unused_textures {
-                strip_unused_textures(&mut portable);
+                strip_unused_textures(&mut skeleton);
             }
             let (total_len, _) = scene.ok_or("单文件工程缺少场景快照")?.write_single_file(
                 &out,
-                portable,
-                options.pkg_include_workspace.then_some(config),
+                skeleton,
+                layout,
                 options.pkg_include_srb,
                 options.pkg_pretty_json,
             )?;
@@ -190,7 +189,7 @@ fn write_export(
                 spine_version: options.spine_version.clone(),
                 export_skel_binary: options.spine_export_skel,
             };
-            export_spine_with_options(skeleton, &out, &opts).map(|rep| {
+            export_spine_with_options(&skeleton, &out, &opts).map(|rep| {
                 let skel_note = if rep.skel_path.is_some() { " + .skel" } else { "" };
                 (
                     format!(
@@ -207,11 +206,10 @@ fn write_export(
         }
         ExportTarget::TextureAtlas => {
             let sub = dir.join(format!("{stem}_atlas"));
-            let mut cloned = skeleton.clone();
-            pack_skeleton_atlas(&mut cloned, &sub, options.padding).and_then(|rep| {
+            pack_skeleton_atlas(&mut skeleton, &sub, options.padding).and_then(|rep| {
                 seric_pipeline::write_file_atomic(
                     sub.join("project.seric"),
-                    to_json_string(&cloned)?,
+                    to_json_string(&skeleton)?,
                 )
                 .map_err(|e| format!("写入工程失败: {e}"))?;
                 Ok((
@@ -229,7 +227,7 @@ fn write_export(
         ExportTarget::AnimatedGif => {
             let out = dir.join(format!("{stem}.gif"));
             let opts = options.build_media_opts(anim_dur);
-            export_gif(skeleton, opts, &out).map(|n| {
+            export_gif(&skeleton, opts, &out).map(|n| {
                 (
                     format!(
                         "已导出 GIF 动图：{}（{}×{} · {} FPS · 共 {n} 帧）",
@@ -245,7 +243,7 @@ fn write_export(
         ExportTarget::PngSequence => {
             let sub = dir.join(format!("{stem}_frames"));
             let opts = options.build_media_opts(anim_dur);
-            export_png_sequence(skeleton, opts, &sub).map(|n| {
+            export_png_sequence(&skeleton, opts, &sub).map(|n| {
                 let extra = if options.export_spritesheet {
                     " + 雪碧图"
                 } else {
@@ -266,7 +264,7 @@ fn write_export(
         ExportTarget::SingleFramePng => {
             let out = dir.join(format!("{stem}_frame.png"));
             let opts = options.build_media_opts(anim_dur);
-            export_single_frame(skeleton, opts, options.sample_time, &out).map(|(w, h)| {
+            export_single_frame(&skeleton, opts, options.sample_time, &out).map(|(w, h)| {
                 (
                     format!("已导出高清静帧：{}（{w}×{h}）", out.display()),
                     dir.clone(),
@@ -277,11 +275,10 @@ fn write_export(
             let ext = options.video_format.extension();
             let out = dir.join(format!("{stem}.{ext}"));
             let render = options.build_media_opts(anim_dur);
-            let mut src = skeleton.clone();
             if !options.video_include_audio {
-                src.audio_tracks.clear();
+                skeleton.audio_tracks.clear();
             }
-            export_video(&src, render, options.video_format, &out).map(|frames| {
+            export_video(&skeleton, render, options.video_format, &out).map(|frames| {
                 (
                     format!(
                         "已导出视频：{}（{}×{} · {} FPS · {frames} 帧）",
@@ -298,7 +295,7 @@ fn write_export(
             let out = dir.join(format!("{stem}_preview.html"));
             let title = options.html_title.trim();
             let title = if title.is_empty() { &skeleton.name } else { title };
-            export_interactive_html_with_options(skeleton, &out, title, [options.width, options.height]).map(|bytes| {
+            export_interactive_html_with_options(&skeleton, &out, title, [options.width, options.height]).map(|bytes| {
                 (
                     format!(
                         "已导出交互式 HTML5 预览页：{}（{bytes} 字节，双击即可离线预览）",

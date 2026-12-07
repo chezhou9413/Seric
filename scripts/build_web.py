@@ -24,6 +24,9 @@ def main():
     cocos = root / "runtimes/seric-cocos"
     for task in ("build", "check"):
         subprocess.run([npm, "run", task], cwd=cocos, check=True)
+    #官网可直接作为静态目录部署，播放器脚本和原生模块必须成套更新。
+    for name in ("seric_ffi.wasm", "src/index.js", "src/player.js"):
+        shutil.copyfile(root / "runtimes/seric-web" / name, root / "site/vendor/seric-web" / name)
 
 
 if __name__ == "__main__":

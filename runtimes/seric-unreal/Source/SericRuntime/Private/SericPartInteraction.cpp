@@ -78,4 +78,14 @@ void USericComponent::SetSericPhysics(bool bEnabled, float Wind, float Gravity)
 }
 
 //清除实时物理积分状态。
-void USericComponent::ResetSericPhysics() { if (Instance) seric_instance_reset_physics(Instance); }
+void USericComponent::ResetSericPhysics()
+{
+    PreviousPhysicsLocation = GetComponentLocation();
+    if (Instance) seric_instance_reset_physics(Instance);
+}
+
+//把额外的骨架平面位移交给下一次物理积分。
+bool USericComponent::TranslatePhysics(float Dx, float Dy)
+{
+    return Instance && seric_instance_translate_physics(Instance, Dx, Dy);
+}

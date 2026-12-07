@@ -18,6 +18,7 @@ class SericNode2D : public Node2D {
 private:
     SericSkeleton* skeleton = nullptr;
     SericInstance* instance = nullptr;
+    Vector2 previous_physics_position;
     Ref<Texture2D> atlas_texture;
     TypedArray<Texture2D> atlas_textures;
     struct Batch { RID item; Ref<ShaderMaterial> material; };
@@ -42,6 +43,7 @@ public:
     SericNode2D() = default;
     ~SericNode2D() override;
 
+    void _enter_tree() override;
     void _process(double delta) override;
     void _draw() override;
 
@@ -62,6 +64,7 @@ public:
     double get_sample_seconds() const;
     void set_physics(bool enabled, float wind, float gravity);
     void reset_physics();
+    bool translate_physics(float dx, float dy);
     PackedInt32Array pick_slots(const Vector2& local_pos) const;
     bool highlight_slot(int32_t slot);
     void set_skin(int32_t skin_idx);

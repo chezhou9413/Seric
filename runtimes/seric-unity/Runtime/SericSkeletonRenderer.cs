@@ -28,6 +28,7 @@ namespace Seric.Unity
 
         private IntPtr _skeleton;
         private IntPtr _instance;
+        private Vector3 previousPhysicsPosition;
         private Mesh _mesh;
         private MeshRenderer _renderer;
         private readonly List<Vector3> _verts = new List<Vector3>(256);
@@ -93,6 +94,7 @@ namespace Seric.Unity
                         _texturePages[id] = (int)i;
                 }
                 _instance = SericNative.seric_instance_create(_skeleton);
+                RebasePhysicsPosition();
                 SericNative.seric_instance_set_track(_instance, _skeleton, 0, defaultAnimation, looping, 1f, 0f);
                 if (TryGetComponent<SericAnimation>(out var driver) && !string.IsNullOrEmpty(driver.initialSkin) && !SetSkin(driver.initialSkin))
                     Debug.LogWarning("Seric 找不到初始皮肤 " + driver.initialSkin, this);
@@ -172,13 +174,20 @@ namespace Seric.Unity
         //推动动画后更新网格和已订阅的骨骼挂点。
         public void Advance(float deltaSeconds)
         {
-            if (_instance == IntPtr.Zero || (Paused && controls.Count == 0))
+            if (_instance == IntPtr.Zero) return;
+            float dt = Paused ? 0f : Mathf.Max(0f, deltaSeconds) * Mathf.Max(0f, PlaybackSpeed);
+            Vector3 position = transform.position;
+            Vector3 movement = position - previousPhysicsPosition;
+            previousPhysicsPosition = position;
+            if (dt > 0f && movement.sqrMagnitude > 0f)
             {
-                return;
+                Vector3 local = transform.InverseTransformVector(movement) * Mathf.Max(1f, pixelsPerUnit);
+                TranslatePhysics(local.x, local.y);
             }
+            if (Paused && controls.Count == 0) return;
 
             ApplyBoneControls();
-            SericNative.seric_instance_update(_instance, _skeleton, Paused ? 0f : Mathf.Max(0f, deltaSeconds) * Mathf.Max(0f, PlaybackSpeed));
+            SericNative.seric_instance_update(_instance, _skeleton, dt);
             var events = SnapshotEvents();
             SubmitPose();
             DispatchEvents(events);
