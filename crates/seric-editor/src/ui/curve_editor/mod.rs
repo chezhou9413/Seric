@@ -4,7 +4,9 @@ mod canvas;
 mod math;
 pub mod state;
 
-pub use state::{CURVE_PRESETS, CurveChannel, CurveEditorState, SelectedKey, TangentMode};
+pub use state::{
+    CURVE_PRESETS, CurveChannel, CurveEditorState, CurveTarget, SelectedKey, TangentMode,
+};
 
 use crate::app::{EditorMode, SericApp};
 use crate::config::keymap::ShortcutAction;
@@ -16,7 +18,7 @@ use math::{
     insert_key_on_channel, read_channel_keys, sample_channel_value, set_key_curve,
     update_key_time_value,
 };
-use seric_core::Curve;
+use seric_core::{Constraint, Curve};
 use seric_core::curve::sample_curve;
 
 // 渲染独立可缩放的曲线编辑器弹出窗口（默认适中尺寸，可自由拖角缩放）
@@ -24,7 +26,7 @@ pub fn show_curve_editor_window(app: &mut SericApp, ctx: &egui::Context) {
     if !app.document.curve_editor.open_window {
         return;
     }
-    if app.document.curve_editor.last_bone == usize::MAX {
+    if app.document.curve_editor.last_target.is_none() {
         focus_keyed_bone_if_empty(app);
     }
     let lang = app.config.language;
@@ -107,7 +109,46 @@ pub fn show_curve_editor_panel(app: &mut SericApp, ui: &mut egui::Ui) {
         });
 }
 
-//当前选中骨骼无线段时自动切到首个含动画关键帧的骨骼，并确保至少一条有帧通道处于可见状态。
+//打开曲线编辑器并切换到指定路径约束轨道
+pub fn open_curve_for_path_constraint(app: &mut SericApp, constraint_idx: usize) {
+    if !matches!(
+        app.document.skeleton.constraints.get(constraint_idx),
+        Some(Constraint::Path(_))
+    ) {
+        return;
+    }
+    let target = CurveTarget::PathConstraint(constraint_idx);
+    app.document.curve_editor.path_target = Some(constraint_idx);
+    app.document.curve_editor.selected_keys.clear();
+    app.document.curve_editor.context_menu = None;
+    app.document.curve_editor.ensure_active_channel_for(target);
+    if let Some(ai) = app.document.instance.current_animation {
+        let mut best_ch = None;
+        let mut best_len = 0usize;
+        for &ch in CurveChannel::PATH_CHANNELS.iter() {
+            let n = read_channel_keys(&app.document.skeleton, ai, target, ch).len();
+            if n > 0 {
+                app.document.curve_editor.set_channel_visible(ch, true);
+                if n > best_len {
+                    best_len = n;
+                    best_ch = Some(ch);
+                }
+            }
+        }
+        if let Some(ch) = best_ch {
+            app.document.curve_editor.active_channel = ch;
+        } else {
+            app.document.curve_editor.active_channel = CurveChannel::PathPosition;
+            app.document
+                .curve_editor
+                .set_channel_visible(CurveChannel::PathPosition, true);
+        }
+    }
+    app.document.curve_editor.open_window = true;
+    app.document.curve_editor.needs_auto_fit = true;
+}
+
+//当前选中目标无线段时自动切到含关键帧的骨骼或路径约束，并确保至少一条有帧通道处于可见状态
 pub fn focus_keyed_bone_if_empty(app: &mut SericApp) {
     let Some(ai) = app.document.instance.current_animation else {
         return;
@@ -115,55 +156,84 @@ pub fn focus_keyed_bone_if_empty(app: &mut SericApp) {
     let Some(anim) = app.document.skeleton.animations.get(ai) else {
         return;
     };
-    let cur = app.selection.selected_bone;
-    let bone_max_keys = |bi: usize| -> usize {
-        anim.bone_tracks
-            .iter()
-            .find(|t| t.bone_index == bi)
-            .map(|tr| {
-                tr.translate
-                    .len()
-                    .max(tr.rotate.len())
-                    .max(tr.scale.len())
-                    .max(tr.shear.len())
-            })
-            .unwrap_or(0)
-    };
 
-    if bone_max_keys(cur) < 2 {
-        let best = anim
-            .bone_tracks
-            .iter()
-            .filter(|tr| tr.bone_index < app.document.skeleton.bones.len())
-            .max_by_key(|tr| {
-                let peak = tr
-                    .translate
-                    .len()
-                    .max(tr.rotate.len())
-                    .max(tr.scale.len())
-                    .max(tr.shear.len());
-                (peak >= 2, peak, tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len())
-            })
-            .filter(|tr| {
-                tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len() > 0
-            })
-            .map(|tr| tr.bone_index);
-        if let Some(target) = best {
-            app.selection.selected_bone = target;
-            app.selection.selected_bones = vec![target];
+    if app.document.curve_editor.path_target.is_none() {
+        let cur = app.selection.selected_bone;
+        let bone_max_keys = |bi: usize| -> usize {
+            anim.bone_tracks
+                .iter()
+                .find(|t| t.bone_index == bi)
+                .map(|tr| {
+                    tr.translate
+                        .len()
+                        .max(tr.rotate.len())
+                        .max(tr.scale.len())
+                        .max(tr.shear.len())
+                })
+                .unwrap_or(0)
+        };
+
+        if bone_max_keys(cur) < 2 {
+            let best_bone = anim
+                .bone_tracks
+                .iter()
+                .filter(|tr| tr.bone_index < app.document.skeleton.bones.len())
+                .max_by_key(|tr| {
+                    let peak = tr
+                        .translate
+                        .len()
+                        .max(tr.rotate.len())
+                        .max(tr.scale.len())
+                        .max(tr.shear.len());
+                    (
+                        peak >= 2,
+                        peak,
+                        tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len(),
+                    )
+                })
+                .filter(|tr| {
+                    tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len() > 0
+                })
+                .map(|tr| tr.bone_index);
+            if let Some(target_bone) = best_bone {
+                app.selection.selected_bone = target_bone;
+                app.selection.selected_bones = vec![target_bone];
+            } else if let Some(ci) = anim
+                .path_tracks
+                .iter()
+                .filter(|tr| {
+                    matches!(
+                        app.document.skeleton.constraints.get(tr.constraint_index),
+                        Some(Constraint::Path(_))
+                    )
+                })
+                .max_by_key(|tr| {
+                    let peak = tr.position.len().max(tr.spacing.len()).max(tr.mix.len());
+                    (peak >= 2, peak, tr.position.len() + tr.spacing.len() + tr.mix.len())
+                })
+                .filter(|tr| tr.position.len() + tr.spacing.len() + tr.mix.len() > 0)
+                .map(|tr| tr.constraint_index)
+            {
+                app.document.curve_editor.path_target = Some(ci);
+            }
         }
     }
 
-    let chosen = app.selection.selected_bone;
-    let has_visible_curve = CurveChannel::ALL.into_iter().any(|ch| {
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
+    app.document.curve_editor.ensure_active_channel_for(target);
+    let channels = CurveChannel::for_target(target);
+    let has_visible_curve = channels.iter().any(|&ch| {
         app.document.curve_editor.is_channel_visible(ch)
-            && read_channel_keys(&app.document.skeleton, ai, chosen, ch).len() >= 2
+            && read_channel_keys(&app.document.skeleton, ai, target, ch).len() >= 2
     });
     if !has_visible_curve {
         let mut best_ch = None;
         let mut best_len = 0;
-        for ch in CurveChannel::ALL {
-            let n = read_channel_keys(&app.document.skeleton, ai, chosen, ch).len();
+        for &ch in channels {
+            let n = read_channel_keys(&app.document.skeleton, ai, target, ch).len();
             if n > 0 {
                 app.document.curve_editor.set_channel_visible(ch, true);
                 if n > best_len {
@@ -179,7 +249,7 @@ pub fn focus_keyed_bone_if_empty(app: &mut SericApp) {
     app.document.curve_editor.needs_auto_fit = true;
 }
 
-//统计某骨骼在当前动画中的关键帧总数，供曲线窗口骨骼下拉框提示。
+//统计某骨骼在当前动画中的关键帧总数，供曲线窗口下拉框提示
 fn bone_total_keys(app: &SericApp, bone_idx: usize) -> usize {
     let Some(ai) = app.document.instance.current_animation else {
         return 0;
@@ -196,19 +266,63 @@ fn bone_total_keys(app: &SericApp, bone_idx: usize) -> usize {
     tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len()
 }
 
+//统计某路径约束在当前动画中的关键帧总数，供曲线窗口下拉框提示
+fn path_total_keys(app: &SericApp, constraint_idx: usize) -> usize {
+    let Some(ai) = app.document.instance.current_animation else {
+        return 0;
+    };
+    let Some(tr) = app
+        .document
+        .skeleton
+        .animations
+        .get(ai)
+        .and_then(|a| a.path_tracks.iter().find(|t| t.constraint_index == constraint_idx))
+    else {
+        return 0;
+    };
+    tr.position.len() + tr.spacing.len() + tr.mix.len()
+}
+
 // 渲染顶部切线模式、加删点、控制点精确坐标与适配工具栏
 fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
-    let bone_name = app
-        .document.skeleton
-        .bones
-        .get(app.selection.selected_bone)
-        .map(|b| b.name.clone())
-        .unwrap_or_else(|| "-".to_string());
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
+    app.document.curve_editor.ensure_active_channel_for(target);
+    let target_label = match target {
+        CurveTarget::Bone(bi) => app
+            .document
+            .skeleton
+            .bones
+            .get(bi)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| "-".to_string()),
+        CurveTarget::PathConstraint(ci) => match app.document.skeleton.constraints.get(ci) {
+            Some(Constraint::Path(pc)) => format!(
+                "{} {}",
+                lang.text("[路径]", "[Path]"),
+                pc.name
+            ),
+            _ => "-".to_string(),
+        },
+    };
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         icons::icon_inline(ui, Icon::Curve, 13.0, theme::palette().accent_warm);
+                let path_entries: Vec<(usize, String, usize)> = app
+                    .document
+                    .skeleton
+                    .constraints
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| match c {
+                        Constraint::Path(pc) => Some((i, pc.name.clone(), path_total_keys(app, i))),
+                        _ => None,
+                    })
+                    .collect();
                 let bone_entries: Vec<(usize, String, usize)> = app
                     .document
                     .skeleton
@@ -217,16 +331,44 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                     .enumerate()
                     .map(|(i, b)| (i, b.name.clone(), bone_total_keys(app, i)))
                     .collect();
-                let mut picked_bone = app.selection.selected_bone;
+                let mut picked_target = target;
+                let selected_col = match target {
+                    CurveTarget::PathConstraint(_) => Color32::from_rgb(100, 226, 178),
+                    CurveTarget::Bone(_) => theme::palette().text_primary,
+                };
                 egui::ComboBox::from_id_salt("seric_curve_bone_picker")
                     .selected_text(
-                        egui::RichText::new(&bone_name)
+                        egui::RichText::new(&target_label)
                             .size(11.5)
                             .strong()
-                            .color(theme::palette().text_primary),
+                            .color(selected_col),
                     )
-                    .width(128.0)
+                    .width(142.0)
                     .show_ui(ui, |ui| {
+                        if !path_entries.is_empty() {
+                            ui.label(
+                                egui::RichText::new(lang.text("路径约束", "Path Constraints"))
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(100, 226, 178)),
+                            );
+                            for (ci, name, count) in &path_entries {
+                                let label = if *count > 0 {
+                                    format!("{} {name} ({count})", lang.text("[路径]", "[Path]"))
+                                } else {
+                                    format!("{} {name}", lang.text("[路径]", "[Path]"))
+                                };
+                                let text = egui::RichText::new(label).size(11.5).color(if *count > 0 {
+                                    Color32::from_rgb(100, 226, 178)
+                                } else {
+                                    theme::palette().text_muted
+                                });
+                                let item = CurveTarget::PathConstraint(*ci);
+                                if ui.selectable_label(picked_target == item, text).clicked() {
+                                    picked_target = item;
+                                }
+                            }
+                            ui.separator();
+                        }
                         for (bi, name, count) in &bone_entries {
                             let label = if *count > 0 {
                                 format!("{name} ({count})")
@@ -238,14 +380,24 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                             } else {
                                 theme::palette().text_muted
                             });
-                            if ui.selectable_label(picked_bone == *bi, text).clicked() {
-                                picked_bone = *bi;
+                            let item = CurveTarget::Bone(*bi);
+                            if ui.selectable_label(picked_target == item, text).clicked() {
+                                picked_target = item;
                             }
                         }
                     });
-                if picked_bone != app.selection.selected_bone {
-                    app.selection.selected_bone = picked_bone;
-                    app.selection.selected_bones = vec![picked_bone];
+                if picked_target != target {
+                    match picked_target {
+                        CurveTarget::Bone(bi) => {
+                            app.document.curve_editor.path_target = None;
+                            app.selection.selected_bone = bi;
+                            app.selection.selected_bones = vec![bi];
+                        }
+                        CurveTarget::PathConstraint(ci) => {
+                            app.document.curve_editor.path_target = Some(ci);
+                        }
+                    }
+                    app.document.curve_editor.ensure_active_channel_for(picked_target);
                     app.document.curve_editor.needs_auto_fit = true;
                 }
                 ui.separator();
@@ -327,7 +479,11 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                 if let Some(sk) = app.document.curve_editor.primary_selected()
                     && let Some(ai) = app.document.instance.current_animation
                 {
-                    let keys = read_channel_keys(&app.document.skeleton, ai, app.selection.selected_bone, sk.channel);
+                    let cur_target = app
+                        .document
+                        .curve_editor
+                        .active_target(app.selection.selected_bone, &app.document.skeleton);
+                    let keys = read_channel_keys(&app.document.skeleton, ai, cur_target, sk.channel);
                     if let Some(k) = keys.get(sk.index).copied() {
                         ui.separator();
                         let mut t = k.time;
@@ -341,15 +497,18 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                                 .max_decimals(3),
                         );
                         ui.label(egui::RichText::new("v").size(10.5).color(sk.channel.color()));
-                        let v_speed = match sk.channel {
-                            CurveChannel::ScaleX | CurveChannel::ScaleY => 0.02,
-                            _ => 0.5,
+                        let v_speed = if sk.channel.is_unit_ratio() {
+                            0.01
+                        } else if matches!(sk.channel, CurveChannel::ScaleX | CurveChannel::ScaleY) {
+                            0.02
+                        } else {
+                            0.5
                         };
                         let v_resp = ui.add(
                             egui::DragValue::new(&mut v)
                                 .speed(v_speed)
                                 .suffix(sk.channel.unit())
-                                .max_decimals(2),
+                                .max_decimals(3),
                         );
                         let started = t_resp.drag_started() || v_resp.drag_started();
                         let stopped = t_resp.drag_stopped() || v_resp.drag_stopped();
@@ -368,14 +527,14 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                             let new_idx = update_key_time_value(
                                 &mut app.document.skeleton,
                                 ai,
-                                app.selection.selected_bone,
+                                cur_target,
                                 sk.channel,
                                 sk.index,
                                 t,
                                 v,
                             );
                             app.document.curve_editor.move_tangent_mode(
-                                app.selection.selected_bone,
+                                cur_target,
                                 sk.channel,
                                 k.time,
                                 t,
@@ -406,17 +565,22 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
     });
 }
 
-// 渲染左侧 7 通道显隐、激活切换与快速加点列表
+// 渲染左侧通道显隐、激活切换与快速加点列表
 fn show_channel_sidebar(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let ai = app.document.instance.current_animation;
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
+    app.document.curve_editor.ensure_active_channel_for(target);
+    let channels = CurveChannel::for_target(target);
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        for ch in CurveChannel::ALL {
+        for &ch in channels {
             let count = ai
-                .map(|a| read_channel_keys(&app.document.skeleton, a, bone_idx, ch).len())
+                .map(|a| read_channel_keys(&app.document.skeleton, a, target, ch).len())
                 .unwrap_or(0);
             let visible = app.document.curve_editor.is_channel_visible(ch);
             let active = app.document.curve_editor.active_channel == ch;
@@ -470,7 +634,7 @@ fn show_channel_sidebar(app: &mut SericApp, ui: &mut egui::Ui) {
                             app.document.curve_editor.set_channel_visible(ch, true);
                         }
                         if resp.double_clicked() {
-                            for other in CurveChannel::ALL {
+                            for &other in channels {
                                 app.document.curve_editor.set_channel_visible(other, other == ch);
                             }
                             app.document.curve_editor.active_channel = ch;
@@ -509,11 +673,11 @@ fn show_channel_sidebar(app: &mut SericApp, ui: &mut egui::Ui) {
                 SvgIcon::ListAll,
                 13.0,
                 theme::palette().text_primary,
-                lang.text("显示全部 7 个通道", "Show All Channels"),
+                lang.text("显示全部通道", "Show All Channels"),
             )
             .clicked()
             {
-                for ch in CurveChannel::ALL {
+                for &ch in channels {
                     app.document.curve_editor.set_channel_visible(ch, true);
                 }
                 app.document.curve_editor.needs_auto_fit = true;
@@ -528,7 +692,7 @@ fn show_channel_sidebar(app: &mut SericApp, ui: &mut egui::Ui) {
             .clicked()
             {
                 let cur = app.document.curve_editor.active_channel;
-                for ch in CurveChannel::ALL {
+                for &ch in channels {
                     app.document.curve_editor.set_channel_visible(ch, ch == cur);
                 }
                 app.document.curve_editor.needs_auto_fit = true;
@@ -615,14 +779,34 @@ fn insert_key_at_playhead(app: &mut SericApp, ch: CurveChannel) {
     let Some(ai) = app.document.instance.current_animation else {
         return;
     };
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
     let time = (app.document.instance.time * 100.0).round() / 100.0;
-    let val = sample_channel_value(&app.document.skeleton, ai, bone_idx, ch, time).unwrap_or_else(|| {
-        app.document.skeleton
-            .bones
-            .get(bone_idx)
-            .map(|b| ch.setup_value(&b.setup))
-            .unwrap_or(0.0)
+    let val = sample_channel_value(&app.document.skeleton, ai, target, ch, time).unwrap_or_else(|| {
+        match target {
+            CurveTarget::Bone(bi) => app
+                .document
+                .skeleton
+                .bones
+                .get(bi)
+                .map(|b| ch.setup_value(&b.setup))
+                .unwrap_or(0.0),
+            CurveTarget::PathConstraint(ci) => match app.document.skeleton.constraints.get(ci) {
+                Some(Constraint::Path(pc)) => {
+                    let (pos, spc, mr, mp) = app.effective_path_state(ci, pc);
+                    match ch {
+                        CurveChannel::PathPosition => pos,
+                        CurveChannel::PathSpacing => spc,
+                        CurveChannel::PathMixRotate => mr,
+                        CurveChannel::PathMixPosition => mp,
+                        _ => 0.0,
+                    }
+                }
+                _ => 0.0,
+            },
+        }
     });
     app.push_history_snapshot();
     if app.view.mode != EditorMode::Animate || app.mesh.mesh_edit_mode {
@@ -631,7 +815,7 @@ fn insert_key_at_playhead(app: &mut SericApp, ch: CurveChannel) {
     if let Some(idx) = insert_key_on_channel(
         &mut app.document.skeleton,
         ai,
-        bone_idx,
+        target,
         ch,
         time,
         val,
@@ -642,7 +826,7 @@ fn insert_key_at_playhead(app: &mut SericApp, ch: CurveChannel) {
         app.document.curve_editor.set_channel_visible(ch, true);
         app.document.curve_editor.selected_keys = vec![SelectedKey { channel: ch, index: idx }];
         app.document.curve_editor
-            .set_tangent_mode(bone_idx, ch, time, TangentMode::Aligned);
+            .set_tangent_mode(target, ch, time, TangentMode::Aligned);
         app.refresh_pose();
         app.status_message = format!(
             "已在 {} @ {time:.2}s 插入控制点",
@@ -656,7 +840,10 @@ fn apply_preset_curve(app: &mut SericApp, curve: Curve) {
     let Some(ai) = app.document.instance.current_animation else {
         return;
     };
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
     let mode = match curve {
         Curve::Linear => TangentMode::Linear,
         Curve::Step => TangentMode::Step,
@@ -667,13 +854,13 @@ fn apply_preset_curve(app: &mut SericApp, curve: Curve) {
         app.push_history_snapshot();
         let selected = app.document.curve_editor.selected_keys.clone();
         for sk in selected {
-            let key_time = read_channel_keys(&app.document.skeleton, ai, bone_idx, sk.channel)
+            let key_time = read_channel_keys(&app.document.skeleton, ai, target, sk.channel)
                 .get(sk.index)
                 .map(|k| k.time);
-            set_key_curve(&mut app.document.skeleton, ai, bone_idx, sk.channel, sk.index, curve);
+            set_key_curve(&mut app.document.skeleton, ai, target, sk.channel, sk.index, curve);
             if let Some(kt) = key_time {
                 app.document.curve_editor
-                    .set_tangent_mode(bone_idx, sk.channel, kt, mode);
+                    .set_tangent_mode(target, sk.channel, kt, mode);
             }
         }
         app.refresh_pose();
@@ -681,13 +868,13 @@ fn apply_preset_curve(app: &mut SericApp, curve: Curve) {
     }
 
     let ch = app.document.curve_editor.active_channel;
-    let keys = read_channel_keys(&app.document.skeleton, ai, bone_idx, ch);
+    let keys = read_channel_keys(&app.document.skeleton, ai, target, ch);
     if keys.len() >= 2 {
         let pos = keys.partition_point(|k| k.time <= app.document.instance.time).saturating_sub(1);
         let seg = pos.min(keys.len() - 2);
         app.push_history_snapshot();
-        set_key_curve(&mut app.document.skeleton, ai, bone_idx, ch, seg, curve);
-        app.document.curve_editor.set_tangent_mode(bone_idx, ch, keys[seg].time, mode);
+        set_key_curve(&mut app.document.skeleton, ai, target, ch, seg, curve);
+        app.document.curve_editor.set_tangent_mode(target, ch, keys[seg].time, mode);
         app.refresh_pose();
     }
 }
@@ -695,11 +882,15 @@ fn apply_preset_curve(app: &mut SericApp, curve: Curve) {
 fn current_selected_tangent_mode(app: &SericApp) -> Option<TangentMode> {
     let sk = app.document.curve_editor.primary_selected()?;
     let ai = app.document.instance.current_animation?;
-    let keys = read_channel_keys(&app.document.skeleton, ai, app.selection.selected_bone, sk.channel);
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
+    let keys = read_channel_keys(&app.document.skeleton, ai, target, sk.channel);
     let k = keys.get(sk.index)?;
     Some(
         app.document.curve_editor
-            .tangent_mode_for(app.selection.selected_bone, sk.channel, k.time, k.curve),
+            .tangent_mode_for(target, sk.channel, k.time, k.curve),
     )
 }
 

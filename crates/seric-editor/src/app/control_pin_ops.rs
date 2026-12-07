@@ -298,6 +298,19 @@ impl SericApp {
             return;
         }
 
+        // 三次贝塞尔路径默认使用对齐切线联动，保持锚点与双侧手柄协调运动
+        if let Some(Attachment::Path(p)) = self.document.attachment(slot_idx)
+            && super::path_ops::is_valid_bezier_path(p)
+        {
+            self.move_bezier_path_point(
+                slot_idx,
+                pt_idx,
+                target_world,
+                super::path_ops::PathHandleDragMode::Aligned,
+            );
+            return;
+        }
+
         match self.view.mode {
             EditorMode::Setup => {
                 let local = inv.transform_point(target_world);
@@ -381,6 +394,11 @@ impl SericApp {
 
     // 删除路径/裁剪/碰撞框中当前选中的控制点（保留最少有效点数）
     pub fn remove_special_control_point(&mut self, slot_idx: usize, pt_idx: usize) -> bool {
+        if let Some(Attachment::Path(p)) = self.document.attachment(slot_idx)
+            && super::path_ops::is_valid_bezier_path(p)
+        {
+            return self.remove_bezier_path_knot(slot_idx, pt_idx / 3);
+        }
         let min_pts = match self.document.attachment(slot_idx) {
             Some(Attachment::Path(_)) => 2,
             Some(Attachment::Clipping(_) | Attachment::BoundingBox(_)) => 3,

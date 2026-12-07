@@ -102,7 +102,7 @@ impl SericApp {
                 }
             }
             if wm == WorkMode::MeshEdit {
-                let (esc, enter, back, key_v, key_p, key_k, key_l, key_c, key_o) = ctx.input(|i| {
+                let (esc, enter, back, key_v, key_p, key_k, key_o) = ctx.input(|i| {
                     let plain = !i.modifiers.ctrl && !i.modifiers.alt;
                     (
                         i.key_pressed(egui::Key::Escape),
@@ -111,8 +111,6 @@ impl SericApp {
                         plain && i.key_pressed(egui::Key::V),
                         plain && i.key_pressed(egui::Key::P),
                         plain && i.key_pressed(egui::Key::K),
-                        plain && i.key_pressed(egui::Key::L),
-                        plain && i.key_pressed(egui::Key::C),
                         plain && i.key_pressed(egui::Key::O),
                     )
                 });
@@ -166,12 +164,6 @@ impl SericApp {
                     return;
                 } else if key_k {
                     self.mesh.mesh_tool = MeshEditTool::Subdivide;
-                    return;
-                } else if key_l {
-                    self.activate_lattice_tool();
-                    return;
-                } else if key_c {
-                    self.mesh.mesh_tool = MeshEditTool::ControlPoints;
                     return;
                 } else if key_o {
                     self.mesh.soft_select = !self.mesh.soft_select;
@@ -263,13 +255,15 @@ impl SericApp {
                 self.set_work_mode(next);
             }
             ShortcutAction::ToggleMeshEdit => {
-                if self.work_mode() == WorkMode::MeshEdit {
-                    let back = if self.view.mode == EditorMode::Setup {
-                        WorkMode::Setup
+                // 动画模式下按 M 原地切换变形帧 FFD 子模式，不跳出到编辑模式
+                if self.work_mode() == WorkMode::Animate {
+                    if self.is_animate_deform_active() {
+                        self.exit_animate_deform_mode();
                     } else {
-                        WorkMode::Animate
-                    };
-                    self.set_work_mode(back);
+                        self.enter_animate_deform(MeshEditTool::MoveVertex);
+                    }
+                } else if self.work_mode() == WorkMode::MeshEdit {
+                    self.set_work_mode(WorkMode::Setup);
                 } else {
                     self.set_work_mode(WorkMode::MeshEdit);
                 }

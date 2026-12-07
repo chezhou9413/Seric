@@ -100,3 +100,20 @@ pub fn open_folder(dir: &Path) -> std::io::Result<()> {
     let program = "xdg-open";
     std::process::Command::new(program).arg(dir).spawn().map(|_| ())
 }
+
+//在系统默认浏览器中打开安全的 HTTP/HTTPS 链接。
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "仅支持打开 http/https 链接",
+        ));
+    }
+    #[cfg(windows)]
+    let program = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let program = "xdg-open";
+    std::process::Command::new(program).arg(url).spawn().map(|_| ())
+}

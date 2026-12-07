@@ -530,6 +530,17 @@ pub(super) fn pick_bone(app: &SericApp, rect: Rect, cursor: Pos2) -> Option<usiz
         let Some(&world) = app.document.instance.world_transforms.get(idx) else {
             continue;
         };
+        if let Some(ctrl) = &bone.control
+            && ctrl.shape != seric_core::BoneControlShape::Bone
+        {
+            let head = world_to_screen(rect, app.view.pan, app.view.zoom, world.tx, world.ty);
+            let r = super::control_bone_draw::control_screen_radius(app, ctrl.size) + 4.5;
+            let d = head.distance(cursor);
+            if d <= r && best.is_none_or(|(_, bt, bs)| 0 < bt || (bt == 0 && d < bs)) {
+                best = Some((idx, 0u8, d));
+            }
+            continue;
+        }
         let glyph = super::BoneGlyph::new(app, rect, world, bone.length);
         let hit = glyph.hit_metrics(cursor);
         let child_bias = if bone.parent.is_some() { -0.05 } else { 0.0 };

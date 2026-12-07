@@ -1,6 +1,7 @@
 // 右下属性编辑器外壳：对象身份条与左侧带标签图标导航栏
 
 mod bone_tab;
+mod control_bone_panel;
 mod curve_tab;
 mod ik_panel;
 mod physics_panel;

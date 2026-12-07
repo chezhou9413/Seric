@@ -3,9 +3,9 @@
 use super::{EditorMode, SericApp, WorkMode};
 use crate::config::i18n::Language;
 use seric_core::{
-    BoneData, BonePose, BoneTrack, Constraint, Curve, IkConstraint, IkTrack, InheritMode,
-    KeyframeF32, KeyframeIk, KeyframePhysics, KeyframeTransform, KeyframeVec2, PathConstraint,
-    PathTrack, PhysicsConstraint, PhysicsOverride, PhysicsTrack, SkeletonInstance,
+    BoneControl, BoneData, BonePose, BoneTrack, Constraint, Curve, IkConstraint, IkTrack,
+    InheritMode, KeyframeF32, KeyframeIk, KeyframePhysics, KeyframeTransform, KeyframeVec2,
+    PathConstraint, PathTrack, PhysicsConstraint, PhysicsOverride, PhysicsTrack, SkeletonInstance,
     TransformConstraint, TransformTrack, compile_skeleton,
 };
 
@@ -380,7 +380,9 @@ impl SericApp {
                 let old_worlds = self.view.compensate_images.then(|| self.compute_setup_worlds());
                 for &(idx, pose) in edits {
                     if idx < self.document.skeleton.bones.len() {
+                        let old = self.document.skeleton.bones[idx].setup;
                         self.document.skeleton.bones[idx].setup = pose;
+                        self.shift_control_limits_on_setup_move(idx, pose.x - old.x, pose.y - old.y);
                     }
                 }
                 if let Some(old_worlds) = old_worlds {
@@ -394,10 +396,11 @@ impl SericApp {
                     let mut keyed_names: Vec<String> = Vec::new();
                     let mut ik_chain_bones: Vec<usize> = Vec::new();
 
-                    for &(idx, pose) in edits {
+                    for &(idx, mut pose) in edits {
                         if idx >= self.document.skeleton.bones.len() {
                             continue;
                         }
+                        self.clamp_pose_for_bone(idx, &mut pose);
                         self.upsert_pose_channels(idx, pose, channels);
                         self.document.pending_manual_poses.remove(&idx);
                         if let Some(d) = self.document.dirty_bones.get_mut(&idx) {
@@ -457,10 +460,11 @@ impl SericApp {
                     self.document.auto_key_feedback = Some((msg.clone(), 2.4));
                     self.status_message = msg;
                 } else {
-                    for &(idx, pose) in edits {
+                    for &(idx, mut pose) in edits {
                         if idx >= self.document.skeleton.bones.len() {
                             continue;
                         }
+                        self.clamp_pose_for_bone(idx, &mut pose);
                         self.document.pending_manual_poses.insert(idx, pose);
                         let entry = self.document.dirty_bones.entry(idx).or_insert(KeyChannels::NONE);
                         *entry = entry.merge(channels);
@@ -988,6 +992,7 @@ impl SericApp {
                 y: root_local.y,
                 ..BonePose::default()
             },
+            control: Some(BoneControl::ik_target()),
         });
         self.document.skeleton.constraints.push(Constraint::Ik(IkConstraint {
             name: format!("IK_{src_name}"),

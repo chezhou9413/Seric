@@ -1252,6 +1252,21 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         let gx = right_x - g.size().x;
                         painter.galley(Pos2::new(gx, cy - g.size().y * 0.5), g, col);
                         right_x = gx - 4.0;
+                    } else if let Some(ctrl) = &app.document.skeleton.bones[bone_idx].control
+                        && ctrl.shape != seric_core::BoneControlShape::Bone
+                    {
+                        let col = ctrl
+                            .color
+                            .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                            .unwrap_or_else(|| theme::palette().accent_warm);
+                        let g = painter.layout_no_wrap(
+                            lang.text("控", "CTL").to_string(),
+                            egui::FontId::proportional(10.0),
+                            col,
+                        );
+                        let gx = right_x - g.size().x;
+                        painter.galley(Pos2::new(gx, cy - g.size().y * 0.5), g, col);
+                        right_x = gx - 4.0;
                     }
 
                     // 整行内容点击区（图标 + 名称）
@@ -1303,12 +1318,17 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         }
                     });
 
+                    let ctrl_opt = app.document.skeleton.bones[bone_idx].control.as_ref();
+                    let is_ctrl_shape =
+                        ctrl_opt.is_some_and(|c| c.shape != seric_core::BoneControlShape::Bone);
                     let bone_col = if is_eff_hidden && !is_primary {
                         Color32::from_rgb(92, 98, 112)
                     } else if is_primary {
                         theme::palette().accent_warm
                     } else if is_multi {
                         Color32::from_rgb(245, 206, 98)
+                    } else if let Some([r, g, b]) = ctrl_opt.and_then(|c| c.color) {
+                        Color32::from_rgb(r, g, b)
                     } else if is_ik_tgt || is_ik_chain {
                         Color32::from_rgb(76, 224, 198)
                     } else if is_phys {
@@ -1316,12 +1336,21 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     } else {
                         theme::palette().text_muted
                     };
-                    icons::paint_icon(
-                        &painter,
-                        Rect::from_center_size(Pos2::new(icon_left + 6.5, cy), Vec2::splat(13.0)),
-                        Icon::Bone,
-                        bone_col,
-                    );
+                    if is_ctrl_shape {
+                        svg_icons::paint_svg(
+                            &painter,
+                            Rect::from_center_size(Pos2::new(icon_left + 6.5, cy), Vec2::splat(13.0)),
+                            SvgIcon::Crosshair,
+                            bone_col,
+                        );
+                    } else {
+                        icons::paint_icon(
+                            &painter,
+                            Rect::from_center_size(Pos2::new(icon_left + 6.5, cy), Vec2::splat(13.0)),
+                            Icon::Bone,
+                            bone_col,
+                        );
+                    }
 
                     let name_col = if is_eff_hidden && !is_primary && !is_multi {
                         Color32::from_rgb(104, 110, 124)

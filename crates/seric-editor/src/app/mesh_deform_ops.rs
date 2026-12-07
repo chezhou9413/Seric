@@ -190,18 +190,13 @@ impl SericApp {
                     return;
                 };
                 let setup_worlds = self.compute_setup_worlds();
-                let sync_uv = !self.mesh.mesh_edit_deform;
-                // 关变形（拓扑/扩补模式）下首次拖动前拟合原始平面 UV 映射，保证移动顶点不拉伸图像
-                let uv_affine = if sync_uv {
-                    if self.mesh.drag_base_uv_affine.is_none()
-                        && let Some(Attachment::Mesh(mesh)) = self.document.attachment(slot_idx)
-                    {
-                        self.mesh.drag_base_uv_affine = fit_mesh_uv_affine(mesh);
-                    }
-                    self.mesh.drag_base_uv_affine
-                } else {
-                    None
-                };
+                // 图像编辑模式下始终按原图平面仿射同步外延 UV，不裁剪到 [0,1]，保证修边与扩补均不拉伸原图
+                if self.mesh.drag_base_uv_affine.is_none()
+                    && let Some(Attachment::Mesh(mesh)) = self.document.attachment(slot_idx)
+                {
+                    self.mesh.drag_base_uv_affine = fit_mesh_uv_affine(mesh);
+                }
+                let uv_affine = self.mesh.drag_base_uv_affine;
                 if let Some(Attachment::Mesh(mesh)) = self.document.attachment_mut(slot_idx) {
                     for &(vi, dw) in world_deltas {
                         if let Some(&(_, p0)) = base_local.get(vi)
@@ -214,8 +209,8 @@ impl SericApp {
                                 && vi < mesh.uvs.len()
                             {
                                 mesh.uvs[vi] = Vec2::new(
-                                    (au[0] * new_pos.x + au[1] * new_pos.y + au[2]).clamp(0.0, 1.0),
-                                    (av[0] * new_pos.x + av[1] * new_pos.y + av[2]).clamp(0.0, 1.0),
+                                    au[0] * new_pos.x + au[1] * new_pos.y + au[2],
+                                    av[0] * new_pos.x + av[1] * new_pos.y + av[2],
                                 );
                             }
                             if !mesh.weights.is_empty() {
@@ -684,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_mesh_edit_deform_toggle_controls_uv_sync() {
+    fn setup_mesh_edit_always_syncs_unclamped_uv_without_deform() {
         let mut app = SericApp::new();
         let slot_idx = app
             .document
@@ -697,56 +692,88 @@ mod tests {
         app.convert_selected_slot_to_mesh(4, 4);
         app.set_work_mode(WorkMode::MeshEdit);
         assert_eq!(app.view.mode, EditorMode::Setup);
-        assert!(!app.mesh.mesh_edit_deform, "图像编辑默认应关闭变形以方便扩补轮廓");
 
-        // 选取一个位于内部的顶点，确保 UV 在 (0, 1) 内不触发边界裁剪
-        let (vi, orig_affine, orig_uv) = match app.document.attachment(slot_idx) {
+        let (inner_vi, corner_vi, orig_affine, orig_inner_uv) = match app.document.attachment(slot_idx) {
             Some(Attachment::Mesh(m)) => {
                 let affine = fit_mesh_uv_affine(m).expect("4×4 网格应可拟合平面 UV");
-                let idx = m
+                let inner = m
                     .uvs
                     .iter()
                     .position(|uv| uv.x > 0.2 && uv.x < 0.8 && uv.y > 0.2 && uv.y < 0.8)
                     .expect("4×4 网格应含内部顶点");
-                (idx, affine, m.uvs[idx])
+                let corner = m
+                    .uvs
+                    .iter()
+                    .position(|uv| (uv.x - 1.0).abs() < 1e-4 && (uv.y - 1.0).abs() < 1e-4)
+                    .expect("4×4 网格应含右下边界角点");
+                (inner, corner, affine, m.uvs[inner])
             }
             _ => panic!("应为 MeshAttachment"),
         };
 
-        // 1. 关变形（扩补）：移动顶点应按原平面仿射映射同步更新 UV
+        // 1. 拖动边界角点大幅向外扩出原图范围：UV 应按原平面严格外延不钳制，避免边缘拉伸变形
         let (base_local, base_deform) = app.capture_mesh_deform_baseline(slot_idx).unwrap();
-        app.apply_mesh_world_deltas(slot_idx, &[(vi, Vec2::new(8.0, -6.0))], &base_local, &base_deform);
+        app.apply_mesh_world_deltas(slot_idx, &[(corner_vi, Vec2::new(60.0, -48.0))], &base_local, &base_deform);
         app.mesh.drag_base_uv_affine = None;
-        let (moved_pos, moved_uv) = match app.document.attachment(slot_idx) {
-            Some(Attachment::Mesh(m)) => (m.vertices[vi], m.uvs[vi]),
+        let (corner_pos, corner_uv) = match app.document.attachment(slot_idx) {
+            Some(Attachment::Mesh(m)) => (m.vertices[corner_vi], m.uvs[corner_vi]),
             _ => unreachable!(),
         };
-        let expected_u = (orig_affine.0[0] * moved_pos.x + orig_affine.0[1] * moved_pos.y + orig_affine.0[2]).clamp(0.0, 1.0);
-        let expected_v = (orig_affine.1[0] * moved_pos.x + orig_affine.1[1] * moved_pos.y + orig_affine.1[2]).clamp(0.0, 1.0);
+        let exp_cu = orig_affine.0[0] * corner_pos.x + orig_affine.0[1] * corner_pos.y + orig_affine.0[2];
+        let exp_cv = orig_affine.1[0] * corner_pos.x + orig_affine.1[1] * corner_pos.y + orig_affine.1[2];
         assert!(
-            (moved_uv.x - orig_uv.x).abs() > 1e-3 || (moved_uv.y - orig_uv.y).abs() > 1e-3,
-            "关闭变形时移动顶点必须同步更新 UV"
+            corner_uv.x > 1.01 || corner_uv.x < -0.01 || corner_uv.y > 1.01 || corner_uv.y < -0.01,
+            "边界角点外拖后 UV 应外延超出 [0,1]，实际 {:?}",
+            corner_uv
+        );
+        assert!(
+            (corner_uv.x - exp_cu).abs() < 1e-4 && (corner_uv.y - exp_cv).abs() < 1e-4,
+            "外延 UV 必须严格落在原平面仿射映射上"
+        );
+
+        // 2. 自动绑定多骨权重后再移动内部顶点：刷过权重的网格在编辑模式下也必须同步更新 UV，不变形原图
+        app.auto_bind_selected_mesh_weights();
+        assert!(
+            matches!(app.document.attachment(slot_idx), Some(Attachment::Mesh(m)) if !m.weights.is_empty()),
+            "测试前置条件：网格应已绑定蒙皮权重"
+        );
+        let (base_local2, base_deform2) = app.capture_mesh_deform_baseline(slot_idx).unwrap();
+        app.apply_mesh_world_deltas(slot_idx, &[(inner_vi, Vec2::new(8.0, -6.0))], &base_local2, &base_deform2);
+        app.mesh.drag_base_uv_affine = None;
+        let (moved_pos, moved_uv) = match app.document.attachment(slot_idx) {
+            Some(Attachment::Mesh(m)) => (m.vertices[inner_vi], m.uvs[inner_vi]),
+            _ => unreachable!(),
+        };
+        let expected_u = orig_affine.0[0] * moved_pos.x + orig_affine.0[1] * moved_pos.y + orig_affine.0[2];
+        let expected_v = orig_affine.1[0] * moved_pos.x + orig_affine.1[1] * moved_pos.y + orig_affine.1[2];
+        assert!(
+            (moved_uv.x - orig_inner_uv.x).abs() > 1e-3 || (moved_uv.y - orig_inner_uv.y).abs() > 1e-3,
+            "图像编辑模式下移动带权重顶点必须同步更新 UV"
         );
         assert!(
             (moved_uv.x - expected_u).abs() < 1e-4 && (moved_uv.y - expected_v).abs() < 1e-4,
-            "更新后的 UV 应严格落在原平面仿射映射上"
+            "外扩边界并刷权重后继续移动顶点，UV 仍应严格保持原平面无畸变"
         );
 
-        // 2. 开变形：移动顶点应锁定 UV 以拉伸原图
-        app.mesh.mesh_edit_deform = true;
-        let (base_local2, base_deform2) = app.capture_mesh_deform_baseline(slot_idx).unwrap();
-        app.apply_mesh_world_deltas(slot_idx, &[(vi, Vec2::new(10.0, 9.0))], &base_local2, &base_deform2);
-        let (warped_pos, warped_uv) = match app.document.attachment(slot_idx) {
-            Some(Attachment::Mesh(m)) => (m.vertices[vi], m.uvs[vi]),
+        // 3. 切至动画变形帧子模式后拖动顶点与细分：始终留在动画模式内，且锁定 UV 仅写入 FFD 偏移
+        app.enter_animate_deform(MeshEditTool::MoveVertex);
+        app.subdivide_selected_mesh();
+        assert_eq!(app.work_mode(), WorkMode::Animate, "动画模式细分后不应跳去编辑模式");
+        assert!(app.is_animate_deform_active());
+        app.seek_to_time(0.25);
+        let uv_before_anim = match app.document.attachment(slot_idx) {
+            Some(Attachment::Mesh(m)) => m.uvs[inner_vi],
+            _ => unreachable!(),
+        };
+        let (base_local3, base_deform3) = app.capture_mesh_deform_baseline(slot_idx).unwrap();
+        app.apply_mesh_world_deltas(slot_idx, &[(inner_vi, Vec2::new(14.0, 12.0))], &base_local3, &base_deform3);
+        let uv_after_anim = match app.document.attachment(slot_idx) {
+            Some(Attachment::Mesh(m)) => m.uvs[inner_vi],
             _ => unreachable!(),
         };
         assert!(
-            (warped_pos.x - moved_pos.x).abs() > 1e-2 || (warped_pos.y - moved_pos.y).abs() > 1e-2,
-            "开启变形时顶点坐标应发生位移"
-        );
-        assert!(
-            (warped_uv.x - moved_uv.x).abs() < 1e-6 && (warped_uv.y - moved_uv.y).abs() < 1e-6,
-            "开启变形时必须锁定 UV 不随顶点移动变化"
+            (uv_after_anim.x - uv_before_anim.x).abs() < 1e-6 && (uv_after_anim.y - uv_before_anim.y).abs() < 1e-6,
+            "动画模式变形必须锁定 UV，通过 FFD 偏移驱动图像变形"
         );
     }
 

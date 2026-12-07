@@ -135,7 +135,7 @@ pub(super) fn show_bone_tab(app: &mut SericApp, ui: &mut egui::Ui) {
         let r = theme::axis_drag_value(ui, lang.text("骨长", "Bone Length"), theme::palette().accent_warm, &mut len, 1.0, " px");
         record_drag_or_edit_undo(&r, &mut app.document.history, &app.document.skeleton);
         if r.changed() {
-            app.document.skeleton.bones[idx].length = len.clamp(4.0, 500.0);
+            app.document.skeleton.bones[idx].length = len.clamp(0.0, 500.0);
             app.refresh_pose();
         }
 
@@ -321,6 +321,8 @@ pub(super) fn show_bone_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             });
         }
     });
+
+    super::control_bone_panel::show_control_bone_panel(app, ui, idx);
 }
 
 // 渲染单通道关键帧状态菱形按钮（红=未存脏修改，黄=当前帧有键，灰=无键）

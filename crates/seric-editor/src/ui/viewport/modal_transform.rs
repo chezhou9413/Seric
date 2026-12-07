@@ -35,7 +35,7 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
             let Some(slot_idx) = app.selection.selected_slot.filter(|&i| i < app.document.skeleton.slots.len()) else {
                 return;
             };
-            if app.mesh.mesh_tool == MeshEditTool::LatticeDeform {
+            if app.view.mode == EditorMode::Animate && app.mesh.mesh_tool == MeshEditTool::LatticeDeform {
                 if !app.ensure_lattice_ready(slot_idx) {
                     return;
                 }
@@ -62,6 +62,7 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
                 let Some((initial_local, initial_deform)) = app.capture_mesh_deform_baseline(slot_idx) else {
                     return;
                 };
+                app.mesh.drag_base_uv_affine = None;
                 (
                     ModalTarget::LatticePoints {
                         slot_idx,
@@ -72,7 +73,7 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
                     },
                     pivot_world,
                 )
-            } else if app.mesh.mesh_tool == MeshEditTool::ControlPoints {
+            } else if app.view.mode == EditorMode::Animate && app.mesh.mesh_tool == MeshEditTool::ControlPoints {
                 let all_pin_indices = app.slot_control_pin_indices(slot_idx);
                 if all_pin_indices.is_empty() {
                     app.status_message = "请先在网格上点击放置控制点，再按 G/R/S 变换".to_string();
@@ -116,6 +117,7 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
                 let Some((initial_local, initial_deform)) = app.capture_mesh_deform_baseline(slot_idx) else {
                     return;
                 };
+                app.mesh.drag_base_uv_affine = None;
                 let pivot_world = centroid(selected_pins.iter().filter_map(|&pi| {
                     all_pin_indices
                         .iter()
@@ -149,6 +151,7 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
                 let Some((initial_local, initial_deform)) = app.capture_mesh_deform_baseline(slot_idx) else {
                     return;
                 };
+                app.mesh.drag_base_uv_affine = None;
                 let mut sum_w = CoreVec2::ZERO;
                 let mut primary_n = 0.0_f32;
                 let mut verts = Vec::with_capacity(targets.len());

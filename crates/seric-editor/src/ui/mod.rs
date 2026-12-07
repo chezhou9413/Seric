@@ -12,6 +12,7 @@ mod svg_parser;
 pub mod textures;
 pub mod theme;
 pub mod timeline;
+pub mod timeline_ops;
 pub mod topbar;
 mod workspace_tabs;
 pub mod viewport;

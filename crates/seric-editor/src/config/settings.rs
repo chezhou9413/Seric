@@ -65,7 +65,10 @@ pub struct RecentProject {
     pub is_package: bool,
 }
 
+pub const DEFAULT_UPDATE_REPO_URL: &str = "https://github.com/chezhou9413/Seric";
+
 fn default_true() -> bool { true }
+fn default_update_repo_url() -> String { DEFAULT_UPDATE_REPO_URL.to_string() }
 fn default_locale() -> String { "auto".to_string() }
 fn default_projects_root() -> String { crate::platform::user_dir("samples").to_string_lossy().into_owned() }
 fn default_ui_scale() -> f32 { 1.0 }
@@ -182,6 +185,13 @@ pub struct EditorConfig {
     pub auto_backup_max_files: usize,
     #[serde(default = "default_backup_dir")]
     pub auto_backup_dir: String,
+    // Git 仓库自动更新设置（默认开启启动检查，用户可自行选择更新或跳过）
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default = "default_update_repo_url")]
+    pub update_repo_url: String,
+    #[serde(default)]
+    pub skipped_update_version: String,
 }
 
 impl Default for EditorConfig {
@@ -229,6 +239,9 @@ impl Default for EditorConfig {
             auto_backup_interval_mins: default_backup_interval(),
             auto_backup_max_files: default_backup_max(),
             auto_backup_dir: default_backup_dir(),
+            auto_check_updates: true,
+            update_repo_url: default_update_repo_url(),
+            skipped_update_version: String::new(),
         }
     }
 }

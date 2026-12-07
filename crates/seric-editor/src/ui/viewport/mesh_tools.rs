@@ -63,8 +63,15 @@ pub(super) fn handle_mesh_and_weight_interaction(
         MeshEditTool::MoveVertex => handle_move_vertex(app, rect, response, ui, slot_idx),
         MeshEditTool::PenTrace => super::mesh_pen_ui::handle_pen_trace(app, rect, response, ui, slot_idx),
         MeshEditTool::Subdivide => super::mesh_pen_ui::handle_pen_subdivide(app, rect, response, ui, slot_idx),
-        MeshEditTool::LatticeDeform => super::mesh_lattice_ui::handle_lattice_deform(app, rect, response, ui, slot_idx),
-        MeshEditTool::ControlPoints => super::mesh_pins_ui::handle_control_pins(app, rect, response, ui, slot_idx),
+        MeshEditTool::LatticeDeform if app.view.mode == EditorMode::Animate => {
+            super::mesh_lattice_ui::handle_lattice_deform(app, rect, response, ui, slot_idx)
+        }
+        MeshEditTool::ControlPoints if app.view.mode == EditorMode::Animate => {
+            super::mesh_pins_ui::handle_control_pins(app, rect, response, ui, slot_idx)
+        }
+        MeshEditTool::LatticeDeform | MeshEditTool::ControlPoints => {
+            handle_move_vertex(app, rect, response, ui, slot_idx)
+        }
         MeshEditTool::WeightPaint => handle_weight_brush(app, rect, response, ui, slot_idx),
     }
 }
@@ -111,6 +118,7 @@ fn handle_move_vertex(
                 };
                 if let Some((base_local, base_deform)) = app.capture_mesh_deform_baseline(slot_idx) {
                     app.document.history.begin_drag(&app.document.skeleton);
+                    app.mesh.drag_base_uv_affine = None;
                     app.mesh.vertex_drag_targets = app.collect_soft_selection_targets(slot_idx, &selected);
                     app.mesh.vertex_drag_base_local = base_local;
                     app.mesh.vertex_drag_base_deform = base_deform;
@@ -1009,10 +1017,10 @@ pub(super) fn draw_mesh_and_weight_overlay(
             MeshEditTool::Subdivide => {
                 super::mesh_pen_ui::draw_pen_cut_overlay(painter, rect, app, primary_si, hover_pos);
             }
-            MeshEditTool::LatticeDeform => {
+            MeshEditTool::LatticeDeform if app.view.mode == EditorMode::Animate => {
                 super::mesh_lattice_ui::draw_lattice_overlay(painter, rect, app, primary_si, hover_pos);
             }
-            MeshEditTool::ControlPoints => {
+            MeshEditTool::ControlPoints if app.view.mode == EditorMode::Animate => {
                 super::mesh_pins_ui::draw_control_pins_overlay(painter, rect, app, primary_si, hover_pos);
             }
             MeshEditTool::WeightPaint if app.mesh.weight_tool == WeightPaintTool::Knife => {

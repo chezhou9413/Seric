@@ -3,12 +3,14 @@
 mod anim_ops;
 pub mod audio_player;
 pub mod backup;
+pub(crate) mod control_bone_ops;
 mod control_pin_ops;
 pub(crate) mod group_ops;
 mod hierarchy_ops;
 mod io_ops;
 mod keying;
 mod mesh_deform_ops;
+pub(crate) mod path_ops;
 pub mod scene;
 pub(crate) mod scene_file;
 mod shell;
@@ -22,6 +24,8 @@ mod shortcuts;
 mod skeleton_ops;
 pub mod templates;
 mod types;
+pub mod updater;
+mod updater_crypto;
 mod visibility;
 
 pub use crate::config::workspace::EditorMode;
@@ -81,6 +85,7 @@ pub struct SericApp {
     pub gl_renderer: Arc<Mutex<GlBatchRenderer>>,
     pub config: EditorConfig,
     pub(crate) pending_export: Option<crate::pages::export_page::ExportTask>,
+    pub updater: updater::UpdateManager,
     pub plugin_host: PluginHost,
     pub tutorial: TutorialSystem,
     pub new_locale_code: String,
@@ -142,6 +147,7 @@ impl SericApp {
             gl_renderer: Arc::new(Mutex::new(GlBatchRenderer::default())),
             config,
             pending_export: None,
+            updater: updater::UpdateManager::default(),
             plugin_host,
             tutorial,
             new_locale_code: "es-ES".to_string(),
@@ -175,7 +181,16 @@ impl SericApp {
                 app.open_seric_file_path(ctx, &path);
             }
         }
+        if app.config.auto_check_updates {
+            app.check_for_updates(false);
+        }
         app
+    }
+
+    // 触发基于 Git 仓库的后台版本检查（manual=false 时静默检查，仅发现未跳过新版本时弹窗）
+    pub fn check_for_updates(&mut self, manual: bool) {
+        let repo = self.config.update_repo_url.clone();
+        self.updater.start_check(&repo, manual);
     }
 
     pub fn active_page(&self) -> &WorkspacePage {
@@ -217,6 +232,7 @@ impl SericApp {
                 length: 48.0,
                 inherit: InheritMode::Normal,
                 setup: BonePose::default(),
+                control: None,
             }],
             slots: Vec::new(),
             animations: vec![Animation {
@@ -491,7 +507,10 @@ impl SericApp {
                 self.view.anim_deform_mode = false;
                 self.mesh.mesh_edit_mode = true;
                 self.mesh.show_mesh_wireframe = true;
-                if self.mesh.mesh_tool == MeshEditTool::WeightPaint {
+                if matches!(
+                    self.mesh.mesh_tool,
+                    MeshEditTool::WeightPaint | MeshEditTool::LatticeDeform | MeshEditTool::ControlPoints
+                ) {
                     self.mesh.mesh_tool = MeshEditTool::MoveVertex;
                 }
                 self.document.playing = false;
@@ -505,7 +524,7 @@ impl SericApp {
                     .map(|s| format!(" · {}", s.label()))
                     .unwrap_or_default();
                 self.status_message = format!(
-                    "当前模式：编辑模式 · '{slot_name}'{stats_text}（直接细分/扩补轮廓或开关变形调整顶点）"
+                    "当前模式：编辑模式 · '{slot_name}'{stats_text}（调整顶点与轮廓不变形原图；制作变形动画请切至动画模式）"
                 );
             }
             WorkMode::WeightPaint => {

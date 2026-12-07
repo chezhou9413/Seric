@@ -9,7 +9,10 @@ use super::math::{
     read_channel_keys, sample_channel_value, sample_segment_value, segment_handles_world,
     set_key_curve, update_key_time_value,
 };
-use super::state::{ContextMenuState, CurveChannel, DragAction, SelectedKey, TangentMode};
+use super::state::{
+    ContextMenuState, CurveChannel, CurveTarget, DragAction, SelectedKey, TangentMode,
+};
+use seric_core::Constraint;
 use crate::app::{EditorMode, SericApp};
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
@@ -67,12 +70,18 @@ enum HoverTarget {
 // 渲染并驱动交互式曲线画布
 pub(super) fn show_curve_canvas(app: &mut SericApp, ui: &mut egui::Ui) {
     let duration = app.current_duration();
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
+    app.document.curve_editor.ensure_active_channel_for(target);
     let anim_idx = app.document.instance.current_animation;
 
-    // 切换骨骼或动画时自动适配视口并清空过期选区
-    if app.document.curve_editor.last_bone != bone_idx || app.document.curve_editor.last_anim != anim_idx {
-        app.document.curve_editor.last_bone = bone_idx;
+    // 切换编辑目标或动画时自动适配视口并清空过期选区
+    if app.document.curve_editor.last_target != Some(target)
+        || app.document.curve_editor.last_anim != anim_idx
+    {
+        app.document.curve_editor.last_target = Some(target);
         app.document.curve_editor.last_anim = anim_idx;
         app.document.curve_editor.selected_keys.clear();
         app.document.curve_editor.drag = DragAction::None;
@@ -114,12 +123,12 @@ pub(super) fn show_curve_canvas(app: &mut SericApp, ui: &mut egui::Ui) {
         handle_wheel_zoom(app, ui, view);
     }
 
-    // 收集全部可见通道的当前关键帧快照（用于命中检测与绘制）
-    let mut channel_data: [Vec<ChannelKey>; 7] = Default::default();
+    // 收集当前目标全部可见通道的关键帧快照（用于命中检测与绘制）
+    let mut channel_data: [Vec<ChannelKey>; CurveChannel::COUNT] = Default::default();
     if let Some(ai) = anim_idx {
-        for ch in CurveChannel::ALL {
+        for &ch in CurveChannel::for_target(target) {
             if app.document.curve_editor.is_channel_visible(ch) {
-                channel_data[ch.index()] = read_channel_keys(&app.document.skeleton, ai, bone_idx, ch);
+                channel_data[ch.index()] = read_channel_keys(&app.document.skeleton, ai, target, ch);
             }
         }
     }
@@ -128,7 +137,7 @@ pub(super) fn show_curve_canvas(app: &mut SericApp, ui: &mut egui::Ui) {
     let hover = if matches!(app.document.curve_editor.drag, DragAction::None) {
         hover_pos
             .filter(|p| plot_rect.contains(*p))
-            .and_then(|p| hit_test_canvas(app, view, &channel_data, p))
+            .and_then(|p| hit_test_canvas(app, target, view, &channel_data, p))
     } else {
         None
     };
@@ -136,6 +145,7 @@ pub(super) fn show_curve_canvas(app: &mut SericApp, ui: &mut egui::Ui) {
     // 处理鼠标点击、双击加点、拖拽、框选、平移与 Delete 删除
     handle_canvas_interactions(
         app,
+        target,
         ui,
         &response,
         view,
@@ -145,12 +155,16 @@ pub(super) fn show_curve_canvas(app: &mut SericApp, ui: &mut egui::Ui) {
         duration,
     );
 
-    //仅在输入可能改变曲线时重新读取这一帧的关键点。
-    if (response.dragged() || response.clicked() || response.double_clicked() || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))))
-        && let Some(ai) = anim_idx {
-        for ch in CurveChannel::ALL {
+    // 仅在输入可能改变曲线时重新读取这一帧的关键点
+    if (response.dragged()
+        || response.clicked()
+        || response.double_clicked()
+        || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))))
+        && let Some(ai) = anim_idx
+    {
+        for &ch in CurveChannel::for_target(target) {
             if app.document.curve_editor.is_channel_visible(ch) {
-                channel_data[ch.index()] = read_channel_keys(&app.document.skeleton, ai, bone_idx, ch);
+                channel_data[ch.index()] = read_channel_keys(&app.document.skeleton, ai, target, ch);
             }
         }
     }
@@ -165,7 +179,7 @@ pub(super) fn show_curve_canvas(app: &mut SericApp, ui: &mut egui::Ui) {
 
     // 绘制背景、网格、坐标刻度、所有曲线、控制点、切线手柄与播放头
     draw_canvas_backdrop_and_grid(ui, full_rect, ruler_rect, y_axis_rect, view, duration);
-    draw_all_curves_and_handles(app, ui, view, &channel_data, hover);
+    draw_all_curves_and_handles(app, ui, view, target, &channel_data, hover);
     draw_playhead_and_box(app, ui, ruler_rect, view);
 
     // 鼠标指针反馈
@@ -199,14 +213,21 @@ pub(super) fn auto_fit_view(app: &mut SericApp) {
     app.document.curve_editor.view_t_min = -pad_t;
     app.document.curve_editor.view_t_max = duration + pad_t;
 
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
+    app.document.curve_editor.ensure_active_channel_for(target);
+    let active = app.document.curve_editor.active_channel;
+
     let mut min_v = f32::INFINITY;
     let mut max_v = f32::NEG_INFINITY;
     if let Some(ai) = app.document.instance.current_animation {
-        for ch in CurveChannel::ALL {
+        for &ch in CurveChannel::for_target(target) {
             if !app.document.curve_editor.is_channel_visible(ch) {
                 continue;
             }
-            let keys = read_channel_keys(&app.document.skeleton, ai, app.selection.selected_bone, ch);
+            let keys = read_channel_keys(&app.document.skeleton, ai, target, ch);
             for k in &keys {
                 min_v = min_v.min(k.value);
                 max_v = max_v.max(k.value);
@@ -222,27 +243,37 @@ pub(super) fn auto_fit_view(app: &mut SericApp) {
     }
 
     if !min_v.is_finite() || !max_v.is_finite() {
-        let base = app
-            .document.skeleton
-            .bones
-            .get(app.selection.selected_bone)
-            .map(|b| app.document.curve_editor.active_channel.setup_value(&b.setup))
-            .unwrap_or(0.0);
-        let half = match app.document.curve_editor.active_channel {
-            CurveChannel::ScaleX | CurveChannel::ScaleY => 1.5,
-            _ => 60.0,
+        let base = match target {
+            CurveTarget::Bone(bi) => app
+                .document
+                .skeleton
+                .bones
+                .get(bi)
+                .map(|b| active.setup_value(&b.setup))
+                .unwrap_or(0.0),
+            CurveTarget::PathConstraint(ci) => match app.document.skeleton.constraints.get(ci) {
+                Some(Constraint::Path(pc)) => active.path_default_value(pc),
+                _ => 0.0,
+            },
+        };
+        let half = if active.is_unit_ratio() {
+            0.8
+        } else if matches!(active, CurveChannel::ScaleX | CurveChannel::ScaleY) {
+            1.5
+        } else {
+            60.0
         };
         app.document.curve_editor.view_v_min = base - half;
         app.document.curve_editor.view_v_max = base + half;
     } else {
-        let span = (max_v - min_v).max(if matches!(
-            app.document.curve_editor.active_channel,
-            CurveChannel::ScaleX | CurveChannel::ScaleY
-        ) {
+        let min_span = if active.is_unit_ratio() {
+            0.2
+        } else if matches!(active, CurveChannel::ScaleX | CurveChannel::ScaleY) {
             0.4
         } else {
             4.0
-        });
+        };
+        let span = (max_v - min_v).max(min_span);
         let pad = span * 0.22;
         app.document.curve_editor.view_v_min = min_v - pad;
         app.document.curve_editor.view_v_max = max_v + pad;
@@ -284,8 +315,9 @@ fn handle_wheel_zoom(app: &mut SericApp, ui: &egui::Ui, view: GraphView) {
 
 fn hit_test_canvas(
     app: &SericApp,
+    target: CurveTarget,
     view: GraphView,
-    channel_data: &[Vec<ChannelKey>; 7],
+    channel_data: &[Vec<ChannelKey>; CurveChannel::COUNT],
     cursor: Pos2,
 ) -> Option<HoverTarget> {
     // 1. 优先命中已选控制点的左右切线手柄
@@ -336,7 +368,7 @@ fn hit_test_canvas(
 
     // 2. 命中控制点菱形（优先当前激活通道）
     let mut best_key: Option<(HoverTarget, f32)> = None;
-    for ch in ordered_channels(app.document.curve_editor.active_channel) {
+    for ch in ordered_channels(target, app.document.curve_editor.active_channel) {
         if !app.document.curve_editor.is_channel_visible(ch) {
             continue;
         }
@@ -355,7 +387,7 @@ fn hit_test_canvas(
 
     // 3. 命中曲线本体线段（可直接抓曲线弯曲或双击插点）
     let mut best_curve: Option<(HoverTarget, f32)> = None;
-    for ch in ordered_channels(app.document.curve_editor.active_channel) {
+    for ch in ordered_channels(target, app.document.curve_editor.active_channel) {
         if !app.document.curve_editor.is_channel_visible(ch) {
             continue;
         }
@@ -397,18 +429,18 @@ fn hit_test_canvas(
 #[allow(clippy::too_many_arguments)]
 fn handle_canvas_interactions(
     app: &mut SericApp,
+    target: CurveTarget,
     ui: &egui::Ui,
     response: &egui::Response,
     view: GraphView,
     ruler_rect: Rect,
-    channel_data: &[Vec<ChannelKey>; 7],
+    channel_data: &[Vec<ChannelKey>; CurveChannel::COUNT],
     hover: Option<HoverTarget>,
     duration: f32,
 ) {
     let Some(anim_idx) = app.document.instance.current_animation else {
         return;
     };
-    let bone_idx = app.selection.selected_bone;
     let (additive, shift, alt) = ui.input(|i| {
         (
             i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command,
@@ -438,7 +470,7 @@ fn handle_canvas_interactions(
         let t = view.x_to_t(pos.x).max(0.0);
         let (target_ch, target_val, on_curve) = match hover {
             Some(HoverTarget::Curve { channel, .. }) => {
-                let sampled = sample_channel_value(&app.document.skeleton, anim_idx, bone_idx, channel, t)
+                let sampled = sample_channel_value(&app.document.skeleton, anim_idx, target, channel, t)
                     .unwrap_or_else(|| view.y_to_v(pos.y));
                 (channel, sampled, true)
             }
@@ -451,7 +483,7 @@ fn handle_canvas_interactions(
         if let Some(new_idx) = insert_key_on_channel(
             &mut app.document.skeleton,
             anim_idx,
-            bone_idx,
+            target,
             target_ch,
             t,
             target_val,
@@ -465,10 +497,10 @@ fn handle_canvas_interactions(
                 index: new_idx,
             }];
             app.document.curve_editor
-                .set_tangent_mode(bone_idx, target_ch, t, TangentMode::Aligned);
+                .set_tangent_mode(target, target_ch, t, TangentMode::Aligned);
             app.refresh_pose();
             app.status_message = format!(
-                "已在 {} @ {:.2}s 插入控制点（值 {:.1}）",
+                "已在 {} @ {:.2}s 插入控制点（值 {:.2}）",
                 target_ch.label(app.config.language),
                 t,
                 target_val
@@ -566,7 +598,7 @@ fn handle_canvas_interactions(
         if ruler_rect.contains(pos) {
             app.document.curve_editor.drag = DragAction::ScrubRuler;
         } else if view.plot_rect.contains(pos) {
-            let start_hit = hit_test_canvas(app, view, channel_data, pos);
+            let start_hit = hit_test_canvas(app, target, view, channel_data, pos);
             match start_hit {
                 Some(HoverTarget::Handle { channel, key_index, is_out }) => {
                     app.document.history.begin_drag(&app.document.skeleton);
@@ -678,7 +710,7 @@ fn handle_canvas_interactions(
                 app.document.playing = false;
                 for (i, &(ch, _orig_idx, orig_t, orig_v)) in snapshots.iter().enumerate() {
                     let cur_idx = live_indices[i].1;
-                    let prev_t = read_channel_keys(&app.document.skeleton, anim_idx, bone_idx, ch)
+                    let prev_t = read_channel_keys(&app.document.skeleton, anim_idx, target, ch)
                         .get(cur_idx)
                         .map(|k| k.time);
                     let new_t = (orig_t + dt).max(0.0);
@@ -686,7 +718,7 @@ fn handle_canvas_interactions(
                     let updated = update_key_time_value(
                         &mut app.document.skeleton,
                         anim_idx,
-                        bone_idx,
+                        target,
                         ch,
                         cur_idx,
                         new_t,
@@ -694,7 +726,7 @@ fn handle_canvas_interactions(
                     );
                     if let Some(old_t) = prev_t {
                         app.document.curve_editor
-                            .move_tangent_mode(bone_idx, ch, old_t, new_t);
+                            .move_tangent_mode(target, ch, old_t, new_t);
                     }
                     for (axis, index) in &mut live_indices {
                         if axis.track() != ch.track() { continue; }
@@ -722,20 +754,20 @@ fn handle_canvas_interactions(
             } => {
                 let target_t = view.x_to_t(pos.x);
                 let target_v = view.y_to_v(pos.y);
-                let keys = read_channel_keys(&app.document.skeleton, anim_idx, bone_idx, channel);
+                let keys = read_channel_keys(&app.document.skeleton, anim_idx, target, channel);
                 let (key_time, cur_curve) = keys
                     .get(key_index)
                     .map(|k| (k.time, k.curve))
                     .unwrap_or((0.0, Curve::Linear));
                 let mode = app
                     .document.curve_editor
-                    .tangent_mode_for(bone_idx, channel, key_time, cur_curve);
+                    .tangent_mode_for(target, channel, key_time, cur_curve);
                 if alt {
                     app.document.curve_editor
-                        .set_tangent_mode(bone_idx, channel, key_time, TangentMode::Broken);
+                        .set_tangent_mode(target, channel, key_time, TangentMode::Broken);
                 } else if matches!(mode, TangentMode::Linear | TangentMode::Step) {
                     app.document.curve_editor
-                        .set_tangent_mode(bone_idx, channel, key_time, TangentMode::Aligned);
+                        .set_tangent_mode(target, channel, key_time, TangentMode::Aligned);
                 }
                 if app.view.mode != EditorMode::Animate || app.mesh.mesh_edit_mode {
                     app.switch_editor_mode(EditorMode::Animate);
@@ -744,7 +776,7 @@ fn handle_canvas_interactions(
                 apply_handle_drag(
                     &mut app.document.skeleton,
                     anim_idx,
-                    bone_idx,
+                    target,
                     channel,
                     key_index,
                     is_out,
@@ -773,7 +805,7 @@ fn handle_canvas_interactions(
                     let bent = apply_curve_body_drag(
                         &mut app.document.skeleton,
                         anim_idx,
-                        bone_idx,
+                        target,
                         channel,
                         seg_index,
                         u_param,
@@ -796,7 +828,7 @@ fn handle_canvas_interactions(
                         if let Some(new_idx) = insert_key_on_channel(
                             &mut app.document.skeleton,
                             anim_idx,
-                            bone_idx,
+                            target,
                             channel,
                             t,
                             v,
@@ -837,7 +869,7 @@ fn handle_canvas_interactions(
                         } else {
                             Vec::new()
                         };
-                        for ch in CurveChannel::ALL {
+                        for &ch in CurveChannel::for_target(target) {
                             if !app.document.curve_editor.is_channel_visible(ch) {
                                 continue;
                             }
@@ -875,21 +907,37 @@ pub(super) fn delete_selected_keys(app: &mut SericApp) {
     if app.document.curve_editor.selected_keys.is_empty() {
         return;
     }
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
     let del_times: Vec<(CurveChannel, f32)> = app
         .document
         .curve_editor
         .selected_keys
         .iter()
         .filter_map(|sk| {
-            read_channel_keys(&app.document.skeleton, anim_idx, bone_idx, sk.channel)
+            read_channel_keys(&app.document.skeleton, anim_idx, target, sk.channel)
                 .get(sk.index)
                 .map(|k| (sk.channel, k.time))
         })
         .collect();
     app.push_history_snapshot();
     let mut total = 0usize;
-    for ch in [CurveChannel::PosX, CurveChannel::ScaleX, CurveChannel::ShearX, CurveChannel::Rotate] {
+    let track_roots: &[CurveChannel] = match target {
+        CurveTarget::Bone(_) => &[
+            CurveChannel::PosX,
+            CurveChannel::ScaleX,
+            CurveChannel::ShearX,
+            CurveChannel::Rotate,
+        ],
+        CurveTarget::PathConstraint(_) => &[
+            CurveChannel::PathPosition,
+            CurveChannel::PathSpacing,
+            CurveChannel::PathMixRotate,
+        ],
+    };
+    for &ch in track_roots {
         let idxs: Vec<usize> = app
             .document.curve_editor
             .selected_keys
@@ -898,11 +946,11 @@ pub(super) fn delete_selected_keys(app: &mut SericApp) {
             .map(|k| k.index)
             .collect();
         if !idxs.is_empty() {
-            total += delete_channel_keys(&mut app.document.skeleton, anim_idx, bone_idx, ch, idxs);
+            total += delete_channel_keys(&mut app.document.skeleton, anim_idx, target, ch, idxs);
         }
     }
     for (ch, kt) in del_times {
-        app.document.curve_editor.remove_tangent_mode(bone_idx, ch, kt);
+        app.document.curve_editor.remove_tangent_mode(target, ch, kt);
     }
     app.document.curve_editor.selected_keys.clear();
     if total > 0 {
@@ -919,24 +967,27 @@ pub(super) fn apply_tangent_mode_to_selected(app: &mut SericApp, mode: TangentMo
     if app.document.curve_editor.selected_keys.is_empty() {
         return;
     }
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
     app.push_history_snapshot();
     let selected = app.document.curve_editor.selected_keys.clone();
     for sk in selected {
-        let keys = read_channel_keys(&app.document.skeleton, anim_idx, bone_idx, sk.channel);
+        let keys = read_channel_keys(&app.document.skeleton, anim_idx, target, sk.channel);
         if let Some(k) = keys.get(sk.index) {
             app.document.curve_editor
-                .set_tangent_mode(bone_idx, sk.channel, k.time, mode);
+                .set_tangent_mode(target, sk.channel, k.time, mode);
         }
         match mode {
             TangentMode::Auto => {
-                apply_auto_smooth_key(&mut app.document.skeleton, anim_idx, bone_idx, sk.channel, sk.index);
+                apply_auto_smooth_key(&mut app.document.skeleton, anim_idx, target, sk.channel, sk.index);
             }
             TangentMode::Linear => {
-                set_key_curve(&mut app.document.skeleton, anim_idx, bone_idx, sk.channel, sk.index, Curve::Linear);
+                set_key_curve(&mut app.document.skeleton, anim_idx, target, sk.channel, sk.index, Curve::Linear);
             }
             TangentMode::Step => {
-                set_key_curve(&mut app.document.skeleton, anim_idx, bone_idx, sk.channel, sk.index, Curve::Step);
+                set_key_curve(&mut app.document.skeleton, anim_idx, target, sk.channel, sk.index, Curve::Step);
             }
             TangentMode::Aligned | TangentMode::Broken => {
                 if let Some(k) = keys.get(sk.index)
@@ -945,7 +996,7 @@ pub(super) fn apply_tangent_mode_to_selected(app: &mut SericApp, mode: TangentMo
                     set_key_curve(
                         &mut app.document.skeleton,
                         anim_idx,
-                        bone_idx,
+                        target,
                         sk.channel,
                         sk.index,
                         Curve::EASE_IN_OUT,
@@ -965,15 +1016,18 @@ pub(super) fn apply_flat_to_selected(app: &mut SericApp) {
     if app.document.curve_editor.selected_keys.is_empty() {
         return;
     }
-    let bone_idx = app.selection.selected_bone;
+    let target = app
+        .document
+        .curve_editor
+        .active_target(app.selection.selected_bone, &app.document.skeleton);
     app.push_history_snapshot();
     let selected = app.document.curve_editor.selected_keys.clone();
     for sk in selected {
-        if let Some(k) = read_channel_keys(&app.document.skeleton, anim_idx, bone_idx, sk.channel).get(sk.index) {
+        if let Some(k) = read_channel_keys(&app.document.skeleton, anim_idx, target, sk.channel).get(sk.index) {
             app.document.curve_editor
-                .set_tangent_mode(bone_idx, sk.channel, k.time, TangentMode::Aligned);
+                .set_tangent_mode(target, sk.channel, k.time, TangentMode::Aligned);
         }
-        apply_flat_tangents(&mut app.document.skeleton, anim_idx, bone_idx, sk.channel, sk.index);
+        apply_flat_tangents(&mut app.document.skeleton, anim_idx, target, sk.channel, sk.index);
     }
     app.refresh_pose();
 }
@@ -1031,6 +1085,10 @@ fn show_context_menu(app: &mut SericApp, ui: &egui::Ui) {
                             .clicked()
                             && let Some(ai) = app.document.instance.current_animation
                         {
+                            let target = app
+                                .document
+                                .curve_editor
+                                .active_target(app.selection.selected_bone, &app.document.skeleton);
                             app.push_history_snapshot();
                             if app.view.mode != EditorMode::Animate || app.mesh.mesh_edit_mode {
                                 app.switch_editor_mode(EditorMode::Animate);
@@ -1038,7 +1096,7 @@ fn show_context_menu(app: &mut SericApp, ui: &egui::Ui) {
                             if let Some(idx) = insert_key_on_channel(
                                 &mut app.document.skeleton,
                                 ai,
-                                app.selection.selected_bone,
+                                target,
                                 menu.channel,
                                 menu.time,
                                 menu.value,
@@ -1050,7 +1108,7 @@ fn show_context_menu(app: &mut SericApp, ui: &egui::Ui) {
                                     index: idx,
                                 }];
                                 app.document.curve_editor.set_tangent_mode(
-                                    app.selection.selected_bone,
+                                    target,
                                     menu.channel,
                                     menu.time,
                                     TangentMode::Aligned,
@@ -1076,10 +1134,13 @@ fn show_context_menu(app: &mut SericApp, ui: &egui::Ui) {
     }
 }
 
-fn ordered_channels(active: CurveChannel) -> Vec<CurveChannel> {
-    let mut list = Vec::with_capacity(7);
-    list.push(active);
-    for ch in CurveChannel::ALL {
+fn ordered_channels(target: CurveTarget, active: CurveChannel) -> Vec<CurveChannel> {
+    let all = CurveChannel::for_target(target);
+    let mut list = Vec::with_capacity(all.len());
+    if all.contains(&active) {
+        list.push(active);
+    }
+    for &ch in all {
         if ch != active {
             list.push(ch);
         }

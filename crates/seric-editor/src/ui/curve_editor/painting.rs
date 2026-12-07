@@ -1,6 +1,6 @@
 //曲线画布的网格、曲线段、切线手柄与播放头绘制。
 use super::super::math::{ChannelKey, nice_grid_step, sample_segment_value, segment_handles_world};
-use super::super::state::{CurveChannel, DragAction, TangentMode};
+use super::super::state::{CurveChannel, CurveTarget, DragAction, TangentMode};
 use super::{GraphView, HoverTarget};
 use crate::app::SericApp;
 use crate::ui::theme;
@@ -169,24 +169,26 @@ pub(super) fn draw_all_curves_and_handles(
     app: &SericApp,
     ui: &egui::Ui,
     view: GraphView,
-    channel_data: &[Vec<ChannelKey>; 7],
+    target: CurveTarget,
+    channel_data: &[Vec<ChannelKey>; CurveChannel::COUNT],
     hover: Option<HoverTarget>,
 ) {
     let painter = ui.painter_at(view.plot_rect);
-    let bone_idx = app.selection.selected_bone;
 
     // 先绘制非激活通道，最后绘制激活通道使其始终位于最上层
-    let mut draw_order: Vec<CurveChannel> = CurveChannel::ALL
-        .into_iter()
+    let mut draw_order: Vec<CurveChannel> = CurveChannel::for_target(target)
+        .iter()
+        .copied()
         .filter(|&c| {
             app.document.curve_editor.is_channel_visible(c)
                 && c != app.document.curve_editor.active_channel
         })
         .collect();
-    if app
-        .document
-        .curve_editor
-        .is_channel_visible(app.document.curve_editor.active_channel)
+    if CurveChannel::for_target(target).contains(&app.document.curve_editor.active_channel)
+        && app
+            .document
+            .curve_editor
+            .is_channel_visible(app.document.curve_editor.active_channel)
     {
         draw_order.push(app.document.curve_editor.active_channel);
     }
@@ -194,17 +196,25 @@ pub(super) fn draw_all_curves_and_handles(
     let has_any_visible_key = draw_order.iter().any(|ch| !channel_data[ch.index()].is_empty());
     if !has_any_visible_key {
         let lang = app.config.language;
-        let bone_name = app
-            .document
-            .skeleton
-            .bones
-            .get(bone_idx)
-            .map(|b| b.name.as_str())
-            .unwrap_or("-");
+        let target_label = match target {
+            CurveTarget::Bone(bi) => app
+                .document
+                .skeleton
+                .bones
+                .get(bi)
+                .map(|b| format!("{}「{}」", lang.text("骨骼", "bone"), b.name))
+                .unwrap_or_else(|| "-".to_string()),
+            CurveTarget::PathConstraint(ci) => match app.document.skeleton.constraints.get(ci) {
+                Some(seric_core::Constraint::Path(pc)) => {
+                    format!("{}「{}」", lang.text("路径约束", "path constraint"), pc.name)
+                }
+                _ => "-".to_string(),
+            },
+        };
         let msg = if lang == crate::config::i18n::Language::ZhCn {
-            format!("骨骼「{bone_name}」在当前可见通道暂无关键帧 · 可在左上角切换有帧骨骼或双击画布加点")
+            format!("{target_label} 在当前可见通道暂无关键帧 · 可在左上角切换有帧目标或双击画布加点")
         } else {
-            format!("No keyframes on bone '{bone_name}' in visible channels — pick a keyed bone above or double-click to insert")
+            format!("No keyframes on {target_label} in visible channels — pick another target above or double-click to insert")
         };
         painter.text(
             view.plot_rect.center(),
@@ -306,7 +316,7 @@ pub(super) fn draw_all_curves_and_handles(
             let mode = app
                 .document
                 .curve_editor
-                .tangent_mode_for(bone_idx, ch, k.time, k.curve);
+                .tangent_mode_for(target, ch, k.time, k.curve);
             let is_broken = mode == TangentMode::Broken;
 
             // 左（入）手柄

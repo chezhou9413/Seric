@@ -1,7 +1,10 @@
 // 编辑器主窗口壳层：eframe 帧调度、停靠面板布局与全部悬浮/独立弹窗统筹
 
 use super::{AppScreen, EditorMode, SericApp};
-use crate::pages::{diagnostics_ui, export_page, preferences, project_manager, start_page, texture_packer_ui};
+use crate::pages::{
+    diagnostics_ui, export_page, preferences, project_manager, start_page, texture_packer_ui,
+    updater_ui,
+};
 use crate::plugins;
 use crate::tutorial;
 use crate::ui::{curve_editor, outliner, properties, theme, timeline, topbar, viewport};
@@ -13,7 +16,12 @@ impl eframe::App for SericApp {
         theme::apply_theme_from_config(ctx, &self.config);
         self.poll_plugin_action(ctx);
         export_page::poll_export(self, false);
-        if self.pending_export.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(150)); }
+        if let Some(msg) = self.updater.poll(&self.config.skipped_update_version) {
+            self.status_message = msg;
+        }
+        if self.pending_export.is_some() || self.updater.is_busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
         self.tutorial.begin_frame();
         let pal = theme::palette();
 
@@ -74,9 +82,32 @@ fn advance_editor_frame(app: &mut SericApp, ctx: &egui::Context, dt: f32) {
     }
     if app.view.mode == EditorMode::Animate && app.document.playing {
         app.clear_pending_manual_edits();
-        app.document.instance.update(&app.document.skeleton, dt);
+        let speed = app.document.dopesheet.playback_speed.clamp(0.1, 4.0);
+        let scaled_dt = dt * speed;
+        if let Some((in_t, out_t)) = app.document.dopesheet.preview_range
+            && out_t > in_t + 0.01
+        {
+            if app.document.instance.time < in_t - 1e-4 || app.document.instance.time > out_t + 1e-4 {
+                app.document.instance.evaluate_at(&app.document.skeleton, in_t);
+            }
+            let next_t = app.document.instance.time + scaled_dt;
+            if next_t >= out_t {
+                if app.document.instance.looping {
+                    let span = (out_t - in_t).max(1e-3);
+                    let wrapped = in_t + (next_t - in_t).rem_euclid(span);
+                    app.document.instance.evaluate_at(&app.document.skeleton, wrapped);
+                } else {
+                    app.document.instance.evaluate_at(&app.document.skeleton, out_t);
+                    app.document.playing = false;
+                }
+            } else {
+                app.document.instance.update(&app.document.skeleton, scaled_dt);
+            }
+        } else {
+            app.document.instance.update(&app.document.skeleton, scaled_dt);
+        }
         app.sync_audio_playback();
-        app.tick_secondary_skeletons(dt);
+        app.tick_secondary_skeletons(scaled_dt);
         if let Some(ev) = app.document.instance.triggered_events.last() {
             app.document.event_toast = Some((ev.name.clone(), 0.75));
         }
@@ -300,6 +331,7 @@ fn show_popup_windows(app: &mut SericApp, ctx: &egui::Context) {
     }
 
     plugins::ui_runtime::show_plugin_floating_windows(app, ctx);
+    updater_ui::show_update_window(app, ctx);
     tutorial::show_onboarding_modal(app, ctx);
     tutorial::show_tutorial_hub_window(app, ctx);
     tutorial::show_tutorial_overlays(app, ctx);

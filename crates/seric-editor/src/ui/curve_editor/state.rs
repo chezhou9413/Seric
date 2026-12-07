@@ -3,10 +3,17 @@
 use crate::config::i18n::Language;
 use crate::ui::theme;
 use eframe::egui::{Color32, Pos2};
-use seric_core::{BonePose, Curve};
+use seric_core::{BonePose, Constraint, Curve, PathConstraint, SkeletonData};
 use std::collections::HashMap;
 
-// 骨骼 F-Curve 可编辑的 7 条数值通道
+//曲线编辑器当前编辑目标：骨骼变换轨道或路径约束参数轨道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CurveTarget {
+    Bone(usize),
+    PathConstraint(usize),
+}
+
+// 骨骼 F-Curve（7 通道）与路径约束参数（4 通道）统一通道定义
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CurveChannel {
     PosX = 0,
@@ -16,10 +23,16 @@ pub enum CurveChannel {
     ScaleY = 4,
     ShearX = 5,
     ShearY = 6,
+    PathPosition = 7,
+    PathSpacing = 8,
+    PathMixRotate = 9,
+    PathMixPosition = 10,
 }
 
 impl CurveChannel {
-    pub const ALL: [Self; 7] = [
+    pub const COUNT: usize = 11;
+
+    pub const BONE_CHANNELS: [Self; 7] = [
         Self::PosX,
         Self::PosY,
         Self::Rotate,
@@ -29,12 +42,28 @@ impl CurveChannel {
         Self::ShearY,
     ];
 
+    pub const PATH_CHANNELS: [Self; 4] = [
+        Self::PathPosition,
+        Self::PathSpacing,
+        Self::PathMixRotate,
+        Self::PathMixPosition,
+    ];
+
+    //按当前目标返回可编辑的通道集合。
+    pub fn for_target(target: CurveTarget) -> &'static [Self] {
+        match target {
+            CurveTarget::Bone(_) => &Self::BONE_CHANNELS,
+            CurveTarget::PathConstraint(_) => &Self::PATH_CHANNELS,
+        }
+    }
+
     //双轴共享同一个向量关键帧，在轨道编辑中使用同一个标识。
     pub fn track(self) -> Self {
         match self {
             Self::PosY => Self::PosX,
             Self::ScaleY => Self::ScaleX,
             Self::ShearY => Self::ShearX,
+            Self::PathMixPosition => Self::PathMixRotate,
             other => other,
         }
     }
@@ -52,6 +81,10 @@ impl CurveChannel {
             Self::ScaleY => lang.text("缩放 Y", "Scale Y"),
             Self::ShearX => lang.text("斜切 X", "Shear X"),
             Self::ShearY => lang.text("斜切 Y", "Shear Y"),
+            Self::PathPosition => lang.text("路径进度", "Path Pos"),
+            Self::PathSpacing => lang.text("骨骼间距", "Spacing"),
+            Self::PathMixRotate => lang.text("旋转混合", "Rot Mix"),
+            Self::PathMixPosition => lang.text("位移混合", "Pos Mix"),
         }
     }
 
@@ -60,6 +93,7 @@ impl CurveChannel {
             Self::Rotate | Self::ShearX | Self::ShearY => "°",
             Self::ScaleX | Self::ScaleY => "×",
             Self::PosX | Self::PosY => "px",
+            Self::PathPosition | Self::PathSpacing | Self::PathMixRotate | Self::PathMixPosition => "",
         }
     }
 
@@ -72,6 +106,10 @@ impl CurveChannel {
             Self::ScaleY => theme::palette().accent_primary,
             Self::ShearX => theme::palette().accent_warm,
             Self::ShearY => Color32::from_rgb(196, 146, 255),
+            Self::PathPosition => Color32::from_rgb(80, 225, 175),
+            Self::PathSpacing => theme::KEY_YELLOW,
+            Self::PathMixRotate => theme::AXIS_ROT,
+            Self::PathMixPosition => Color32::from_rgb(236, 128, 176),
         }
     }
 
@@ -85,7 +123,31 @@ impl CurveChannel {
             Self::ScaleY => setup.scale_y,
             Self::ShearX => setup.shear_x,
             Self::ShearY => setup.shear_y,
+            _ => 0.0,
         }
+    }
+
+    //返回路径约束通道在默认状态下的基础数值。
+    pub fn path_default_value(self, pc: &PathConstraint) -> f32 {
+        match self {
+            Self::PathPosition => pc.position,
+            Self::PathSpacing => pc.spacing,
+            Self::PathMixRotate => pc.mix_rotate,
+            Self::PathMixPosition => pc.mix_position,
+            _ => 0.0,
+        }
+    }
+
+    //判断通道数值是否属于 [0, 1] 比例区间，供精确拖拽与视野适配选用较小步进。
+    pub fn is_unit_ratio(self) -> bool {
+        matches!(
+            self,
+            Self::ScaleX
+                | Self::ScaleY
+                | Self::PathPosition
+                | Self::PathMixRotate
+                | Self::PathMixPosition
+        )
     }
 }
 
@@ -167,17 +229,18 @@ pub struct ContextMenuState {
 #[derive(Clone)]
 pub struct CurveEditorState {
     pub open_window: bool,
-    pub visible_channels: [bool; 7],
+    pub path_target: Option<usize>,
+    pub visible_channels: [bool; CurveChannel::COUNT],
     pub active_channel: CurveChannel,
     pub selected_keys: Vec<SelectedKey>,
-    // 记录每个 (bone_index, channel, quantized_time) 的切线联动模式（默认 Aligned）
-    pub tangent_modes: HashMap<(usize, CurveChannel, i64), TangentMode>,
+    // 记录每个 (target, channel, quantized_time) 的切线联动模式（默认 Aligned）
+    pub tangent_modes: HashMap<(CurveTarget, CurveChannel, i64), TangentMode>,
     pub view_t_min: f32,
     pub view_t_max: f32,
     pub view_v_min: f32,
     pub view_v_max: f32,
     pub needs_auto_fit: bool,
-    pub last_bone: usize,
+    pub last_target: Option<CurveTarget>,
     pub last_anim: Option<usize>,
     pub drag: DragAction,
     pub drag_dirty: bool,
@@ -188,7 +251,11 @@ impl Default for CurveEditorState {
     fn default() -> Self {
         Self {
             open_window: false,
-            visible_channels: [true, true, true, true, false, false, false],
+            path_target: None,
+            visible_channels: [
+                true, true, true, true, false, false, false,
+                true, true, true, true,
+            ],
             active_channel: CurveChannel::Rotate,
             selected_keys: Vec::new(),
             tangent_modes: HashMap::new(),
@@ -197,7 +264,7 @@ impl Default for CurveEditorState {
             view_v_min: -90.0,
             view_v_max: 90.0,
             needs_auto_fit: true,
-            last_bone: usize::MAX,
+            last_target: None,
             last_anim: None,
             drag: DragAction::None,
             drag_dirty: false,
@@ -208,14 +275,36 @@ impl Default for CurveEditorState {
 
 impl CurveEditorState {
     pub fn reset_for_new_skeleton(&mut self) {
+        self.path_target = None;
         self.selected_keys.clear();
         self.tangent_modes.clear();
         self.drag = DragAction::None;
         self.drag_dirty = false;
         self.context_menu = None;
         self.needs_auto_fit = true;
-        self.last_bone = usize::MAX;
+        self.last_target = None;
         self.last_anim = None;
+    }
+
+    //解析当前生效目标：若指定了有效的路径约束则编辑该路径轨道，否则跟随选中骨骼。
+    pub fn active_target(&self, selected_bone: usize, skeleton: &SkeletonData) -> CurveTarget {
+        if let Some(ci) = self.path_target
+            && matches!(skeleton.constraints.get(ci), Some(Constraint::Path(_)))
+        {
+            return CurveTarget::PathConstraint(ci);
+        }
+        CurveTarget::Bone(selected_bone)
+    }
+
+    //确保当前激活通道与目标类型匹配（骨骼或路径约束）。
+    pub fn ensure_active_channel_for(&mut self, target: CurveTarget) {
+        let valid = CurveChannel::for_target(target);
+        if !valid.contains(&self.active_channel) {
+            self.active_channel = match target {
+                CurveTarget::Bone(_) => CurveChannel::Rotate,
+                CurveTarget::PathConstraint(_) => CurveChannel::PathPosition,
+            };
+        }
     }
 
     pub fn is_channel_visible(&self, ch: CurveChannel) -> bool {
@@ -243,12 +332,12 @@ impl CurveEditorState {
 
     pub fn tangent_mode_for(
         &self,
-        bone: usize,
+        target: CurveTarget,
         ch: CurveChannel,
         time: f32,
         curve: Curve,
     ) -> TangentMode {
-        if let Some(&m) = self.tangent_modes.get(&(bone, ch, Self::quantize_time(time))) {
+        if let Some(&m) = self.tangent_modes.get(&(target, ch, Self::quantize_time(time))) {
             return m;
         }
         match curve {
@@ -258,13 +347,13 @@ impl CurveEditorState {
         }
     }
 
-    pub fn set_tangent_mode(&mut self, bone: usize, ch: CurveChannel, time: f32, mode: TangentMode) {
-        self.tangent_modes.insert((bone, ch, Self::quantize_time(time)), mode);
+    pub fn set_tangent_mode(&mut self, target: CurveTarget, ch: CurveChannel, time: f32, mode: TangentMode) {
+        self.tangent_modes.insert((target, ch, Self::quantize_time(time)), mode);
     }
 
-    pub fn move_tangent_mode(&mut self, bone: usize, ch: CurveChannel, old_time: f32, new_time: f32) {
-        let old_key = (bone, ch, Self::quantize_time(old_time));
-        let new_key = (bone, ch, Self::quantize_time(new_time));
+    pub fn move_tangent_mode(&mut self, target: CurveTarget, ch: CurveChannel, old_time: f32, new_time: f32) {
+        let old_key = (target, ch, Self::quantize_time(old_time));
+        let new_key = (target, ch, Self::quantize_time(new_time));
         if old_key != new_key
             && let Some(mode) = self.tangent_modes.remove(&old_key)
         {
@@ -272,8 +361,8 @@ impl CurveEditorState {
         }
     }
 
-    pub fn remove_tangent_mode(&mut self, bone: usize, ch: CurveChannel, time: f32) {
-        self.tangent_modes.remove(&(bone, ch, Self::quantize_time(time)));
+    pub fn remove_tangent_mode(&mut self, target: CurveTarget, ch: CurveChannel, time: f32) {
+        self.tangent_modes.remove(&(target, ch, Self::quantize_time(time)));
     }
 }
 

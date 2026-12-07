@@ -447,42 +447,24 @@ fn show_mesh_edit_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
 
-                        // 第一行：扩补/拓扑变形开关（开=拉伸图像 / 关=同步 UV 不拉伸）+ 图像切换 + 细分胶囊 + 工具参数
+                        // 第一行：动画变形快捷入口 + 图像切换 + 细分胶囊 + 拓扑/轮廓工具参数
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
-                            let deform_on = app.mesh.mesh_edit_deform;
                             if svg_icons::svg_chip_btn(
                                 ui,
-                                SvgIcon::MeshVertex,
-                                if deform_on { Color32::WHITE } else { Color32::from_rgb(108, 232, 198) },
-                                if deform_on {
-                                    lang.text("变形：开", "Deform: On")
-                                } else {
-                                    lang.text("变形：关", "Deform: Off")
-                                },
-                                deform_on,
-                                Color32::from_rgb(192, 114, 34),
-                                if deform_on {
-                                    lang.text(
-                                        "开启变形：移动顶点锁定 UV，直接拉伸变形静态图像",
-                                        "Deform ON: moving vertices locks UVs to warp the base image",
-                                    )
-                                } else {
-                                    lang.text(
-                                        "关闭变形：移动顶点同步更新 UV，仅扩补/调整网格轮廓而不拉伸图像",
-                                        "Deform OFF: moving vertices updates UVs to expand/trim mesh without distorting image",
-                                    )
-                                },
+                                SvgIcon::Animate,
+                                Color32::from_rgb(108, 212, 255),
+                                lang.text("动画变形 (FFD)", "Animate Deform"),
+                                false,
+                                theme::palette().accent_primary,
+                                lang.text(
+                                    "编辑模式仅调整网格轮廓与拓扑，不会拉伸原图；点此切至动画模式制作顶点/晶格/控制点变形动画",
+                                    "Edit mode adjusts mesh topology/contour without distorting the image; switch to Animate mode for FFD deformation",
+                                ),
                             )
                             .clicked()
                             {
-                                app.mesh.mesh_edit_deform = !deform_on;
-                                app.mesh.drag_base_uv_affine = None;
-                                app.status_message = if app.mesh.mesh_edit_deform {
-                                    "图像编辑：变形已开启（拖拽顶点将锁定 UV 拉伸变形原图）".to_string()
-                                } else {
-                                    "图像编辑：变形已关闭（拖拽顶点同步更新 UV，扩补/修边不拉伸原图）".to_string()
-                                };
+                                app.enter_animate_deform(MeshEditTool::MoveVertex);
                             }
 
                             ui.separator();
@@ -589,12 +571,6 @@ fn show_mesh_edit_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect
                                             app.mesh.pen_cut_dragging = false;
                                         }
                                     }
-                                }
-                                MeshEditTool::LatticeDeform => {
-                                    show_lattice_hud_controls(app, ui, slot_idx, slot_is_region);
-                                }
-                                MeshEditTool::ControlPoints => {
-                                    show_control_pins_hud_controls(app, ui, slot_idx);
                                 }
                                 _ => {
                                     show_soft_select_hud_controls(app, ui);
@@ -905,17 +881,12 @@ fn show_selected_vertex_xy_row(
             if app.view.mode == EditorMode::Setup {
                 let bone_idx = app.document.skeleton.slots[si].bone_index;
                 let setup_worlds = app.compute_setup_worlds();
-                let sync_uv = !app.mesh.mesh_edit_deform;
-                let uv_affine = if sync_uv {
-                    if app.mesh.drag_base_uv_affine.is_none()
-                        && let Some(Attachment::Mesh(m)) = app.document.attachment(si)
-                    {
-                        app.mesh.drag_base_uv_affine = fit_mesh_uv_affine(m);
-                    }
-                    app.mesh.drag_base_uv_affine
-                } else {
-                    None
-                };
+                if app.mesh.drag_base_uv_affine.is_none()
+                    && let Some(Attachment::Mesh(m)) = app.document.attachment(si)
+                {
+                    app.mesh.drag_base_uv_affine = fit_mesh_uv_affine(m);
+                }
+                let uv_affine = app.mesh.drag_base_uv_affine;
                 if let Some(Attachment::Mesh(m)) = app.document.attachment_mut(si)
                     && vi < m.vertices.len()
                 {
@@ -925,8 +896,8 @@ fn show_selected_vertex_xy_row(
                         && vi < m.uvs.len()
                     {
                         m.uvs[vi] = CoreVec2::new(
-                            (au[0] * new_pos.x + au[1] * new_pos.y + au[2]).clamp(0.0, 1.0),
-                            (av[0] * new_pos.x + av[1] * new_pos.y + av[2]).clamp(0.0, 1.0),
+                            au[0] * new_pos.x + au[1] * new_pos.y + au[2],
+                            av[0] * new_pos.x + av[1] * new_pos.y + av[2],
                         );
                     }
                     if !m.weights.is_empty() {

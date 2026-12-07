@@ -64,6 +64,7 @@ impl SericApp {
                 shear_x: 0.0,
                 shear_y: 0.0,
             },
+            control: None,
         });
         if let Err(err) = compile_skeleton(&mut self.document.skeleton) {
             self.status_message = format!("添加骨骼失败: {err}");
@@ -187,15 +188,17 @@ impl SericApp {
             visible: true,
             attachment: Some(Attachment::Path(PathAttachment {
                 name: format!("路径_{n}"),
-                points: vec![
-                    Vec2::new(-90.0, 0.0),
-                    Vec2::new(-30.0, 55.0),
-                    Vec2::new(35.0, -45.0),
-                    Vec2::new(100.0, 20.0),
-                ],
+                points: super::path_ops::anchors_to_bezier_points(
+                    &[
+                        Vec2::new(-110.0, -10.0),
+                        Vec2::new(0.0, 58.0),
+                        Vec2::new(115.0, -16.0),
+                    ],
+                    false,
+                ),
                 closed: false,
                 weights: Vec::new(),
-                is_bezier: false,
+                is_bezier: true,
             })),
             extra_attachments: Vec::new(),
         });
@@ -702,11 +705,16 @@ impl SericApp {
         if let Some(att) = self.document.attachment_mut(slot_idx) {
             *att = Attachment::Mesh(mesh);
         }
-        if self.mesh.mesh_tool != MeshEditTool::WeightPaint {
-            self.view.mode = EditorMode::Setup;
-            self.view.anim_deform_mode = false;
+        if self.view.mode == EditorMode::Animate && self.mesh.mesh_tool != MeshEditTool::WeightPaint {
+            self.mesh.mesh_edit_mode = false;
+            self.view.anim_deform_mode = true;
+        } else {
+            if self.mesh.mesh_tool != MeshEditTool::WeightPaint {
+                self.view.mode = EditorMode::Setup;
+                self.view.anim_deform_mode = false;
+            }
+            self.mesh.mesh_edit_mode = true;
         }
-        self.mesh.mesh_edit_mode = true;
         if !self.selection.selected_slots.contains(&slot_idx) {
             self.selection.selected_slots = vec![slot_idx];
         }
@@ -730,11 +738,16 @@ impl SericApp {
         let mesh = region_to_mesh(&region, cols, rows);
         let v_count = mesh.vertices.len();
         if let Some(att) = self.document.attachment_mut(slot_idx) { *att = Attachment::Mesh(mesh); }
-        if self.mesh.mesh_tool != MeshEditTool::WeightPaint {
-            self.view.mode = EditorMode::Setup;
-            self.view.anim_deform_mode = false;
+        if self.view.mode == EditorMode::Animate && self.mesh.mesh_tool != MeshEditTool::WeightPaint {
+            self.mesh.mesh_edit_mode = false;
+            self.view.anim_deform_mode = true;
+        } else {
+            if self.mesh.mesh_tool != MeshEditTool::WeightPaint {
+                self.view.mode = EditorMode::Setup;
+                self.view.anim_deform_mode = false;
+            }
+            self.mesh.mesh_edit_mode = true;
         }
-        self.mesh.mesh_edit_mode = true;
         self.mesh.show_mesh_wireframe = true;
         if !self.selection.selected_slots.contains(&slot_idx) {
             self.selection.selected_slots = vec![slot_idx];
@@ -771,11 +784,16 @@ impl SericApp {
             false
         };
         if ok {
-            if self.mesh.mesh_tool != MeshEditTool::WeightPaint {
-                self.view.mode = EditorMode::Setup;
-                self.view.anim_deform_mode = false;
+            if self.view.mode == EditorMode::Animate && self.mesh.mesh_tool != MeshEditTool::WeightPaint {
+                self.mesh.mesh_edit_mode = false;
+                self.view.anim_deform_mode = true;
+            } else {
+                if self.mesh.mesh_tool != MeshEditTool::WeightPaint {
+                    self.view.mode = EditorMode::Setup;
+                    self.view.anim_deform_mode = false;
+                }
+                self.mesh.mesh_edit_mode = true;
             }
-            self.mesh.mesh_edit_mode = true;
             self.complete_mesh_topology_op(slot_idx, before, true);
             if let Some(Attachment::Mesh(mesh)) = self.document.attachment(slot_idx) {
                 self.status_message = format!(

@@ -315,6 +315,8 @@ fn show_general_prefs(app: &mut SericApp, ui: &mut egui::Ui) -> bool {
         }
     });
 
+    dirty |= crate::pages::updater_ui::show_update_prefs_section(app, ui);
+
     // 自动滚动备份与灾难恢复面板
     theme::sub_panel(ui, lang.text("自动备份与灾难恢复 (Auto Backup)", "Auto Backup & Recovery"), true, |ui| {
         dirty |= ui

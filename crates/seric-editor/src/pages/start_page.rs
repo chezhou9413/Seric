@@ -1,15 +1,37 @@
-// 开始欢迎页：居中画廊布局、快捷新建/导入、5 套内置模版、最近工程与开源案例库
+// 开始欢迎页：左侧导航快捷栏 + 右侧可搜索筛选的多列项目网格与紧凑列表中心
 
+use super::start_page_views::{
+    show_projects_tab, show_recent_tab, show_templates_tab,
+};
+use super::templates;
 use crate::app::{AppScreen, SericApp};
-use crate::pages::templates::{self, ProjectTemplate};
+use crate::config::i18n::Language;
 use crate::ui::icons::{self, Icon};
 use crate::ui::shared_widgets::{read_package_manifest, scan_sericproj_packages};
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
-use seric_core::demo::create_demo_skeleton;
 use std::path::{Path, PathBuf};
 
+// 首页主视图分区标签
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartPageTab {
+    #[default]
+    Projects,
+    Recent,
+    Templates,
+}
+
+// 首页临时浏览状态（当前分区、搜索词、分类筛选与列表视图模式）
+#[derive(Debug, Clone, Default)]
+pub struct StartPageState {
+    pub tab: StartPageTab,
+    pub search: String,
+    pub category: String,
+    pub compact_list: bool,
+}
+
+// 本地工程与案例条目元数据
 #[derive(Debug, Clone)]
 pub struct CaseItem {
     pub title: String,
@@ -32,7 +54,8 @@ pub fn scan_case_gallery() -> Vec<CaseItem> {
         slots: 22,
         animations: 3,
         textures: 0,
-        summary: "演示三段循环动作、叠加发光特效、披风物理飘动、双皮肤换装、事件帧与滑块约束".to_string(),
+        summary: "演示三段循环动作、叠加发光特效、披风物理飘动、双皮肤换装、事件帧与滑块约束"
+            .to_string(),
     }];
 
     let mut pkg_dirs: Vec<PathBuf> = Vec::new();
@@ -74,7 +97,15 @@ pub fn scan_case_gallery() -> Vec<CaseItem> {
                 m.animations,
                 m.textures,
             ),
-            None => (fallback_name, "本地工程包".to_string(), "Seric".to_string(), 0, 0, 0, 0),
+            None => (
+                fallback_name,
+                "本地工程包".to_string(),
+                "Seric".to_string(),
+                0,
+                0,
+                0,
+                0,
+            ),
         };
 
         let summary = format!("含透明贴图图集与预编译 SRB · {source}");
@@ -92,607 +123,665 @@ pub fn scan_case_gallery() -> Vec<CaseItem> {
     items
 }
 
+// 根据案例标签返回统一徽章底色
+pub(super) fn case_tag_color(license: &str) -> Color32 {
+    match license {
+        "动态立绘" => Color32::from_rgb(122, 68, 158),
+        "六星皮肤" | "基建" => Color32::from_rgb(46, 102, 166),
+        "Boss" => Color32::from_rgb(158, 62, 62),
+        "召唤物" => Color32::from_rgb(146, 104, 42),
+        "Spine" => Color32::from_rgb(156, 76, 98),
+        _ => Color32::from_rgb(52, 98, 72),
+    }
+}
 
-// 渲染严格居中、在任意分辨率下都不挤压不重叠的开始欢迎页
+// 统计当前案例库中按首次出现顺序去重后的全部分类及其条目数
+pub(super) fn collect_case_categories(cases: &[CaseItem]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for item in cases {
+        let key = if item.license.trim().is_empty() {
+            "Seric"
+        } else {
+            item.license.trim()
+        };
+        if let Some((_, count)) = out.iter_mut().find(|(k, _)| k == key) {
+            *count += 1;
+        } else {
+            out.push((key.to_string(), 1));
+        }
+    }
+    out
+}
+
+// 判断单条案例是否命中当前分类与关键词筛选
+pub(super) fn case_matches_filter(item: &CaseItem, category: &str, query_lower: &str) -> bool {
+    if !category.is_empty() {
+        let key = if item.license.trim().is_empty() {
+            "Seric"
+        } else {
+            item.license.trim()
+        };
+        if key != category {
+            return false;
+        }
+    }
+    if query_lower.is_empty() {
+        return true;
+    }
+    if item.title.to_lowercase().contains(query_lower)
+        || item.license.to_lowercase().contains(query_lower)
+        || item.summary.to_lowercase().contains(query_lower)
+    {
+        return true;
+    }
+    item.path
+        .as_ref()
+        .is_some_and(|p| p.to_string_lossy().to_lowercase().contains(query_lower))
+}
+
+// 计算响应式卡片网格列数（按可用宽度自动排 1~4 列）
+pub(super) fn grid_column_count(avail_width: f32, min_card_width: f32, max_cols: usize) -> usize {
+    let raw = ((avail_width + 10.0) / (min_card_width + 10.0)).floor() as usize;
+    raw.clamp(1, max_cols.max(1))
+}
+
+// 渲染贴合主窗口高度的首页工作台（无整页超长滚动，项目区独立多列/列表滚动）
 pub fn show_start_page(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let pal = theme::palette();
+    let wide = ui.available_width() >= 780.0;
 
-    egui::ScrollArea::vertical()
-        .id_salt("start_page_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let content_w = (ui.available_width() - 40.0).clamp(620.0, 1100.0);
-            ui.add_space(18.0);
-            ui.vertical_centered(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(content_w, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        show_hero_banner(app, ui, lang, pal);
-                        ui.add_space(14.0);
-                        show_templates_section(app, ui);
-                        ui.add_space(14.0);
-                        show_recent_and_cases_columns(app, ui, lang, pal);
-                        ui.add_space(24.0);
-                    },
-                );
-            });
-        });
+    if wide {
+        egui::SidePanel::left("start_page_sidebar")
+            .resizable(false)
+            .exact_width(238.0)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.bg_subpanel)
+                    .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                    .inner_margin(Margin::symmetric(14, 14)),
+            )
+            .show_inside(ui, |ui| show_sidebar(app, ui, lang, pal));
+    } else {
+        egui::TopBottomPanel::top("start_page_narrow_nav")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.bg_subpanel)
+                    .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                    .inner_margin(Margin::symmetric(12, 8)),
+            )
+            .show_inside(ui, |ui| show_narrow_header(app, ui, lang, pal));
+    }
+
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(pal.bg_panel)
+                .inner_margin(Margin::symmetric(18, 14)),
+        )
+        .show_inside(ui, |ui| show_main_hub(app, ui, lang, pal));
 }
 
-// 顶部品牌横幅与快捷新建/导入区
-fn show_hero_banner(
+// 左侧导航与创建导入快捷栏
+fn show_sidebar(
     app: &mut SericApp,
     ui: &mut egui::Ui,
-    lang: crate::config::i18n::Language,
+    lang: Language,
     pal: theme::LivePalette,
 ) {
-    egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(18, 16))
+    // 顶部品牌区
+    ui.horizontal(|ui| {
+        icons::icon_inline(ui, Icon::SericLogo, 30.0, pal.accent_warm);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(
+                RichText::new(lang.text("丝线 · Seric 2D", "Seric 2D Studio"))
+                    .size(15.5)
+                    .strong()
+                    .color(pal.text_primary),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "v{} · {}",
+                    env!("CARGO_PKG_VERSION"),
+                    lang.text("2D 骨骼动效", "2D Animation")
+                ))
+                .size(10.5)
+                .color(pal.text_muted),
+            );
+        });
+    });
+
+    ui.add_space(12.0);
+    let full_w = ui.available_width();
+    if ui
+        .add_sized(
+            [full_w, 30.0],
+            egui::Button::new(
+                RichText::new(lang.text("进入编辑器", "Open Editor"))
+                    .strong()
+                    .size(12.5)
+                    .color(Color32::WHITE),
+            )
+            .fill(pal.accent_primary)
+            .corner_radius(CornerRadius::same(6)),
+        )
+        .clicked()
+    {
+        app.panels.screen = AppScreen::Editor;
+    }
+
+    ui.add_space(6.0);
+    let tut_total = app.tutorial.catalog.len();
+    let tut_done = app
+        .tutorial
+        .catalog
+        .iter()
+        .filter(|c| app.config.completed_tutorials.contains(&c.chapter.id))
+        .count();
+    let tut_lbl = if tut_total > 0 {
+        format!("{} ({tut_done}/{tut_total})", lang.text("互动教程", "Tutorials"))
+    } else {
+        lang.text("互动教程", "Tutorials").to_string()
+    };
+    let tut_fg = if pal.is_light {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(20, 22, 28)
+    };
+    if ui
+        .add_sized(
+            [full_w, 27.0],
+            egui::Button::new(RichText::new(tut_lbl).strong().size(12.0).color(tut_fg))
+                .fill(pal.accent_warm)
+                .corner_radius(CornerRadius::same(6)),
+        )
+        .clicked()
+    {
+        app.tutorial.show_hub = true;
+    }
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(8.0);
+
+    // 底部工具入口留出固定空间，中间导航与快捷操作支持矮窗口滚动
+    let scroll_h = (ui.available_height() - 44.0).max(120.0);
+    egui::ScrollArea::vertical()
+        .id_salt("start_sidebar_scroll")
+        .max_height(scroll_h)
+        .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let row_w = ui.available_width();
-            let right_w = 310.0_f32.min(row_w * 0.48);
-            let left_w = (row_w - right_w - 12.0).max(200.0);
-
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 46.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        icons::icon_inline(ui, Icon::SericLogo, 40.0, pal.accent_warm);
-                        ui.add_space(10.0);
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(format!("{}  {}", lang.text("丝线 · Seric 2D", "Seric 2D Studio"), env!("CARGO_PKG_VERSION")))
-                                    .size(21.0)
-                                    .strong()
-                                    .color(pal.text_primary),
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(lang.text(
-                                        "跨引擎 2D 骨骼动画与动效创作套件",
-                                        "Cross-engine 2D skeletal animation studio",
-                                    ))
-                                    .size(12.0)
-                                    .color(pal.text_muted),
-                                )
-                                .wrap(),
-                            );
-                        });
-                    },
-                );
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(lang.text("进入编辑器", "Open Editor"))
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(pal.accent_primary)
-                            .min_size(Vec2::new(118.0, 32.0))
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .clicked()
-                    {
-                        app.panels.screen = AppScreen::Editor;
-                    }
-
-                    let tut_total = app.tutorial.catalog.len();
-                    let tut_done = app
-                        .tutorial
-                        .catalog
-                        .iter()
-                        .filter(|c| app.config.completed_tutorials.contains(&c.chapter.id))
-                        .count();
-                    let tut_lbl = if tut_total > 0 {
-                        format!(
-                            "{} ({tut_done}/{tut_total})",
-                            lang.text("互动教程", "Tutorials")
-                        )
-                    } else {
-                        lang.text("互动教程", "Tutorials").to_string()
-                    };
-                    let tut_fg = if pal.is_light { Color32::WHITE } else { Color32::from_rgb(20, 22, 28) };
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(tut_lbl).strong().color(tut_fg))
-                                .fill(pal.accent_warm)
-                                .min_size(Vec2::new(136.0, 32.0))
-                                .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_text(lang.text(
-                            "按章节分步练习，带独立沙箱与进度记录",
-                            "Step-by-step interactive chapters in isolated sandboxes",
-                        ))
-                        .clicked()
-                    {
-                        app.tutorial.show_hub = true;
-                    }
-                });
-            });
+            sidebar_section_label(ui, lang.text("工作区浏览", "WORKSPACE"), pal);
+            ui.add_space(4.0);
+            nav_tab_row(
+                ui,
+                SvgIcon::Projects,
+                lang.text("项目与案例", "Projects & Cases"),
+                app.cases.len(),
+                app.panels.start_page.tab == StartPageTab::Projects,
+                pal,
+                || app.panels.start_page.tab = StartPageTab::Projects,
+            );
+            nav_tab_row(
+                ui,
+                SvgIcon::Home,
+                lang.text("最近工程", "Recent Projects"),
+                app.config.recent_projects.len(),
+                app.panels.start_page.tab == StartPageTab::Recent,
+                pal,
+                || app.panels.start_page.tab = StartPageTab::Recent,
+            );
+            nav_tab_row(
+                ui,
+                SvgIcon::Layout,
+                lang.text("内置模版", "Starter Templates"),
+                templates::STARTER_TEMPLATES.len(),
+                app.panels.start_page.tab == StartPageTab::Templates,
+                pal,
+                || app.panels.start_page.tab = StartPageTab::Templates,
+            );
 
             ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(10.0);
-
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                if action_tile(ui, SvgIcon::Plus, lang.text("新建空白工程", "New Project"), pal.accent_warm).clicked() {
-                    app.create_blank_project(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::FolderOpen, lang.text("打开 .seric 工程", "Open .seric"), pal.accent_primary).clicked() {
-                    app.open_seric_dialog(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::PackageIn, lang.text("导入工程包 (.sericproj)", "Import Package"), Color32::from_rgb(92, 184, 108)).clicked() {
-                    app.import_project_package_dialog(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::Layers, lang.text("导入 PSD 图层", "Import PSD"), Color32::from_rgb(104, 174, 245)).clicked() {
-                    app.import_psd_dialog(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::Dragon, lang.text("导入 DragonBones", "Import DragonBones"), Color32::from_rgb(232, 148, 84)).clicked() {
-                    app.import_dragonbones_dialog(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::Spine, lang.text("导入 Spine (.json/.skel)", "Import Spine"), Color32::from_rgb(218, 114, 134)).clicked() {
-                    app.import_spine_dialog(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::Layers, lang.text("导入 Live2D (.model3/.moc3)", "Import Live2D"), Color32::from_rgb(112, 214, 255)).clicked() {
-                    app.import_live2d_dialog(ui.ctx());
-                }
-                if action_tile(ui, SvgIcon::Settings, lang.text("偏好设置", "Preferences"), pal.text_primary).clicked() {
-                    app.open_preferences_window(None);
-                }
-            });
-        });
-}
-
-// 渲染首页内置 5 套开箱即用模版工程画廊
-fn show_templates_section(app: &mut SericApp, ui: &mut egui::Ui) {
-    let lang = app.config.language;
-    let pal = theme::palette();
-    let mut open_preset = None;
-
-    egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(16, 14))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-                svg_icons::svg_inline(ui, SvgIcon::Projects, 15.0, pal.accent_warm);
-                ui.strong(
-                    RichText::new(lang.text("模版工程", "Starter Templates"))
-                        .size(14.0)
-                        .color(pal.text_primary),
-                );
-                ui.label(
-                    RichText::new(lang.text(
-                        "5 套开箱即用的预置骨架，点击即可开始编辑",
-                        "5 ready-to-use rigs — click any card to open",
-                    ))
-                    .size(11.5)
-                    .color(pal.text_muted),
-                );
-            });
-            ui.add_space(10.0);
-
-            let avail = ui.available_width();
-            let cols_cnt = if avail >= 1020.0 {
-                5
-            } else if avail >= 660.0 {
-                3
-            } else {
-                2
-            };
-            for row in templates::STARTER_TEMPLATES.chunks(cols_cnt) {
-                ui.columns(cols_cnt, |cols| {
-                    for (idx, tpl) in row.iter().enumerate() {
-                        if template_card(&mut cols[idx], tpl, lang) {
-                            open_preset = Some(tpl.preset);
-                        }
-                    }
-                });
-                ui.add_space(8.0);
+            sidebar_section_label(ui, lang.text("新建与导入", "CREATE & IMPORT"), pal);
+            ui.add_space(4.0);
+            if sidebar_action_row(ui, SvgIcon::Plus, lang.text("新建空白工程", "New Project"), pal.accent_warm, pal).clicked() {
+                app.create_blank_project(ui.ctx());
+            }
+            if sidebar_action_row(ui, SvgIcon::FolderOpen, lang.text("打开 .seric 工程", "Open .seric"), pal.accent_primary, pal).clicked() {
+                app.open_seric_dialog(ui.ctx());
+            }
+            if sidebar_action_row(ui, SvgIcon::PackageIn, lang.text("导入工程包 (.sericproj)", "Import Package"), Color32::from_rgb(92, 184, 108), pal).clicked() {
+                app.import_project_package_dialog(ui.ctx());
+            }
+            if sidebar_action_row(ui, SvgIcon::Layers, lang.text("导入 PSD 图层", "Import PSD"), Color32::from_rgb(104, 174, 245), pal).clicked() {
+                app.import_psd_dialog(ui.ctx());
+            }
+            if sidebar_action_row(ui, SvgIcon::Spine, lang.text("导入 Spine (.json/.skel)", "Import Spine"), Color32::from_rgb(218, 114, 134), pal).clicked() {
+                app.import_spine_dialog(ui.ctx());
+            }
+            if sidebar_action_row(ui, SvgIcon::Dragon, lang.text("导入 DragonBones", "Import DragonBones"), Color32::from_rgb(232, 148, 84), pal).clicked() {
+                app.import_dragonbones_dialog(ui.ctx());
+            }
+            if sidebar_action_row(ui, SvgIcon::Layers, lang.text("导入 Live2D (.model3)", "Import Live2D"), Color32::from_rgb(112, 214, 255), pal).clicked() {
+                app.import_live2d_dialog(ui.ctx());
             }
         });
 
-    if let Some(preset) = open_preset {
-        app.open_template_project(ui.ctx(), preset);
-    }
+    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+        ui.horizontal(|ui| {
+            let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+            if compact_util_btn(ui, half, SvgIcon::FolderOpen, lang.text("工程管理", "Manage"), pal).clicked() {
+                app.open_projects_window();
+            }
+            if compact_util_btn(ui, half, SvgIcon::Settings, lang.text("偏好设置", "Settings"), pal).clicked() {
+                app.open_preferences_window(None);
+            }
+        });
+        ui.add_space(6.0);
+        ui.separator();
+    });
 }
 
-fn template_card(
+// 窄窗口回退顶栏，避免侧栏挤压右侧卡片
+fn show_narrow_header(
+    app: &mut SericApp,
     ui: &mut egui::Ui,
-    tpl: &ProjectTemplate,
-    lang: crate::config::i18n::Language,
-) -> bool {
-    let pal = theme::palette();
-    let accent = Color32::from_rgb(tpl.accent_rgb[0], tpl.accent_rgb[1], tpl.accent_rgb[2]);
-    let mut clicked = false;
-    let frame_resp = egui::Frame::new()
-        .fill(pal.bg_panel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(7))
-        .inner_margin(Margin::symmetric(11, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(132.0);
-            ui.horizontal(|ui| {
-                let (ir, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
-                ui.painter().rect_filled(
-                    ir,
-                    CornerRadius::same(6),
-                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 30),
-                );
-                svg_icons::paint_svg(ui.painter(), ir.shrink(5.0), tpl.icon, accent);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(lang.text(tpl.tag_zh, tpl.tag_en))
-                                    .size(10.0)
-                                    .color(accent),
-                            );
-                        });
-                });
+    lang: Language,
+    pal: theme::LivePalette,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        icons::icon_inline(ui, Icon::SericLogo, 22.0, pal.accent_warm);
+        ui.strong(RichText::new(lang.text("丝线 · Seric", "Seric 2D")).size(14.0).color(pal.text_primary));
+        ui.separator();
+        for (tab, label) in [
+            (StartPageTab::Projects, lang.text("项目与案例", "Projects")),
+            (StartPageTab::Recent, lang.text("最近", "Recent")),
+            (StartPageTab::Templates, lang.text("模版", "Templates")),
+        ] {
+            let active = app.panels.start_page.tab == tab;
+            if ui.selectable_label(active, label).clicked() {
+                app.panels.start_page.tab = tab;
+            }
+        }
+        ui.separator();
+        if ui.small_button(lang.text("新建", "New")).clicked() {
+            app.create_blank_project(ui.ctx());
+        }
+        if ui.small_button(lang.text("打开", "Open")).clicked() {
+            app.open_seric_dialog(ui.ctx());
+        }
+        if ui.small_button(lang.text("进入编辑器", "Editor")).clicked() {
+            app.panels.screen = AppScreen::Editor;
+        }
+    });
+}
+
+// 右侧主工作区：顶部固定搜索与视图切换条 + 分类筛选条 + 独立滚动内容区
+fn show_main_hub(
+    app: &mut SericApp,
+    ui: &mut egui::Ui,
+    lang: Language,
+    pal: theme::LivePalette,
+) {
+    let tab = app.panels.start_page.tab;
+    let categories = if tab == StartPageTab::Projects {
+        collect_case_categories(&app.cases)
+    } else {
+        Vec::new()
+    };
+    if !app.panels.start_page.category.is_empty()
+        && !categories.iter().any(|(c, _)| c == &app.panels.start_page.category)
+    {
+        app.panels.start_page.category.clear();
+    }
+
+    // 顶部标题、搜索框、网格/列表切换与刷新
+    ui.horizontal(|ui| {
+        let (title, total) = match tab {
+            StartPageTab::Projects => (lang.text("项目与案例库", "Projects & Cases"), app.cases.len()),
+            StartPageTab::Recent => (
+                lang.text("最近打开的工程", "Recent Projects"),
+                app.config.recent_projects.len(),
+            ),
+            StartPageTab::Templates => (
+                lang.text("开箱即用模版工程", "Starter Templates"),
+                templates::STARTER_TEMPLATES.len(),
+            ),
+        };
+        ui.label(RichText::new(title).size(16.5).strong().color(pal.text_primary));
+        egui::Frame::new()
+            .fill(pal.bg_subpanel)
+            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                ui.label(RichText::new(format!("{total}")).size(11.0).color(pal.text_muted));
             });
-            ui.add_space(7.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(lang.text(tpl.title_zh, tpl.title_en))
-                        .strong()
-                        .size(12.5)
-                        .color(pal.text_primary),
-                )
-                .wrap(),
-            );
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(lang.text(tpl.desc_zh, tpl.desc_en))
-                        .size(11.0)
-                        .color(pal.text_muted),
-                )
-                .wrap(),
-            );
-            ui.add_space(8.0);
-            if ui
-                .add_sized(
-                    [ui.available_width(), 24.0],
-                    egui::Button::new(
-                        RichText::new(lang.text("使用此模版", "Use Template"))
-                            .size(11.5)
-                            .color(pal.text_primary),
-                    )
-                    .fill(pal.bg_elevated)
-                    .corner_radius(CornerRadius::same(5)),
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if tab == StartPageTab::Projects
+                && svg_icons::svg_icon_btn(
+                    ui,
+                    SvgIcon::Reload,
+                    13.5,
+                    pal.text_primary,
+                    lang.text("重新扫描本地项目与案例", "Rescan local projects & cases"),
                 )
                 .clicked()
             {
-                clicked = true;
+                app.cases = scan_case_gallery();
             }
-        });
-    if frame_resp.response.hovered() {
-        ui.painter().rect_stroke(
-            frame_resp.response.rect,
-            CornerRadius::same(7),
-            Stroke::new(1.2_f32, accent),
-            egui::StrokeKind::Inside,
-        );
-    }
-    clicked
-}
 
-// 下方双栏：左栏最近工程 + 右栏本地工程与案例库（全部采用两行防重叠卡片）
-fn show_recent_and_cases_columns(
-    app: &mut SericApp,
-    ui: &mut egui::Ui,
-    lang: crate::config::i18n::Language,
-    pal: theme::LivePalette,
-) {
-    let use_two_cols = ui.available_width() >= 760.0;
-    if use_two_cols {
-        ui.columns(2, |cols| {
-            show_recent_projects_card(app, &mut cols[0], lang, pal);
-            show_cases_gallery_card(app, &mut cols[1], lang, pal);
-        });
-    } else {
-        show_recent_projects_card(app, ui, lang, pal);
-        ui.add_space(12.0);
-        show_cases_gallery_card(app, ui, lang, pal);
-    }
-}
+            if tab != StartPageTab::Templates {
+                let compact = app.panels.start_page.compact_list;
+                if svg_icons::svg_toggle_btn(
+                    ui,
+                    SvgIcon::ListAll,
+                    Vec2::new(26.0, 24.0),
+                    13.5,
+                    compact,
+                    pal.accent_primary,
+                    pal.text_muted,
+                    lang.text("紧凑列表视图（单屏可浏览更多项目）", "Compact list view"),
+                )
+                .clicked()
+                {
+                    app.panels.start_page.compact_list = true;
+                }
+                if svg_icons::svg_toggle_btn(
+                    ui,
+                    SvgIcon::Grid,
+                    Vec2::new(26.0, 24.0),
+                    13.5,
+                    !compact,
+                    pal.accent_primary,
+                    pal.text_muted,
+                    lang.text("多列卡片网格视图", "Multi-column card grid"),
+                )
+                .clicked()
+                {
+                    app.panels.start_page.compact_list = false;
+                }
+            }
 
-fn show_recent_projects_card(
-    app: &mut SericApp,
-    ui: &mut egui::Ui,
-    lang: crate::config::i18n::Language,
-    pal: theme::LivePalette,
-) {
-    egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(340.0);
-            ui.horizontal(|ui| {
-                ui.strong(RichText::new(lang.text("最近工程", "Recent Projects")).size(14.0).color(pal.text_primary));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(lang.text("工程管理", "Manage")).clicked() {
-                        app.open_projects_window();
+            if !app.panels.start_page.search.is_empty()
+                && svg_icons::svg_icon_btn(
+                    ui,
+                    SvgIcon::Close,
+                    11.5,
+                    pal.text_muted,
+                    lang.text("清空搜索关键词", "Clear search"),
+                )
+                .clicked()
+            {
+                app.panels.start_page.search.clear();
+            }
+            let search_w = (ui.available_width() - 8.0).clamp(110.0, 220.0);
+            ui.add_sized(
+                [search_w, 24.0],
+                egui::TextEdit::singleline(&mut app.panels.start_page.search)
+                    .hint_text(lang.text("搜索项目名称 / 标签 / 路径...", "Search projects, tags, paths...")),
+            );
+        });
+    });
+
+    // 分类筛选胶囊条（仅项目库存在多个分类时展示）
+    if tab == StartPageTab::Projects && categories.len() > 1 {
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            let all_active = app.panels.start_page.category.is_empty();
+            if filter_pill(
+                ui,
+                &format!("{} ({})", lang.text("全部", "All"), app.cases.len()),
+                all_active,
+                pal.accent_primary,
+                pal,
+            )
+            .clicked()
+            {
+                app.panels.start_page.category.clear();
+            }
+            for (cat, count) in &categories {
+                let active = app.panels.start_page.category == *cat;
+                if filter_pill(
+                    ui,
+                    &format!("{cat} ({count})"),
+                    active,
+                    case_tag_color(cat),
+                    pal,
+                )
+                .clicked()
+                {
+                    if active {
+                        app.panels.start_page.category.clear();
+                    } else {
+                        app.panels.start_page.category = cat.clone();
                     }
-                });
-            });
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(6.0);
-
-            if app.config.recent_projects.is_empty() {
-                ui.add_space(16.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(lang.text(
-                            "暂无最近打开的工程，可以从上方模版新建，或从右侧案例库一键打开。",
-                            "No recent projects yet. Pick a template above or open a case on the right.",
-                        ))
-                        .color(pal.text_muted),
-                    )
-                    .wrap(),
-                );
-                return;
-            }
-
-            let recents = app.config.recent_projects.clone();
-            let mut open_req: Option<(String, bool)> = None;
-            let mut remove_idx: Option<usize> = None;
-
-            for (idx, item) in recents.iter().enumerate() {
-                egui::Frame::new()
-                    .fill(pal.bg_panel)
-                    .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let avail = ui.available_width();
-                        let name_w = (avail - 104.0).max(100.0);
-                        // 第一行：名称与操作按钮严格分区，不重叠
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(name_w, 22.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    let ic = if item.is_package { SvgIcon::PackageIn } else { SvgIcon::Bone };
-                                    svg_icons::svg_inline(ui, ic, 14.0, pal.accent_warm);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&item.name)
-                                                .strong()
-                                                .size(12.5)
-                                                .color(pal.text_primary),
-                                        )
-                                        .truncate(),
-                                    );
-                                },
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if svg_icons::svg_icon_btn(ui, SvgIcon::Trash, 12.5, pal.text_muted, lang.text("移除记录", "Remove")).clicked() {
-                                    remove_idx = Some(idx);
-                                }
-                                if ui.small_button(lang.text("打开", "Open")).clicked() {
-                                    open_req = Some((item.path.clone(), item.is_package));
-                                }
-                            });
-                        });
-                        // 第二行：完整路径独立换行展示
-                        ui.add_space(3.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&item.path)
-                                    .size(10.8)
-                                    .color(pal.text_muted),
-                            )
-                            .wrap(),
-                        );
-                    });
-                ui.add_space(6.0);
-            }
-
-            if let Some(idx) = remove_idx {
-                app.config.recent_projects.remove(idx);
-                app.save_config();
-            }
-            if let Some((path, is_pkg)) = open_req {
-                if is_pkg {
-                    app.open_project_package_path(ui.ctx(), Path::new(&path));
-                } else {
-                    app.open_seric_file_path(ui.ctx(), Path::new(&path));
                 }
             }
         });
-}
+    }
 
-fn show_cases_gallery_card(
-    app: &mut SericApp,
-    ui: &mut egui::Ui,
-    lang: crate::config::i18n::Language,
-    pal: theme::LivePalette,
-) {
-    egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(340.0);
-            ui.horizontal(|ui| {
-                ui.strong(
-                    RichText::new(lang.text("本地工程与案例库", "Projects & Cases"))
-                        .size(14.0)
-                        .color(pal.text_primary),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if svg_icons::svg_icon_btn(ui, SvgIcon::Reload, 13.5, pal.text_primary, lang.text("刷新案例库", "Refresh Cases")).clicked() {
-                        app.cases = scan_case_gallery();
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(6.0);
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(10.0);
 
-            let cases = app.cases.clone();
-            for case in &cases {
-                egui::Frame::new()
-                    .fill(pal.bg_panel)
-                    .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(10, 9))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let avail = ui.available_width();
-                        let title_w = (avail - 92.0).max(120.0);
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(title_w, 22.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&case.title)
-                                                .strong()
-                                                .size(12.8)
-                                                .color(pal.text_primary),
-                                        )
-                                        .truncate(),
-                                    );
-                                    let tag_bg = match case.license.as_str() {
-                                        "动态立绘" => Color32::from_rgb(122, 68, 158),
-                                        "六星皮肤" | "基建" => Color32::from_rgb(46, 102, 166),
-                                        "Boss" => Color32::from_rgb(158, 62, 62),
-                                        "召唤物" => Color32::from_rgb(146, 104, 42),
-                                        _ => Color32::from_rgb(52, 98, 72),
-                                    };
-                                    egui::Frame::new()
-                                        .fill(tag_bg)
-                                        .corner_radius(CornerRadius::same(3))
-                                        .inner_margin(Margin::symmetric(5, 1))
-                                        .show(ui, |ui| {
-                                            ui.label(RichText::new(&case.license).size(10.0).color(Color32::WHITE));
-                                        });
-                                },
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(lang.text("打开", "Open")).size(11.5).color(Color32::WHITE),
-                                        )
-                                        .fill(pal.accent_primary)
-                                        .min_size(Vec2::new(62.0, 22.0))
-                                        .corner_radius(CornerRadius::same(4)),
-                                    )
-                                    .clicked()
-                                {
-                                    match &case.path {
-                                        Some(dir) => app.open_project_package_path(ui.ctx(), dir),
-                                        None => {
-                                            let demo = create_demo_skeleton();
-                                            app.replace_skeleton(
-                                                ui.ctx(),
-                                                demo,
-                                                "已打开官方演示：丝线灵偶 · 跃起挥斩".to_string(),
-                                            );
-                                        }
-                                    }
-                                    app.document.playing = true;
-                                    app.panels.screen = AppScreen::Editor;
-                                }
-                            });
-                        });
-                        ui.add_space(3.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "{} {}  ·  {} {}  ·  {} {}  ·  {} {}",
-                                lang.text("骨骼", "Bones"),
-                                case.bones,
-                                lang.text("插槽", "Slots"),
-                                case.slots,
-                                lang.text("动画", "Anims"),
-                                case.animations,
-                                lang.text("贴图", "Tex"),
-                                case.textures
-                            ))
-                            .size(11.0)
-                            .color(pal.accent_warm),
-                        );
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&case.summary)
-                                    .size(11.0)
-                                    .color(pal.text_muted),
-                            )
-                            .wrap(),
-                        );
-                    });
-                ui.add_space(6.0);
-            }
+    // 主内容独立滚动区（顶部标题与搜索筛选始终固定可见）
+    egui::ScrollArea::vertical()
+        .id_salt(("start_page_main_scroll", tab as u8))
+        .auto_shrink([false, false])
+        .show(ui, |ui| match tab {
+            StartPageTab::Projects => show_projects_tab(app, ui, lang, pal),
+            StartPageTab::Recent => show_recent_tab(app, ui, lang, pal),
+            StartPageTab::Templates => show_templates_tab(app, ui, lang, pal),
         });
 }
 
-fn action_tile(ui: &mut egui::Ui, icon: SvgIcon, label: &str, tint: Color32) -> egui::Response {
-    let pal = theme::palette();
-    let width = ui.max_rect().width().max(1.0);
-    let galley = theme::fitted_text(ui, label, egui::FontId::proportional(pal.font_size), pal.text_primary, width - 43.0, 1);
-    let btn_w = (galley.size().x + 44.0).max(132.0).min(width);
-    let clipped = galley.elided;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(btn_w, (34.0 * pal.button_scale).max(galley.size().y + 8.0)), egui::Sense::click());
-    let hover_t = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("tile_h"), resp.hovered(), 0.14)
-    } else if resp.hovered() {
-        1.0
-    } else {
-        0.0
-    };
-    let fill = if hover_t > 0.5 { pal.bg_elevated } else { pal.bg_panel };
-    let border = if hover_t > 0.5 {
-        if pal.is_light { pal.accent_primary } else { Color32::from_rgba_unmultiplied(245, 248, 255, 130) }
-    } else {
-        pal.border_subtle
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
+fn sidebar_section_label(ui: &mut egui::Ui, label: &str, pal: theme::LivePalette) {
+    ui.label(
+        RichText::new(label)
+            .size(10.0)
+            .strong()
+            .color(pal.text_muted),
     );
+}
+
+fn nav_tab_row(
+    ui: &mut egui::Ui,
+    icon: SvgIcon,
+    label: &str,
+    count: usize,
+    active: bool,
+    pal: theme::LivePalette,
+    on_click: impl FnOnce(),
+) {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), egui::Sense::click());
+    let hovered = resp.hovered();
+    let fill = if active {
+        pal.bg_elevated
+    } else if hovered {
+        pal.bg_panel
+    } else {
+        Color32::TRANSPARENT
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(6), fill);
+    if active {
+        let bar = egui::Rect::from_min_max(
+            egui::Pos2::new(rect.left() + 2.0, rect.top() + 6.0),
+            egui::Pos2::new(rect.left() + 5.0, rect.bottom() - 6.0),
+        );
+        p.rect_filled(bar, CornerRadius::same(2), pal.accent_primary);
+    }
+    let tint = if active { pal.accent_primary } else { pal.text_muted };
     let icon_rect = egui::Rect::from_center_size(
-        egui::Pos2::new(rect.left() + 18.0, rect.center().y),
-        Vec2::splat(15.0),
+        egui::Pos2::new(rect.left() + 19.0, rect.center().y),
+        Vec2::splat(14.0),
+    );
+    svg_icons::paint_svg(p, icon_rect, icon, tint);
+    p.text(
+        egui::Pos2::new(rect.left() + 34.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.2),
+        if active { pal.text_primary } else { pal.text_muted },
+    );
+    p.text(
+        egui::Pos2::new(rect.right() - 10.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        count.to_string(),
+        egui::FontId::proportional(10.8),
+        if active { pal.accent_warm } else { pal.text_muted },
+    );
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        on_click();
+    }
+}
+
+fn sidebar_action_row(
+    ui: &mut egui::Ui,
+    icon: SvgIcon,
+    label: &str,
+    tint: Color32,
+    pal: theme::LivePalette,
+) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(5), pal.bg_panel);
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.left() + 14.0, rect.center().y),
+        Vec2::splat(13.0),
     );
     svg_icons::paint_svg(ui.painter(), icon_rect, icon, tint);
+    let galley = theme::fitted_text(
+        ui,
+        label,
+        egui::FontId::proportional(11.8),
+        pal.text_primary,
+        (w - 34.0).max(40.0),
+        1,
+    );
     ui.painter().with_clip_rect(rect).galley(
-        egui::Pos2::new(rect.left() + 33.0, rect.center().y - galley.size().y * 0.5),
+        egui::Pos2::new(rect.left() + 28.0, rect.center().y - galley.size().y * 0.5),
         galley,
         pal.text_primary,
     );
-    if clipped { resp.on_hover_text(label) } else { resp }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn compact_util_btn(
+    ui: &mut egui::Ui,
+    width: f32,
+    icon: SvgIcon,
+    label: &str,
+    pal: theme::LivePalette,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), egui::Sense::click());
+    let fill = if resp.hovered() { pal.bg_elevated } else { pal.bg_panel };
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(5),
+        Stroke::new(1.0_f32, pal.border_subtle),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.left() + 14.0, rect.center().y),
+        Vec2::splat(12.5),
+    );
+    svg_icons::paint_svg(ui.painter(), icon_rect, icon, pal.text_muted);
+    ui.painter().text(
+        egui::Pos2::new(rect.left() + 26.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(11.2),
+        pal.text_primary,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn filter_pill(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    accent: Color32,
+    pal: theme::LivePalette,
+) -> egui::Response {
+    let fill = if active {
+        accent
+    } else {
+        pal.bg_subpanel
+    };
+    let text_col = if active { Color32::WHITE } else { pal.text_muted };
+    let stroke = if active {
+        Stroke::new(1.0_f32, accent)
+    } else {
+        Stroke::new(1.0_f32, pal.border_subtle)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.0).color(text_col))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(12))
+            .min_size(Vec2::new(0.0, 22.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_case(title: &str, license: &str) -> CaseItem {
+        CaseItem {
+            title: title.to_string(),
+            path: Some(PathBuf::from(format!("samples/{title}.sericproj"))),
+            license: license.to_string(),
+            bones: 12,
+            slots: 18,
+            animations: 4,
+            textures: 1,
+            summary: "演示项目".to_string(),
+        }
+    }
+
+    #[test]
+    fn start_page_categories_filter_and_grid_columns_work() {
+        let items = vec![
+            dummy_case("阿米娅", "基建"),
+            dummy_case("霜星", "Boss"),
+            dummy_case("爱国者", "Boss"),
+            dummy_case("无标签项目", ""),
+        ];
+        let cats = collect_case_categories(&items);
+        assert_eq!(
+            cats,
+            vec![
+                ("基建".to_string(), 1),
+                ("Boss".to_string(), 2),
+                ("Seric".to_string(), 1),
+            ]
+        );
+
+        assert!(case_matches_filter(&items[1], "Boss", "霜"));
+        assert!(!case_matches_filter(&items[0], "Boss", ""));
+        assert!(case_matches_filter(&items[3], "Seric", ""));
+        assert!(case_matches_filter(&items[2], "", "sericproj"));
+
+        assert_eq!(grid_column_count(240.0, 250.0, 4), 1);
+        assert_eq!(grid_column_count(560.0, 250.0, 4), 2);
+        assert_eq!(grid_column_count(860.0, 250.0, 4), 3);
+        assert_eq!(grid_column_count(1200.0, 250.0, 4), 4);
+    }
 }

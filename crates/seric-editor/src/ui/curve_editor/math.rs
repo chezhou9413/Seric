@@ -1,8 +1,8 @@
 // 曲线轨道读写、De Casteljau 贝塞尔细分加点、切线手柄联动与直接拖拽曲线形变算法
 
-use super::state::{CurveChannel, TangentMode};
+use super::state::{CurveChannel, CurveTarget, TangentMode};
 use seric_core::curve::{sample_curve, sample_f32, sample_vec2};
-use seric_core::{BoneTrack, Curve, KeyframeF32, KeyframeVec2, SkeletonData};
+use seric_core::{BoneTrack, Constraint, Curve, KeyframeF32, KeyframeVec2, PathTrack, SkeletonData};
 
 // 统一抽象后的单通道关键帧视图
 #[derive(Debug, Clone, Copy)]
@@ -12,20 +12,30 @@ pub struct ChannelKey {
     pub curve: Curve,
 }
 
-// 读取指定骨骼和通道的全部关键帧
+// 读取指定目标（骨骼或路径约束）与通道的全部关键帧
 pub fn read_channel_keys(
     skeleton: &SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
 ) -> Vec<ChannelKey> {
     let Some(anim) = skeleton.animations.get(anim_idx) else {
         return Vec::new();
     };
-    let Some(tr) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) else {
-        return Vec::new();
-    };
-    read_keys_from_track(tr, ch)
+    match target {
+        CurveTarget::Bone(bone_idx) => {
+            let Some(tr) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) else {
+                return Vec::new();
+            };
+            read_keys_from_track(tr, ch)
+        }
+        CurveTarget::PathConstraint(ci) => {
+            let Some(tr) = anim.path_tracks.iter().find(|t| t.constraint_index == ci) else {
+                return Vec::new();
+            };
+            read_keys_from_path_track(tr, ch)
+        }
+    }
 }
 
 pub fn read_keys_from_track(tr: &BoneTrack, ch: CurveChannel) -> Vec<ChannelKey> {
@@ -65,6 +75,33 @@ pub fn read_keys_from_track(tr: &BoneTrack, ch: CurveChannel) -> Vec<ChannelKey>
             .iter()
             .map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve })
             .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn read_keys_from_path_track(tr: &PathTrack, ch: CurveChannel) -> Vec<ChannelKey> {
+    match ch {
+        CurveChannel::PathPosition => tr
+            .position
+            .iter()
+            .map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve })
+            .collect(),
+        CurveChannel::PathSpacing => tr
+            .spacing
+            .iter()
+            .map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve })
+            .collect(),
+        CurveChannel::PathMixRotate => tr
+            .mix
+            .iter()
+            .map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve })
+            .collect(),
+        CurveChannel::PathMixPosition => tr
+            .mix
+            .iter()
+            .map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -72,24 +109,35 @@ pub fn read_keys_from_track(tr: &BoneTrack, ch: CurveChannel) -> Vec<ChannelKey>
 pub fn sample_channel_value(
     skeleton: &SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     time: f32,
 ) -> Option<f32> {
-    let tr = skeleton
-        .animations
-        .get(anim_idx)?
-        .bone_tracks
-        .iter()
-        .find(|t| t.bone_index == bone_idx)?;
-    match ch {
-        CurveChannel::PosX => sample_vec2(&tr.translate, time).map(|v| v.x),
-        CurveChannel::PosY => sample_vec2(&tr.translate, time).map(|v| v.y),
-        CurveChannel::Rotate => sample_f32(&tr.rotate, time),
-        CurveChannel::ScaleX => sample_vec2(&tr.scale, time).map(|v| v.x),
-        CurveChannel::ScaleY => sample_vec2(&tr.scale, time).map(|v| v.y),
-        CurveChannel::ShearX => sample_vec2(&tr.shear, time).map(|v| v.x),
-        CurveChannel::ShearY => sample_vec2(&tr.shear, time).map(|v| v.y),
+    let anim = skeleton.animations.get(anim_idx)?;
+    match target {
+        CurveTarget::Bone(bone_idx) => {
+            let tr = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx)?;
+            match ch {
+                CurveChannel::PosX => sample_vec2(&tr.translate, time).map(|v| v.x),
+                CurveChannel::PosY => sample_vec2(&tr.translate, time).map(|v| v.y),
+                CurveChannel::Rotate => sample_f32(&tr.rotate, time),
+                CurveChannel::ScaleX => sample_vec2(&tr.scale, time).map(|v| v.x),
+                CurveChannel::ScaleY => sample_vec2(&tr.scale, time).map(|v| v.y),
+                CurveChannel::ShearX => sample_vec2(&tr.shear, time).map(|v| v.x),
+                CurveChannel::ShearY => sample_vec2(&tr.shear, time).map(|v| v.y),
+                _ => None,
+            }
+        }
+        CurveTarget::PathConstraint(ci) => {
+            let tr = anim.path_tracks.iter().find(|t| t.constraint_index == ci)?;
+            match ch {
+                CurveChannel::PathPosition => sample_f32(&tr.position, time),
+                CurveChannel::PathSpacing => sample_f32(&tr.spacing, time),
+                CurveChannel::PathMixRotate => sample_vec2(&tr.mix, time).map(|v| v.x),
+                CurveChannel::PathMixPosition => sample_vec2(&tr.mix, time).map(|v| v.y),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -109,64 +157,92 @@ fn ensure_bone_track<'a>(
     anim.bone_tracks.last_mut()
 }
 
+fn ensure_path_track<'a>(
+    skeleton: &'a mut SkeletonData,
+    anim_idx: usize,
+    constraint_idx: usize,
+) -> Option<&'a mut PathTrack> {
+    let anim = skeleton.animations.get_mut(anim_idx)?;
+    if let Some(pos) = anim.path_tracks.iter().position(|t| t.constraint_index == constraint_idx) {
+        return Some(&mut anim.path_tracks[pos]);
+    }
+    anim.path_tracks.push(PathTrack {
+        constraint_index: constraint_idx,
+        ..Default::default()
+    });
+    anim.path_tracks.last_mut()
+}
+
 // 写入单个控制点的时间与数值，并保持按时间有序，返回排序后的最新索引
 pub fn update_key_time_value(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     key_idx: usize,
     new_time: f32,
     new_val: f32,
 ) -> usize {
     let new_time = new_time.max(0.0);
-    let Some(tr) = ensure_bone_track(skeleton, anim_idx, bone_idx) else {
-        return key_idx;
-    };
-    match ch {
-        CurveChannel::Rotate => {
-            if key_idx >= tr.rotate.len() {
+    match target {
+        CurveTarget::Bone(bone_idx) => {
+            let Some(tr) = ensure_bone_track(skeleton, anim_idx, bone_idx) else {
                 return key_idx;
+            };
+            match ch {
+                CurveChannel::Rotate => {
+                    if key_idx >= tr.rotate.len() { return key_idx; }
+                    tr.rotate[key_idx].time = new_time;
+                    tr.rotate[key_idx].value = new_val;
+                    reorder_by_time(&mut tr.rotate, key_idx, |k| k.time)
+                }
+                CurveChannel::PosX | CurveChannel::PosY => {
+                    if key_idx >= tr.translate.len() { return key_idx; }
+                    tr.translate[key_idx].time = new_time;
+                    if ch == CurveChannel::PosX { tr.translate[key_idx].x = new_val; } else { tr.translate[key_idx].y = new_val; }
+                    reorder_by_time(&mut tr.translate, key_idx, |k| k.time)
+                }
+                CurveChannel::ScaleX | CurveChannel::ScaleY => {
+                    if key_idx >= tr.scale.len() { return key_idx; }
+                    tr.scale[key_idx].time = new_time;
+                    if ch == CurveChannel::ScaleX { tr.scale[key_idx].x = new_val; } else { tr.scale[key_idx].y = new_val; }
+                    reorder_by_time(&mut tr.scale, key_idx, |k| k.time)
+                }
+                CurveChannel::ShearX | CurveChannel::ShearY => {
+                    if key_idx >= tr.shear.len() { return key_idx; }
+                    tr.shear[key_idx].time = new_time;
+                    if ch == CurveChannel::ShearX { tr.shear[key_idx].x = new_val; } else { tr.shear[key_idx].y = new_val; }
+                    reorder_by_time(&mut tr.shear, key_idx, |k| k.time)
+                }
+                _ => key_idx,
             }
-            tr.rotate[key_idx].time = new_time;
-            tr.rotate[key_idx].value = new_val;
-            reorder_by_time(&mut tr.rotate, key_idx, |k| k.time)
         }
-        CurveChannel::PosX | CurveChannel::PosY => {
-            if key_idx >= tr.translate.len() {
+        CurveTarget::PathConstraint(ci) => {
+            let Some(tr) = ensure_path_track(skeleton, anim_idx, ci) else {
                 return key_idx;
+            };
+            match ch {
+                CurveChannel::PathPosition => {
+                    if key_idx >= tr.position.len() { return key_idx; }
+                    tr.position[key_idx].time = new_time;
+                    tr.position[key_idx].value = new_val;
+                    reorder_by_time(&mut tr.position, key_idx, |k| k.time)
+                }
+                CurveChannel::PathSpacing => {
+                    if key_idx >= tr.spacing.len() { return key_idx; }
+                    tr.spacing[key_idx].time = new_time;
+                    tr.spacing[key_idx].value = new_val;
+                    reorder_by_time(&mut tr.spacing, key_idx, |k| k.time)
+                }
+                CurveChannel::PathMixRotate | CurveChannel::PathMixPosition => {
+                    if key_idx >= tr.mix.len() { return key_idx; }
+                    tr.mix[key_idx].time = new_time;
+                    let clamped = new_val.clamp(0.0, 1.0);
+                    if ch == CurveChannel::PathMixRotate { tr.mix[key_idx].x = clamped; } else { tr.mix[key_idx].y = clamped; }
+                    reorder_by_time(&mut tr.mix, key_idx, |k| k.time)
+                }
+                _ => key_idx,
             }
-            tr.translate[key_idx].time = new_time;
-            if ch == CurveChannel::PosX {
-                tr.translate[key_idx].x = new_val;
-            } else {
-                tr.translate[key_idx].y = new_val;
-            }
-            reorder_by_time(&mut tr.translate, key_idx, |k| k.time)
-        }
-        CurveChannel::ScaleX | CurveChannel::ScaleY => {
-            if key_idx >= tr.scale.len() {
-                return key_idx;
-            }
-            tr.scale[key_idx].time = new_time;
-            if ch == CurveChannel::ScaleX {
-                tr.scale[key_idx].x = new_val;
-            } else {
-                tr.scale[key_idx].y = new_val;
-            }
-            reorder_by_time(&mut tr.scale, key_idx, |k| k.time)
-        }
-        CurveChannel::ShearX | CurveChannel::ShearY => {
-            if key_idx >= tr.shear.len() {
-                return key_idx;
-            }
-            tr.shear[key_idx].time = new_time;
-            if ch == CurveChannel::ShearX {
-                tr.shear[key_idx].x = new_val;
-            } else {
-                tr.shear[key_idx].y = new_val;
-            }
-            reorder_by_time(&mut tr.shear, key_idx, |k| k.time)
         }
     }
 }
@@ -187,7 +263,7 @@ fn reorder_by_time<T>(slice: &mut [T], mut idx: usize, get_t: impl Fn(&T) -> f32
 pub fn set_key_curve(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     key_idx: usize,
     curve: Curve,
@@ -195,38 +271,39 @@ pub fn set_key_curve(
     let Some(anim) = skeleton.animations.get_mut(anim_idx) else {
         return;
     };
-    let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
-        return;
-    };
-    match ch {
-        CurveChannel::Rotate => {
-            if let Some(k) = tr.rotate.get_mut(key_idx) {
-                k.curve = curve;
+    match target {
+        CurveTarget::Bone(bone_idx) => {
+            let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
+                return;
+            };
+            match ch {
+                CurveChannel::Rotate => { if let Some(k) = tr.rotate.get_mut(key_idx) { k.curve = curve; } }
+                CurveChannel::PosX | CurveChannel::PosY => { if let Some(k) = tr.translate.get_mut(key_idx) { k.curve = curve; } }
+                CurveChannel::ScaleX | CurveChannel::ScaleY => { if let Some(k) = tr.scale.get_mut(key_idx) { k.curve = curve; } }
+                CurveChannel::ShearX | CurveChannel::ShearY => { if let Some(k) = tr.shear.get_mut(key_idx) { k.curve = curve; } }
+                _ => {}
             }
         }
-        CurveChannel::PosX | CurveChannel::PosY => {
-            if let Some(k) = tr.translate.get_mut(key_idx) {
-                k.curve = curve;
-            }
-        }
-        CurveChannel::ScaleX | CurveChannel::ScaleY => {
-            if let Some(k) = tr.scale.get_mut(key_idx) {
-                k.curve = curve;
-            }
-        }
-        CurveChannel::ShearX | CurveChannel::ShearY => {
-            if let Some(k) = tr.shear.get_mut(key_idx) {
-                k.curve = curve;
+        CurveTarget::PathConstraint(ci) => {
+            let Some(tr) = anim.path_tracks.iter_mut().find(|t| t.constraint_index == ci) else {
+                return;
+            };
+            match ch {
+                CurveChannel::PathPosition => { if let Some(k) = tr.position.get_mut(key_idx) { k.curve = curve; } }
+                CurveChannel::PathSpacing => { if let Some(k) = tr.spacing.get_mut(key_idx) { k.curve = curve; } }
+                CurveChannel::PathMixRotate | CurveChannel::PathMixPosition => { if let Some(k) = tr.mix.get_mut(key_idx) { k.curve = curve; } }
+                _ => {}
             }
         }
     }
 }
 
 // 在指定通道插入新控制点；若位于贝塞尔曲线段上则执行精确 De Casteljau 细分保持曲线不变形
+#[allow(clippy::too_many_arguments)]
 pub fn insert_key_on_channel(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     time: f32,
     value: f32,
@@ -234,16 +311,13 @@ pub fn insert_key_on_channel(
     split_bezier: bool,
 ) -> Option<usize> {
     let time = time.max(0.0);
-    let setup = skeleton.bones.get(bone_idx)?.setup;
-    let existing = read_channel_keys(skeleton, anim_idx, bone_idx, ch);
+    let existing = read_channel_keys(skeleton, anim_idx, target, ch);
 
-    // 若落点极接近已有关键帧，直接更新其值并返回索引
     if let Some(near_i) = existing.iter().position(|k| (k.time - time).abs() < 0.005) {
-        let idx = update_key_time_value(skeleton, anim_idx, bone_idx, ch, near_i, existing[near_i].time, value);
+        let idx = update_key_time_value(skeleton, anim_idx, target, ch, near_i, existing[near_i].time, value);
         return Some(idx);
     }
 
-    // 计算若插入在两帧之间时的 De Casteljau 分裂左右段曲线
     let mut split_curves: Option<(usize, Curve, Curve)> = None;
     let mut new_curve = default_curve;
     if split_bezier && existing.len() >= 2 {
@@ -260,103 +334,101 @@ pub fn insert_key_on_channel(
                         split_curves = Some((pos - 1, left_c, right_c));
                         new_curve = right_c;
                     }
-                    other => {
-                        new_curve = other;
-                    }
+                    other => { new_curve = other; }
                 }
             }
         }
     }
 
-    let tr = ensure_bone_track(skeleton, anim_idx, bone_idx)?;
-    let inserted_idx = match ch {
-        CurveChannel::Rotate => {
-            let pos = tr.rotate.partition_point(|k| k.time < time);
-            tr.rotate.insert(
-                pos,
-                KeyframeF32 {
-                    time,
-                    value,
-                    curve: new_curve,
-                },
-            );
-            if let Some((prev_i, left_c, right_c)) = split_curves {
-                if let Some(prev) = tr.rotate.get_mut(prev_i) {
-                    prev.curve = left_c;
+    match target {
+        CurveTarget::Bone(bone_idx) => {
+            let setup = skeleton.bones.get(bone_idx)?.setup;
+            let tr = ensure_bone_track(skeleton, anim_idx, bone_idx)?;
+            let inserted_idx = match ch {
+                CurveChannel::Rotate => {
+                    let pos = tr.rotate.partition_point(|k| k.time < time);
+                    tr.rotate.insert(pos, KeyframeF32 { time, value, curve: new_curve });
+                    apply_split_f32(&mut tr.rotate, pos, split_curves);
+                    pos
                 }
-                if let Some(cur) = tr.rotate.get_mut(pos) {
-                    cur.curve = right_c;
+                CurveChannel::PosX | CurveChannel::PosY => {
+                    let sampled = sample_vec2(&tr.translate, time);
+                    let x = if ch == CurveChannel::PosX { value } else { sampled.map(|v| v.x).unwrap_or(setup.x) };
+                    let y = if ch == CurveChannel::PosY { value } else { sampled.map(|v| v.y).unwrap_or(setup.y) };
+                    let pos = tr.translate.partition_point(|k| k.time < time);
+                    tr.translate.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                    apply_split_vec2(&mut tr.translate, pos, split_curves);
+                    pos
                 }
-            }
-            pos
+                CurveChannel::ScaleX | CurveChannel::ScaleY => {
+                    let sampled = sample_vec2(&tr.scale, time);
+                    let x = if ch == CurveChannel::ScaleX { value } else { sampled.map(|v| v.x).unwrap_or(setup.scale_x) };
+                    let y = if ch == CurveChannel::ScaleY { value } else { sampled.map(|v| v.y).unwrap_or(setup.scale_y) };
+                    let pos = tr.scale.partition_point(|k| k.time < time);
+                    tr.scale.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                    apply_split_vec2(&mut tr.scale, pos, split_curves);
+                    pos
+                }
+                CurveChannel::ShearX | CurveChannel::ShearY => {
+                    let sampled = sample_vec2(&tr.shear, time);
+                    let x = if ch == CurveChannel::ShearX { value } else { sampled.map(|v| v.x).unwrap_or(setup.shear_x) };
+                    let y = if ch == CurveChannel::ShearY { value } else { sampled.map(|v| v.y).unwrap_or(setup.shear_y) };
+                    let pos = tr.shear.partition_point(|k| k.time < time);
+                    tr.shear.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                    apply_split_vec2(&mut tr.shear, pos, split_curves);
+                    pos
+                }
+                _ => return None,
+            };
+            Some(inserted_idx)
         }
-        CurveChannel::PosX | CurveChannel::PosY => {
-            let sampled = sample_vec2(&tr.translate, time);
-            let x = if ch == CurveChannel::PosX {
-                value
-            } else {
-                sampled.map(|v| v.x).unwrap_or(setup.x)
+        CurveTarget::PathConstraint(ci) => {
+            let (def_mr, def_mp) = match skeleton.constraints.get(ci) {
+                Some(Constraint::Path(pc)) => (pc.mix_rotate, pc.mix_position),
+                _ => return None,
             };
-            let y = if ch == CurveChannel::PosY {
-                value
-            } else {
-                sampled.map(|v| v.y).unwrap_or(setup.y)
+            let tr = ensure_path_track(skeleton, anim_idx, ci)?;
+            let inserted_idx = match ch {
+                CurveChannel::PathPosition => {
+                    let pos = tr.position.partition_point(|k| k.time < time);
+                    tr.position.insert(pos, KeyframeF32 { time, value, curve: new_curve });
+                    apply_split_f32(&mut tr.position, pos, split_curves);
+                    pos
+                }
+                CurveChannel::PathSpacing => {
+                    let pos = tr.spacing.partition_point(|k| k.time < time);
+                    tr.spacing.insert(pos, KeyframeF32 { time, value, curve: new_curve });
+                    apply_split_f32(&mut tr.spacing, pos, split_curves);
+                    pos
+                }
+                CurveChannel::PathMixRotate | CurveChannel::PathMixPosition => {
+                    let sampled = sample_vec2(&tr.mix, time);
+                    let clamped = value.clamp(0.0, 1.0);
+                    let x = if ch == CurveChannel::PathMixRotate { clamped } else { sampled.map(|v| v.x).unwrap_or(def_mr) };
+                    let y = if ch == CurveChannel::PathMixPosition { clamped } else { sampled.map(|v| v.y).unwrap_or(def_mp) };
+                    let pos = tr.mix.partition_point(|k| k.time < time);
+                    tr.mix.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                    apply_split_vec2(&mut tr.mix, pos, split_curves);
+                    pos
+                }
+                _ => return None,
             };
-            let pos = tr.translate.partition_point(|k| k.time < time);
-            tr.translate.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
-            apply_split_vec2(&mut tr.translate, pos, split_curves);
-            pos
+            Some(inserted_idx)
         }
-        CurveChannel::ScaleX | CurveChannel::ScaleY => {
-            let sampled = sample_vec2(&tr.scale, time);
-            let x = if ch == CurveChannel::ScaleX {
-                value
-            } else {
-                sampled.map(|v| v.x).unwrap_or(setup.scale_x)
-            };
-            let y = if ch == CurveChannel::ScaleY {
-                value
-            } else {
-                sampled.map(|v| v.y).unwrap_or(setup.scale_y)
-            };
-            let pos = tr.scale.partition_point(|k| k.time < time);
-            tr.scale.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
-            apply_split_vec2(&mut tr.scale, pos, split_curves);
-            pos
-        }
-        CurveChannel::ShearX | CurveChannel::ShearY => {
-            let sampled = sample_vec2(&tr.shear, time);
-            let x = if ch == CurveChannel::ShearX {
-                value
-            } else {
-                sampled.map(|v| v.x).unwrap_or(setup.shear_x)
-            };
-            let y = if ch == CurveChannel::ShearY {
-                value
-            } else {
-                sampled.map(|v| v.y).unwrap_or(setup.shear_y)
-            };
-            let pos = tr.shear.partition_point(|k| k.time < time);
-            tr.shear.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
-            apply_split_vec2(&mut tr.shear, pos, split_curves);
-            pos
-        }
-    };
-    Some(inserted_idx)
+    }
 }
 
-fn apply_split_vec2(
-    keys: &mut [KeyframeVec2],
-    pos: usize,
-    split_curves: Option<(usize, Curve, Curve)>,
-) {
+fn apply_split_f32(keys: &mut [KeyframeF32], pos: usize, split_curves: Option<(usize, Curve, Curve)>) {
     if let Some((prev_i, left_c, right_c)) = split_curves {
-        if let Some(prev) = keys.get_mut(prev_i) {
-            prev.curve = left_c;
-        }
-        if let Some(cur) = keys.get_mut(pos) {
-            cur.curve = right_c;
-        }
+        if let Some(prev) = keys.get_mut(prev_i) { prev.curve = left_c; }
+        if let Some(cur) = keys.get_mut(pos) { cur.curve = right_c; }
+    }
+}
+
+fn apply_split_vec2(keys: &mut [KeyframeVec2], pos: usize, split_curves: Option<(usize, Curve, Curve)>) {
+    if let Some((prev_i, left_c, right_c)) = split_curves {
+        if let Some(prev) = keys.get_mut(prev_i) { prev.curve = left_c; }
+        if let Some(cur) = keys.get_mut(pos) { cur.curve = right_c; }
     }
 }
 
@@ -364,44 +436,42 @@ fn apply_split_vec2(
 pub fn delete_channel_keys(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     mut indices: Vec<usize>,
 ) -> usize {
     let Some(anim) = skeleton.animations.get_mut(anim_idx) else {
         return 0;
     };
-    let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
-        return 0;
-    };
     indices.sort_unstable();
     indices.dedup();
     indices.reverse();
     let mut removed = 0usize;
-    for idx in indices {
-        match ch {
-            CurveChannel::Rotate => {
-                if idx < tr.rotate.len() {
-                    tr.rotate.remove(idx);
-                    removed += 1;
+    match target {
+        CurveTarget::Bone(bone_idx) => {
+            let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
+                return 0;
+            };
+            for idx in indices {
+                match ch {
+                    CurveChannel::Rotate if idx < tr.rotate.len() => { tr.rotate.remove(idx); removed += 1; }
+                    CurveChannel::PosX | CurveChannel::PosY if idx < tr.translate.len() => { tr.translate.remove(idx); removed += 1; }
+                    CurveChannel::ScaleX | CurveChannel::ScaleY if idx < tr.scale.len() => { tr.scale.remove(idx); removed += 1; }
+                    CurveChannel::ShearX | CurveChannel::ShearY if idx < tr.shear.len() => { tr.shear.remove(idx); removed += 1; }
+                    _ => {}
                 }
             }
-            CurveChannel::PosX | CurveChannel::PosY => {
-                if idx < tr.translate.len() {
-                    tr.translate.remove(idx);
-                    removed += 1;
-                }
-            }
-            CurveChannel::ScaleX | CurveChannel::ScaleY => {
-                if idx < tr.scale.len() {
-                    tr.scale.remove(idx);
-                    removed += 1;
-                }
-            }
-            CurveChannel::ShearX | CurveChannel::ShearY => {
-                if idx < tr.shear.len() {
-                    tr.shear.remove(idx);
-                    removed += 1;
+        }
+        CurveTarget::PathConstraint(ci) => {
+            let Some(tr) = anim.path_tracks.iter_mut().find(|t| t.constraint_index == ci) else {
+                return 0;
+            };
+            for idx in indices {
+                match ch {
+                    CurveChannel::PathPosition if idx < tr.position.len() => { tr.position.remove(idx); removed += 1; }
+                    CurveChannel::PathSpacing if idx < tr.spacing.len() => { tr.spacing.remove(idx); removed += 1; }
+                    CurveChannel::PathMixRotate | CurveChannel::PathMixPosition if idx < tr.mix.len() => { tr.mix.remove(idx); removed += 1; }
+                    _ => {}
                 }
             }
         }
@@ -434,7 +504,7 @@ pub fn segment_handles_world(a: ChannelKey, b: ChannelKey) -> Option<((f32, f32)
 pub fn apply_handle_drag(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     key_idx: usize,
     is_out: bool,
@@ -443,7 +513,7 @@ pub fn apply_handle_drag(
     mode: TangentMode,
     break_alignment: bool,
 ) {
-    let keys = read_channel_keys(skeleton, anim_idx, bone_idx, ch);
+    let keys = read_channel_keys(skeleton, anim_idx, target, ch);
     if key_idx >= keys.len() {
         return;
     }
@@ -465,18 +535,10 @@ pub fn apply_handle_drag(
         } else {
             cy1_old
         };
-        set_key_curve(
-            skeleton,
-            anim_idx,
-            bone_idx,
-            ch,
-            key_idx,
-            Curve::Bezier { cx1, cy1, cx2, cy2 },
-        );
+        set_key_curve(skeleton, anim_idx, target, ch, key_idx, Curve::Bezier { cx1, cy1, cx2, cy2 });
         let h_dt = (cx1 * dt).max(1e-4);
         let slope = (cy1 * dv) / h_dt;
 
-        // 平滑对齐模式：镜像斜率到同节点左侧入切线（前一段的 cx2/cy2）
         if aligned && key_idx > 0 {
             let prev = keys[key_idx - 1];
             let p_dt = (a.time - prev.time).max(1e-5);
@@ -486,14 +548,7 @@ pub fn apply_handle_drag(
                 let arm_t = ((1.0 - pcx2) * p_dt).max(1e-4);
                 let in_v = a.value - slope * arm_t;
                 let pcy2 = ((in_v - prev.value) / p_dv).clamp(-6.0, 7.0);
-                set_key_curve(
-                    skeleton,
-                    anim_idx,
-                    bone_idx,
-                    ch,
-                    key_idx - 1,
-                    Curve::Bezier { cx1: pcx1, cy1: pcy1, cx2: pcx2, cy2: pcy2 },
-                );
+                set_key_curve(skeleton, anim_idx, target, ch, key_idx - 1, Curve::Bezier { cx1: pcx1, cy1: pcy1, cx2: pcx2, cy2: pcy2 });
             }
         }
     } else {
@@ -511,19 +566,11 @@ pub fn apply_handle_drag(
         } else {
             cy2_old
         };
-        set_key_curve(
-            skeleton,
-            anim_idx,
-            bone_idx,
-            ch,
-            key_idx - 1,
-            Curve::Bezier { cx1, cy1, cx2, cy2 },
-        );
+        set_key_curve(skeleton, anim_idx, target, ch, key_idx - 1, Curve::Bezier { cx1, cy1, cx2, cy2 });
         let arm_t = ((1.0 - cx2) * dt).max(1e-4);
         let in_v = a.value + cy2 * dv;
         let slope = (b.value - in_v) / arm_t;
 
-        // 平滑对齐模式：镜像斜率到同节点右侧出切线（当前段的 cx1/cy1）
         if aligned && key_idx + 1 < keys.len() {
             let next = keys[key_idx + 1];
             let n_dt = (next.time - b.time).max(1e-5);
@@ -533,14 +580,7 @@ pub fn apply_handle_drag(
                 let arm_t = (ncx1 * n_dt).max(1e-4);
                 let out_v = b.value + slope * arm_t;
                 let ncy1 = ((out_v - b.value) / n_dv).clamp(-6.0, 7.0);
-                set_key_curve(
-                    skeleton,
-                    anim_idx,
-                    bone_idx,
-                    ch,
-                    key_idx,
-                    Curve::Bezier { cx1: ncx1, cy1: ncy1, cx2: ncx2, cy2: ncy2 },
-                );
+                set_key_curve(skeleton, anim_idx, target, ch, key_idx, Curve::Bezier { cx1: ncx1, cy1: ncy1, cx2: ncx2, cy2: ncy2 });
             }
         }
     }
@@ -551,14 +591,14 @@ pub fn apply_handle_drag(
 pub fn apply_curve_body_drag(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     seg_idx: usize,
     u_param: f32,
     delta_t: f32,
     delta_v: f32,
 ) -> bool {
-    let keys = read_channel_keys(skeleton, anim_idx, bone_idx, ch);
+    let keys = read_channel_keys(skeleton, anim_idx, target, ch);
     if seg_idx + 1 >= keys.len() {
         return false;
     }
@@ -567,7 +607,6 @@ pub fn apply_curve_body_drag(
     let dt = (b.time - a.time).max(1e-5);
     let dv = b.value - a.value;
     if dv.abs() <= 1e-3 {
-        // 水平等值段需由调用方自动插点来拉弯
         return false;
     }
 
@@ -585,14 +624,7 @@ pub fn apply_curve_body_drag(
     cx2 = (cx2 + du * w2 / denom).clamp(0.02, 0.98);
     cy2 = (cy2 + dy * w2 / denom).clamp(-6.0, 7.0);
 
-    set_key_curve(
-        skeleton,
-        anim_idx,
-        bone_idx,
-        ch,
-        seg_idx,
-        Curve::Bezier { cx1, cy1, cx2, cy2 },
-    );
+    set_key_curve(skeleton, anim_idx, target, ch, seg_idx, Curve::Bezier { cx1, cy1, cx2, cy2 });
     true
 }
 
@@ -600,11 +632,11 @@ pub fn apply_curve_body_drag(
 pub fn apply_auto_smooth_key(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     key_idx: usize,
 ) {
-    let keys = read_channel_keys(skeleton, anim_idx, bone_idx, ch);
+    let keys = read_channel_keys(skeleton, anim_idx, target, ch);
     if key_idx >= keys.len() {
         return;
     }
@@ -616,7 +648,6 @@ pub fn apply_auto_smooth_key(
         let next = keys[key_idx + 1];
         let d_left = cur.value - prev.value;
         let d_right = next.value - cur.value;
-        // 极值峰谷处切线压平，防止曲线过冲回弹
         if d_left * d_right <= 0.0 {
             0.0
         } else {
@@ -636,14 +667,7 @@ pub fn apply_auto_smooth_key(
         } else {
             1.0
         };
-        set_key_curve(
-            skeleton,
-            anim_idx,
-            bone_idx,
-            ch,
-            key_idx - 1,
-            Curve::Bezier { cx1, cy1, cx2, cy2 },
-        );
+        set_key_curve(skeleton, anim_idx, target, ch, key_idx - 1, Curve::Bezier { cx1, cy1, cx2, cy2 });
     }
     if key_idx + 1 < keys.len() {
         let next = keys[key_idx + 1];
@@ -656,14 +680,7 @@ pub fn apply_auto_smooth_key(
         } else {
             0.0
         };
-        set_key_curve(
-            skeleton,
-            anim_idx,
-            bone_idx,
-            ch,
-            key_idx,
-            Curve::Bezier { cx1, cy1, cx2, cy2 },
-        );
+        set_key_curve(skeleton, anim_idx, target, ch, key_idx, Curve::Bezier { cx1, cy1, cx2, cy2 });
     }
 }
 
@@ -671,35 +688,21 @@ pub fn apply_auto_smooth_key(
 pub fn apply_flat_tangents(
     skeleton: &mut SkeletonData,
     anim_idx: usize,
-    bone_idx: usize,
+    target: CurveTarget,
     ch: CurveChannel,
     key_idx: usize,
 ) {
-    let keys = read_channel_keys(skeleton, anim_idx, bone_idx, ch);
+    let keys = read_channel_keys(skeleton, anim_idx, target, ch);
     if key_idx >= keys.len() {
         return;
     }
     if key_idx > 0 {
         let (cx1, cy1, _, _) = curve_to_bezier(keys[key_idx - 1].curve);
-        set_key_curve(
-            skeleton,
-            anim_idx,
-            bone_idx,
-            ch,
-            key_idx - 1,
-            Curve::Bezier { cx1, cy1, cx2: 2.0 / 3.0, cy2: 1.0 },
-        );
+        set_key_curve(skeleton, anim_idx, target, ch, key_idx - 1, Curve::Bezier { cx1, cy1, cx2: 2.0 / 3.0, cy2: 1.0 });
     }
     if key_idx + 1 < keys.len() {
         let (_, _, cx2, cy2) = curve_to_bezier(keys[key_idx].curve);
-        set_key_curve(
-            skeleton,
-            anim_idx,
-            bone_idx,
-            ch,
-            key_idx,
-            Curve::Bezier { cx1: 1.0 / 3.0, cy1: 0.0, cx2, cy2 },
-        );
+        set_key_curve(skeleton, anim_idx, target, ch, key_idx, Curve::Bezier { cx1: 1.0 / 3.0, cy1: 0.0, cx2, cy2 });
     }
 }
 
@@ -790,4 +793,61 @@ pub fn nice_grid_step(span: f32, target_lines: f32) -> f32 {
         10.0
     };
     nice * mag
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::SericApp;
+    use seric_core::{Constraint, PathConstraint, PathSpacingMode};
+
+    #[test]
+    fn path_constraint_curve_channels_crud_and_bezier_easing() {
+        let mut app = SericApp::new();
+        let ai = app.document.instance.current_animation.unwrap();
+        let ci = app.document.skeleton.constraints.len();
+        app.document.skeleton.constraints.push(Constraint::Path(PathConstraint {
+            name: "path_c".to_string(),
+            path_slot: 0,
+            bones: vec![0],
+            position: 0.2,
+            spacing: 25.0,
+            mix_position: 0.9,
+            mix_rotate: 0.8,
+            position_percent: true,
+            spacing_mode: PathSpacingMode::Length,
+            offset_rotation: 0.0,
+        }));
+        let skel = &mut app.document.skeleton;
+        let target = CurveTarget::PathConstraint(ci);
+
+        // 插入位置关键帧并修改缓动曲线
+        let k0 = insert_key_on_channel(skel, ai, target, CurveChannel::PathPosition, 0.0, 0.0, Curve::Linear, false).unwrap();
+        let k1 = insert_key_on_channel(skel, ai, target, CurveChannel::PathPosition, 1.0, 1.0, Curve::Linear, false).unwrap();
+        assert_eq!((k0, k1), (0, 1));
+        set_key_curve(skel, ai, target, CurveChannel::PathPosition, 0, Curve::EASE_IN_OUT);
+        let keys = read_channel_keys(skel, ai, target, CurveChannel::PathPosition);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0].curve, Curve::EASE_IN_OUT);
+
+        // 在中点采样并保形细分插入
+        let mid_v = sample_channel_value(skel, ai, target, CurveChannel::PathPosition, 0.5).unwrap();
+        assert!((mid_v - 0.5).abs() < 1e-2);
+        let km = insert_key_on_channel(skel, ai, target, CurveChannel::PathPosition, 0.5, mid_v, Curve::Linear, true).unwrap();
+        assert_eq!(km, 1);
+        assert_eq!(read_channel_keys(skel, ai, target, CurveChannel::PathPosition).len(), 3);
+
+        // 旋转混合与位移混合共用 Vec2 轨时修改单分量不覆盖另一分量
+        insert_key_on_channel(skel, ai, target, CurveChannel::PathMixRotate, 0.25, 0.4, Curve::Linear, false).unwrap();
+        update_key_time_value(skel, ai, target, CurveChannel::PathMixPosition, 0, 0.25, 0.7);
+        let rot_keys = read_channel_keys(skel, ai, target, CurveChannel::PathMixRotate);
+        let pos_keys = read_channel_keys(skel, ai, target, CurveChannel::PathMixPosition);
+        assert!((rot_keys[0].value - 0.4).abs() < 1e-5);
+        assert!((pos_keys[0].value - 0.7).abs() < 1e-5);
+
+        // 删除指定位置关键帧
+        let removed = delete_channel_keys(skel, ai, target, CurveChannel::PathPosition, vec![1]);
+        assert_eq!(removed, 1);
+        assert_eq!(read_channel_keys(skel, ai, target, CurveChannel::PathPosition).len(), 2);
+    }
 }

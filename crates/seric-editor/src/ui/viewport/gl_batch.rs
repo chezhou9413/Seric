@@ -36,7 +36,14 @@ uniform int u_has_tex;
 uniform vec3 u_dark;
 out vec4 frag_color;
 void main() {
-    vec4 tex = u_has_tex != 0 ? texture(u_tex, v_uv) : vec4(1.0);
+    vec4 tex = vec4(1.0);
+    if (u_has_tex != 0) {
+        if (v_uv.x < 0.0 || v_uv.x > 1.0 || v_uv.y < 0.0 || v_uv.y > 1.0) {
+            tex = vec4(0.0);
+        } else {
+            tex = texture(u_tex, v_uv);
+        }
+    }
     float alpha = tex.a * v_light.a;
     vec3 rgb = tex.rgb * v_light.rgb * v_light.a + (tex.a - tex.rgb) * u_dark * v_light.a;
     frag_color = vec4(clamp(rgb, 0.0, 1.0), clamp(alpha, 0.0, 1.0));

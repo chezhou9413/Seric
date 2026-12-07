@@ -1,16 +1,16 @@
 // 属性栏：独立 IK 约束编辑专页、独立物理编辑专页、以及其他约束（Transform/Path/Slider）与皮肤换装管理页
 
 use super::{ik_panel, physics_panel};
-use crate::app::{EditorMode, SericApp};
+use crate::app::{EditorMode, PropertyTab, SericApp};
 use crate::ui::icons::{self, Icon};
 use crate::ui::shared_widgets::UndoCapture;
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius};
 use seric_core::{
-    Constraint, Curve, DriverSource, IkConstraint, PathConstraint, PhysicsConstraint,
-    PhysicsOverride, PropertyDriverTarget, PropertyTargetKind, Skin, SliderConstraint,
-    TransformConstraint,
+    Attachment, BlendMode, Color, Constraint, Curve, DriverSource, IkConstraint, PathAttachment,
+    PathConstraint, PhysicsConstraint, PhysicsOverride, PropertyDriverTarget, PropertyTargetKind,
+    Skin, SliderConstraint, SlotData, TransformConstraint, Vec2 as CoreVec2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -375,6 +375,52 @@ pub fn show_rig_tab(app: &mut SericApp, ui: &mut egui::Ui) {
         }
     });
 
+    // 一键创建控制骨向导（总控骨 / 可视化滑轨控制骨 / 自由控制骨）
+    theme::sub_panel(ui, lang.text("一键创建控制骨 (Control Bones)", "Control Bone Wizards"), true, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .small_button(lang.text("+ 总控骨 (Transform)", "+ Control Bone"))
+                .on_hover_text(lang.text(
+                    "为当前选中的单根或多根骨骼生成圆环控制骨并自动绑定 Transform 相对变换约束",
+                    "Create a Circle control bone driving selected bone(s) via Transform constraint",
+                ))
+                .clicked()
+            {
+                app.add_transform_control_bone_for_selected();
+            }
+            if ui
+                .small_button(lang.text("+ 横向滑块骨", "+ H-Slider Bone"))
+                .on_hover_text(lang.text(
+                    "创建带可视化水平滑轨与 ±60px 限位的控制骨，并自动绑定 Slider 驱动约束",
+                    "Create a horizontal slider control bone with visible rail and bound Slider constraint",
+                ))
+                .clicked()
+            {
+                app.add_slider_control_bone(false);
+            }
+            if ui
+                .small_button(lang.text("+ 竖向滑块骨", "+ V-Slider Bone"))
+                .on_hover_text(lang.text(
+                    "创建带可视化竖直滑轨与 ±60px 限位的控制骨，并自动绑定 Slider 驱动约束",
+                    "Create a vertical slider control bone with visible rail and bound Slider constraint",
+                ))
+                .clicked()
+            {
+                app.add_slider_control_bone(true);
+            }
+            if ui
+                .small_button(lang.text("+ 自由控制骨", "+ Free Control"))
+                .on_hover_text(lang.text(
+                    "在根骨骼下新建一根独立菱形控制骨，可自行挂接任意约束",
+                    "Create a standalone Diamond control bone under root",
+                ))
+                .clicked()
+            {
+                app.add_free_control_bone(seric_core::BoneControlShape::Diamond);
+            }
+        });
+    });
+
     // 添加变换 / 路径 / 滑块约束
     theme::sub_panel(ui, lang.text("添加变换 / 路径 / 滑块约束", "Add Transform / Path / Slider"), true, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -407,27 +453,107 @@ pub fn show_rig_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             }
             if ui
                 .small_button("+ Path")
-                .on_hover_text(lang.text("添加路径跟随约束", "Add Path Constraint"))
+                .on_hover_text(lang.text(
+                    "添加路径跟随约束（自动匹配已有路径插槽并绑定当前选中骨骼；若尚无路径则自动在根骨新建）",
+                    "Add Path Constraint (auto-picks existing Path slot and binds selected bone(s))",
+                ))
                 .clicked()
             {
-                let path_slot = app
-                    .selection.selected_slot
-                    .unwrap_or(0)
-                    .min(app.document.skeleton.slots.len().saturating_sub(1));
                 app.push_history_snapshot();
+                // 优先取当前选中的路径插槽，其次取工程内最近创建的路径插槽，否则在根骨自动新建一条三次贝塞尔路径
+                let path_slot = app
+                    .selection
+                    .selected_slot
+                    .filter(|&si| {
+                        app.document
+                            .skeleton
+                            .slots
+                            .get(si)
+                            .is_some_and(|s| matches!(s.attachment, Some(Attachment::Path(_))))
+                    })
+                    .or_else(|| {
+                        app.document
+                            .skeleton
+                            .slots
+                            .iter()
+                            .rposition(|s| matches!(s.attachment, Some(Attachment::Path(_))))
+                    })
+                    .unwrap_or_else(|| {
+                        let n = app.document.skeleton.slots.len() + 1;
+                        let pts = crate::app::path_ops::anchors_to_bezier_points(
+                            &[
+                                CoreVec2::new(-90.0, 0.0),
+                                CoreVec2::new(0.0, 56.0),
+                                CoreVec2::new(90.0, 0.0),
+                            ],
+                            false,
+                        );
+                        app.document.skeleton.slots.push(SlotData {
+                            name: format!("路径_{n}"),
+                            bone_index: 0,
+                            color: Color::WHITE,
+                            dark_color: Color::BLACK_ZERO,
+                            blend_mode: BlendMode::Normal,
+                            visible: true,
+                            attachment: Some(Attachment::Path(PathAttachment {
+                                name: format!("path_{n}"),
+                                points: pts,
+                                closed: false,
+                                weights: Vec::new(),
+                                is_bezier: true,
+                            })),
+                            extra_attachments: Vec::new(),
+                        });
+                        app.document.skeleton.slots.len() - 1
+                    });
+                let owner_bone = app
+                    .document
+                    .skeleton
+                    .slots
+                    .get(path_slot)
+                    .map(|s| s.bone_index)
+                    .unwrap_or(0);
+                let mut target_bones: Vec<usize> = app
+                    .selection
+                    .selected_bones
+                    .iter()
+                    .copied()
+                    .filter(|&b| b < app.document.skeleton.bones.len() && b != owner_bone)
+                    .collect();
+                if target_bones.is_empty() {
+                    if sel != owner_bone {
+                        target_bones.push(sel);
+                    } else if app.document.skeleton.bones.len() > 1 {
+                        target_bones.push(1);
+                    } else {
+                        target_bones.push(sel);
+                    }
+                }
+                let path_name = app
+                    .document
+                    .skeleton
+                    .slots
+                    .get(path_slot)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| format!("路径_{}", path_slot + 1));
                 app.document.skeleton.constraints.push(Constraint::Path(PathConstraint {
-                    name: format!("路径_{}", app.document.skeleton.constraints.len() + 1),
+                    name: format!("路径约束_{}", app.document.skeleton.constraints.len() + 1),
                     path_slot,
-                    bones: vec![sel],
+                    bones: target_bones.clone(),
                     position: 0.0,
                     spacing: 32.0,
                     mix_position: 1.0,
                     mix_rotate: 1.0,
                     position_percent: true,
-                    spacing_mode: seric_core::PathSpacingMode::Fixed,
+                    spacing_mode: seric_core::PathSpacingMode::Length,
                     offset_rotation: 0.0,
                 }));
                 app.refresh_pose();
+                app.status_message = format!(
+                    "已将 {} 根骨骼绑定到路径插槽 '{}'（可在卡片中随时切换路径与增删跟随骨骼）",
+                    target_bones.len(),
+                    path_name
+                );
             }
             if ui
                 .small_button("+ Slider / 属性驱动")
@@ -496,6 +622,22 @@ fn show_constraints_list(
         .filter(|c| matches!(c, Constraint::Physics(_)))
         .count();
     let selected_bone = app.selection.selected_bone;
+    let selected_bones_snap = app.selection.selected_bones.clone();
+    let path_slots: Vec<(usize, String, usize)> = app
+        .document
+        .skeleton
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(si, s)| {
+            if matches!(s.attachment, Some(Attachment::Path(_))) {
+                let owner = bone_names.get(s.bone_index).map(String::as_str).unwrap_or("-");
+                Some((si, format!("{} ({owner})", s.name), s.bone_index))
+            } else {
+                None
+            }
+        })
+        .collect();
     let is_animate = app.view.mode == EditorMode::Animate;
     let auto_key = app.document.auto_key;
     let cur_anim_idx = app.document.instance.current_animation;
@@ -509,12 +651,14 @@ fn show_constraints_list(
     let mut reset_sim = false;
     let mut pending_select_bone: Option<usize> = None;
     let mut pending_select_bones: Option<Vec<usize>> = None;
+    let mut pending_edit_path_slot: Option<usize> = None;
     let mut pending_ik_key: Option<(usize, f32, f32, bool, bool, bool)> = None;
     let mut pending_ik_del: Option<usize> = None;
     let mut pending_tc_key: Option<(usize, f32, f32, f32, f32)> = None;
     let mut pending_tc_del: Option<usize> = None;
     let mut pending_pc_key: Option<(usize, f32, f32, f32, f32)> = None;
     let mut pending_pc_del: Option<usize> = None;
+    let mut pending_pc_curve: Option<usize> = None;
     let mut pending_phy_key: Option<(usize, PhysicsOverride)> = None;
     let mut pending_phy_del: Option<usize> = None;
     let mut shown_count = 0usize;
@@ -524,6 +668,7 @@ fn show_constraints_list(
             (Constraint::Ik(ik), ConstraintViewFilter::ActiveBone) =>
                 ik.target_bone == selected_bone || ik.bones.contains(&selected_bone),
             (Constraint::Physics(p), ConstraintViewFilter::ActiveBone) => p.bone_index == selected_bone,
+            (Constraint::Path(pc), ConstraintViewFilter::ActiveBone) => pc.bones.contains(&selected_bone),
             (Constraint::Ik(ik), ConstraintViewFilter::IkOnly) => {
                 !only_sel
                     || app.is_bone_selected(ik.target_bone)
@@ -960,6 +1105,123 @@ fn show_constraints_list(
                     changed |= card_undo.observe_drag(&r_x2r);
                 }
                 Constraint::Path(pc) => {
+                    // 1. 绑定路径插槽选择器 + 一键跳到视口编辑曲线形状
+                    let cur_path_label = path_slots
+                        .iter()
+                        .find(|(si, _, _)| *si == pc.path_slot)
+                        .map(|(_, lbl, _)| lbl.clone())
+                        .unwrap_or_else(|| {
+                            format!(
+                                "⚠ #{} ({})",
+                                pc.path_slot,
+                                lang.text("非路径插槽", "Not a Path Slot")
+                            )
+                        });
+                    let valid_path_slot = path_slots.iter().any(|(si, _, _)| *si == pc.path_slot);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new(lang.text("路径插槽:", "Path Slot:"))
+                                .size(11.0)
+                                .color(if valid_path_slot {
+                                    theme::palette().text_muted
+                                } else {
+                                    theme::AUTO_KEY_RED
+                                }),
+                        );
+                        egui::ComboBox::from_id_salt(("path_slot_pick", i))
+                            .selected_text(&cur_path_label)
+                            .width(128.0)
+                            .show_ui(ui, |ui| {
+                                if path_slots.is_empty() {
+                                    ui.label(lang.text("（请先在图像页点 + 路径）", "(Create a Path slot first)"));
+                                } else {
+                                    for (si, lbl, _) in &path_slots {
+                                        let ch = ui.selectable_value(&mut pc.path_slot, *si, lbl).changed();
+                                        changed |= card_undo.observe_discrete(ch);
+                                    }
+                                }
+                            });
+                        if valid_path_slot
+                            && ui
+                                .small_button(lang.text("编辑路径", "Edit Path"))
+                                .on_hover_text(lang.text(
+                                    "选中此路径插槽以在视口直接拖动贝塞尔节点与手柄",
+                                    "Select this path slot to edit Bezier handles in viewport",
+                                ))
+                                .clicked()
+                        {
+                            pending_edit_path_slot = Some(pc.path_slot);
+                        }
+                    });
+
+                    // 2. 跟随骨骼列表（支持单骨/多骨链增删与一键绑定当前选骨）
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new(lang.text("跟随骨骼:", "Bones:"))
+                                .size(11.0)
+                                .color(theme::palette().text_muted),
+                        );
+                        let mut remove_b_pos: Option<usize> = None;
+                        for (pos_i, &bi) in pc.bones.iter().enumerate() {
+                            let bname = bone_names.get(bi).map(String::as_str).unwrap_or("?");
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 1.0;
+                                if ui.small_button(bname).clicked() {
+                                    pending_select_bone = Some(bi);
+                                }
+                                if pc.bones.len() > 1 && ui.small_button("×").clicked() {
+                                    remove_b_pos = Some(pos_i);
+                                }
+                            });
+                        }
+                        if let Some(pos_i) = remove_b_pos {
+                            pc.bones.remove(pos_i);
+                            changed |= card_undo.observe_discrete(true);
+                        }
+                        let mut add_bone_pick: Option<usize> = None;
+                        egui::ComboBox::from_id_salt(("path_add_bone", i))
+                            .selected_text(lang.text("+ 添骨", "+ Bone"))
+                            .width(72.0)
+                            .show_ui(ui, |ui| {
+                                for (bi, bn) in bone_names.iter().enumerate() {
+                                    if !pc.bones.contains(&bi) && ui.selectable_label(false, bn).clicked() {
+                                        add_bone_pick = Some(bi);
+                                    }
+                                }
+                            });
+                        if let Some(bi) = add_bone_pick {
+                            pc.bones.push(bi);
+                            changed |= card_undo.observe_discrete(true);
+                        }
+                        if ui
+                            .small_button(lang.text("绑当前选骨", "Bind Selected"))
+                            .on_hover_text(lang.text(
+                                "将当前在视口/大纲中选中的骨骼设为本路径约束的跟随骨骼",
+                                "Set currently selected bone(s) as this path constraint's driven bones",
+                            ))
+                            .clicked()
+                        {
+                            let owner_b = path_slots
+                                .iter()
+                                .find(|(si, _, _)| *si == pc.path_slot)
+                                .map(|(_, _, ob)| *ob);
+                            let picked: Vec<usize> = selected_bones_snap
+                                .iter()
+                                .copied()
+                                .filter(|&b| Some(b) != owner_b)
+                                .collect();
+                            let next = if picked.is_empty() {
+                                vec![selected_bone]
+                            } else {
+                                picked
+                            };
+                            if pc.bones != next {
+                                pc.bones = next;
+                                changed |= card_undo.observe_discrete(true);
+                            }
+                        }
+                    });
+
                     ui.horizontal_wrapped(|ui| {
                         let pct_ch = ui.checkbox(&mut pc.position_percent, lang.text("百分比进度", "Pct Pos")).changed();
                         changed |= card_undo.observe_discrete(pct_ch);
@@ -977,6 +1239,15 @@ fn show_constraints_list(
                                 changed |= card_undo.observe_discrete(c1 || c2 || c3);
                             });
                     });
+                    let r_off = theme::axis_drag_value(
+                        ui,
+                        lang.text("朝向偏移", "Rot Offset"),
+                        theme::AXIS_ROT,
+                        &mut pc.offset_rotation,
+                        1.0,
+                        "°",
+                    );
+                    changed |= card_undo.observe_drag(&r_off);
                     if is_animate {
                         let (mut pos, mut spc, mut mr, mut mp) = eff_pc;
                         let key_mode = auto_key || pc_has_track;
@@ -1002,6 +1273,16 @@ fn show_constraints_list(
                                 }
                                 if ui.small_button(lang.text("K 路径帧", "Key Path")).clicked() {
                                     pending_pc_key = Some((i, pos, spc, mr, mp));
+                                }
+                                if ui
+                                    .small_button(lang.text("曲线", "Curve"))
+                                    .on_hover_text(lang.text(
+                                        "在曲线编辑器中调节此路径约束的进度/间距/混合缓动曲线",
+                                        "Edit path progress/spacing/mix easing curves in Curve Editor",
+                                    ))
+                                    .clicked()
+                                {
+                                    pending_pc_curve = Some(i);
                                 }
                             });
                         });
@@ -1064,6 +1345,10 @@ fn show_constraints_list(
     if let Some(bs) = pending_select_bones {
         app.set_bone_selection(bs);
     }
+    if let Some(si) = pending_edit_path_slot {
+        app.select_single_slot(si, false);
+        app.open_property_tab(PropertyTab::Slot);
+    }
     if let Some((ci, m, s, b, comp, str_f)) = pending_ik_key {
         app.upsert_ik_keyframe(ci, m, s, b, comp, str_f);
     }
@@ -1084,6 +1369,9 @@ fn show_constraints_list(
     if let Some(ci) = pending_pc_del {
         app.push_history_snapshot();
         app.delete_path_keyframe_near_now(ci);
+    }
+    if let Some(ci) = pending_pc_curve {
+        crate::ui::curve_editor::open_curve_for_path_constraint(app, ci);
     }
     if let Some((ci, ov)) = pending_phy_key {
         app.upsert_physics_keyframe(ci, ov);
@@ -1122,6 +1410,13 @@ fn show_constraints_list(
         app.push_history_snapshot();
         app.document.skeleton.constraints.remove(idx);
         remap_constraint_tracks_after_remove(&mut app.document.skeleton.animations, idx);
+        if let Some(pt) = app.document.curve_editor.path_target {
+            if pt == idx {
+                app.document.curve_editor.path_target = None;
+            } else if pt > idx {
+                app.document.curve_editor.path_target = Some(pt - 1);
+            }
+        }
         app.document.instance.reset_physics();
         app.refresh_pose();
     } else if let Some((a, b)) = swap_pair {
@@ -1129,6 +1424,13 @@ fn show_constraints_list(
             app.push_history_snapshot();
             app.document.skeleton.constraints.swap(a, b);
             swap_constraint_tracks(&mut app.document.skeleton.animations, a, b);
+            if let Some(pt) = app.document.curve_editor.path_target {
+                if pt == a {
+                    app.document.curve_editor.path_target = Some(b);
+                } else if pt == b {
+                    app.document.curve_editor.path_target = Some(a);
+                }
+            }
             app.document.instance.reset_physics();
             app.refresh_pose();
         }

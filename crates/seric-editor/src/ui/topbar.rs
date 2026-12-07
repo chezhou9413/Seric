@@ -348,6 +348,19 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         app.save_config();
                         ui.close_menu();
                     }
+                    ui.separator();
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::Reload,
+                        theme::palette().accent_primary,
+                        lang.text("检查更新...", "Check for Updates..."),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.check_for_updates(true);
+                        ui.close_menu();
+                    }
                 });
 
                 ui.add_space(6.0);
@@ -385,6 +398,30 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 let sz = Vec2::new(24.0, 22.0);
+                                if let Some(ver) = app.updater.available_version().map(str::to_string) {
+                                    let pill_fg = if pal.is_light {
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_rgb(20, 22, 28)
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(format!("↑ v{ver}"))
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(pill_fg),
+                                            )
+                                            .fill(pal.accent_warm)
+                                            .corner_radius(CornerRadius::same(4))
+                                            .min_size(Vec2::new(0.0, 20.0)),
+                                        )
+                                        .on_hover_text(lang.text("发现新版本，点击查看更新选项", "Update available — click to review"))
+                                        .clicked()
+                                    {
+                                        app.updater.show_modal = true;
+                                    }
+                                }
                                 if svg_icons::svg_toggle_btn(ui, SvgIcon::Home, sz, 13.5, app.panels.screen == AppScreen::Start, theme::palette().accent_warm, theme::palette().text_muted, lang.text("开始欢迎页", "Start Page")).clicked() {
                                     app.panels.screen = if app.panels.screen == AppScreen::Start { AppScreen::Editor } else { AppScreen::Start };
                                 }
@@ -482,7 +519,10 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                     let can_edit = app.can_enter_edit_mode();
                                     let edit_tip = if can_edit || wm == WorkMode::MeshEdit {
                                         app.config.keymap.tooltip(
-                                            lang.text("编辑模式：查看细分数量、直接细分/反细分与调整细分顶点", "Edit Mode: Subdivide image & edit vertices"),
+                                            lang.text(
+                                                "编辑模式：细分网格、修剪或扩补轮廓（不变形原图；制作变形动画请切至动画模式）",
+                                                "Edit Mode: Subdivide & adjust mesh contour without distorting image",
+                                            ),
                                             ShortcutAction::ToggleMeshEdit,
                                         )
                                     } else {

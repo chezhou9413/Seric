@@ -6,5 +6,7 @@ pub mod keymap_ui;
 pub mod preferences;
 pub mod project_manager;
 pub mod start_page;
+mod start_page_views;
 pub mod templates;
 pub mod texture_packer_ui;
+pub mod updater_ui;

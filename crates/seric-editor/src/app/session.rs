@@ -19,6 +19,7 @@ pub struct DocumentState {
     pub mix_duration: f32,
     pub active_curve: Curve,
     pub curve_editor: CurveEditorState,
+    pub dopesheet: crate::ui::timeline_ops::DopesheetState,
     pub copied_pose: Option<BonePose>,
     pub new_event_name: String,
     pub event_toast: Option<(String, f32)>,
@@ -102,6 +103,7 @@ impl DocumentState {
             mix_duration: config.default_mix_duration,
             active_curve: Curve::EASE_IN_OUT,
             curve_editor: CurveEditorState::default(),
+            dopesheet: crate::ui::timeline_ops::DopesheetState::default(),
             copied_pose: None,
             new_event_name: "hit".to_string(),
             event_toast: None,
@@ -324,8 +326,7 @@ pub struct MeshTools {
     // 钢笔折线细分草稿（世界坐标点序列）
     pub pen_cut_points: Vec<seric_core::Vec2>,
     pub pen_cut_dragging: bool,
-    // 图像编辑模式变形开关（关=同步更新 UV 仅修轮廓/扩补不拉伸图像；开=锁定 UV 拉伸变形原图）
-    pub mesh_edit_deform: bool,
+    // 拖拽顶点时缓存的初始平面 UV 仿射映射（图像编辑模式下同步更新 UV，保持原图不变形）
     pub drag_base_uv_affine: Option<([f32; 3], [f32; 3])>,
     // 顶点软选衰减（拖拽与 G/R/S 变换时平滑牵引邻近顶点）
     pub soft_select: bool,
@@ -388,7 +389,6 @@ impl MeshTools {
             pen_trace_density: 1.0,
             pen_cut_points: Vec::new(),
             pen_cut_dragging: false,
-            mesh_edit_deform: false,
             drag_base_uv_affine: None,
             soft_select: false,
             soft_select_radius: 76.0,
@@ -456,6 +456,7 @@ pub struct PanelState {
     pub show_diagnostics_window: bool,
     pub export_state: ExportState,
     pub texture_tool: TextureToolState,
+    pub start_page: crate::pages::start_page::StartPageState,
 }
 
 impl PanelState {
@@ -472,6 +473,7 @@ impl PanelState {
             show_diagnostics_window: false,
             export_state: ExportState::default(),
             texture_tool: TextureToolState::default(),
+            start_page: crate::pages::start_page::StartPageState::default(),
         }
     }
 }

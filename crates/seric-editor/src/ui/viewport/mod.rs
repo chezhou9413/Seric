@@ -1,5 +1,6 @@
 // 中央 2D 视口主调度、HUD 信息胶囊、右上叠加层快切栏与左侧悬浮工具条
 
+mod control_bone_draw;
 mod draw_util;
 pub mod gl_batch;
 mod onion;
@@ -1336,8 +1337,8 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                 teal,
                                 theme::palette().text_primary,
                                 lang.text(
-                                    "V 顶点变形：点选/框选/拖拽顶点，支持 O 软选衰减与 G/R/S 拉伸",
-                                    "V Move / Soft-Select / Stretch Vertices (G/R/S, O)",
+                                    "V 调整顶点：点选/框选/拖拽顶点修剪或扩补轮廓（自动同步 UV，不变形原图）",
+                                    "V Edit Vertices: Adjust mesh contour with synced UVs (no image distortion)",
                                 ),
                             )
                             .clicked()
@@ -1377,40 +1378,6 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                             .clicked()
                             {
                                 app.mesh.mesh_tool = MeshEditTool::Subdivide;
-                            }
-                            if svg_icons::svg_toggle_btn(
-                                ui,
-                                SvgIcon::Layout,
-                                Vec2::new(32.0, 30.0),
-                                17.0,
-                                app.mesh.mesh_tool == MeshEditTool::LatticeDeform,
-                                Color32::from_rgb(76, 152, 240),
-                                Color32::from_rgb(138, 198, 255),
-                                lang.text(
-                                    "L 晶格控制点变形：2×2/3×3/4×4 操作点拉伸弯曲网格，动画模式下直接录 FFD 关键帧",
-                                    "L Lattice Warp Cage: Stretch & bend mesh with control points (records FFD in Animate)",
-                                ),
-                            )
-                            .clicked()
-                            {
-                                app.activate_lattice_tool();
-                            }
-                            if svg_icons::svg_toggle_btn(
-                                ui,
-                                SvgIcon::Crosshair,
-                                Vec2::new(32.0, 30.0),
-                                17.0,
-                                app.mesh.mesh_tool == MeshEditTool::ControlPoints,
-                                Color32::from_rgb(218, 86, 138),
-                                Color32::from_rgb(248, 136, 178),
-                                lang.text(
-                                    "C 自由控制点（操控钉）：任意位置插点锚定、拖拽或 G/R/S 弯曲拉伸并录制 FFD 动画",
-                                    "C Control Pins (Puppet Warp): Place anchor/deform pins & animate FFD",
-                                ),
-                            )
-                            .clicked()
-                            {
-                                app.mesh.mesh_tool = MeshEditTool::ControlPoints;
                             }
                             ui.separator();
                             if svg_icons::svg_toggle_btn(

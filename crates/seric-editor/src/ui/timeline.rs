@@ -9,6 +9,11 @@ use crate::ui::shared_widgets::{
 };
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
+use crate::ui::timeline_ops::{
+    BoneChannelKind, DopeDragMode, DopeKeyId, DopeKeyTarget, DopesheetState, apply_batch_retime,
+    collect_summary_times, collect_target_times, copy_selected_keys, delete_selected_dope_keys,
+    offset_cycle_tracks, paste_clipboard_keys,
+};
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Vec2};
 use seric_core::Constraint;
 
@@ -74,6 +79,8 @@ enum DopeRow {
 pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let duration = app.current_duration();
+    let cur_anim_idx = app.document.instance.current_animation;
+    app.document.dopesheet.sync_view_bounds(cur_anim_idx, duration);
 
     // 顶部控制条（动画切换 | Auto-Key 与 IK 链同步 | 播放传输 | 范围与脏帧 | 右侧帧号）
     let pal = theme::palette();
@@ -371,6 +378,9 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
             });
         });
 
+    // 摄影表扩展工具条（倍速 | 帧/秒与帧吸附 | 预览循环区间 | 多帧批量操作与循环偏移 | 横向缩放）
+    show_dopesheet_tools_bar(app, ui, duration);
+
     // 音频轨道存在时在标尺上方提供紧凑 BPM / 起始偏移 / 静音 / 删除微调条
     if !app.document.skeleton.audio_tracks.is_empty() {
         let mut remove_audio: Option<usize> = None;
@@ -446,12 +456,10 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         }
     }
 
-    // 固定顶部时间标尺（左侧标题 + 右侧刻度/事件旗帜/播放头胶囊）
+    // 固定顶部时间标尺（左侧标题 + 右侧刻度/预览区间/事件旗帜/选区缩放柄/播放头胶囊）
     let total_w = ui.available_width().max(240.0);
     let (ruler_bar_rect, ruler_resp) =
         ui.allocate_exact_size(Vec2::new(total_w, RULER_H), Sense::click_and_drag());
-    handle_wheel_step(app, ui, &ruler_resp, duration);
-
     let track_left = ruler_bar_rect.left() + CHANNEL_W;
     let track_right = (ruler_bar_rect.right() - 14.0).max(track_left + 40.0);
     let track_w = (track_right - track_left).max(1.0);
@@ -469,14 +477,75 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         .or_else(|| app.document.skeleton.audio_tracks.first())
         .map(|t| (t.bpm, t.start_time))
         .unwrap_or((120.0, 0.0));
+    let fps = app.config.default_fps.max(1);
 
-    if (ruler_resp.clicked() || ruler_resp.dragged())
+    // 标尺区支持 Ctrl+滚轮横向缩放，否则滚轮单帧步进
+    handle_timeline_wheel(app, ui, &ruler_resp, track_left, track_w, duration, true);
+
+    // 选区缩放柄命中（标尺底边左右边界手柄）
+    let scale_span = app.document.dopesheet.selected_time_span();
+    let hovered_scale_edge = ruler_resp.hover_pos().and_then(|pos| {
+        let (t0, t1) = scale_span?;
+        let x0 = app.document.dopesheet.time_to_x(t0, track_left, track_w);
+        let x1 = app.document.dopesheet.time_to_x(t1, track_left, track_w);
+        if (pos.y - ruler_rect.bottom()).abs() <= 11.0 || ruler_rect.contains(pos) {
+            if (pos.x - x1).abs() <= 8.0 {
+                return Some((false, t0, t1));
+            }
+            if (pos.x - x0).abs() <= 8.0 {
+                return Some((true, t1, t0));
+            }
+        }
+        None
+    });
+    if hovered_scale_edge.is_some()
+        || matches!(app.document.dopesheet.drag, DopeDragMode::ScaleSelected { .. })
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    // 中键拖拽标尺平移时间视野
+    if ruler_resp.drag_started_by(egui::PointerButton::Middle)
+        && let Some(pos) = ruler_resp.interact_pointer_pos()
+    {
+        app.document.dopesheet.drag = DopeDragMode::PanView {
+            start_x: pos.x,
+            orig_min: app.document.dopesheet.view_t_min,
+            orig_max: app.document.dopesheet.view_t_max,
+        };
+    }
+
+    // 左键起拖标尺：优先命中选区缩放柄，否则进入播放头刷写
+    if ruler_resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(pos) = ruler_resp.interact_pointer_pos()
         && pos.x >= track_left
     {
-        let frac = ((pos.x - track_left) / track_w).clamp(0.0, 1.0);
-        let raw_t = frac * duration;
-        app.seek_to_time(app.audio.snap_time(raw_t, active_bpm, beat_start).clamp(0.0, duration));
+        if let Some((_, pivot_t, edge_t)) = hovered_scale_edge
+            && let Some(ai) = app.document.instance.current_animation
+            && let Some(anim) = app.document.skeleton.animations.get(ai)
+        {
+            app.document.history.begin_drag(&app.document.skeleton);
+            app.document.dopesheet.drag = DopeDragMode::ScaleSelected {
+                anim_idx: ai,
+                pivot_t,
+                orig_edge_t: edge_t,
+                orig_anim: anim.clone(),
+                orig_keys: app.document.dopesheet.selected_keys.clone(),
+                moved: false,
+            };
+        } else {
+            app.document.dopesheet.drag = DopeDragMode::ScrubRuler;
+        }
+    }
+
+    if ruler_resp.clicked_by(egui::PointerButton::Primary)
+        && hovered_scale_edge.is_none()
+        && let Some(pos) = ruler_resp.interact_pointer_pos()
+        && pos.x >= track_left
+    {
+        let raw_t = app.document.dopesheet.x_to_time(pos.x, track_left, track_w, duration);
+        let snapped = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+        app.seek_to_time(snapped);
     }
 
     paint_ruler_bar(app, ui, ruler_bar_rect, ruler_rect, duration);
@@ -489,9 +558,12 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut clicked_slot: Option<usize> = None;
     let mut clicked_constraint_bone: Option<usize> = None;
     let mut open_target_tab: Option<PropertyTab> = None;
-    let mut pending_del_target: Option<(DopeKeyTarget, f32, f32)> = None;
+    let mut pending_del_target: Option<(DopeKeyTarget, f32)> = None;
     let mut pending_toggle_mute_audio: Option<usize> = None;
-    let drag_state_id = egui::Id::new("seric_dope_key_drag");
+    let mut timeline_hovered = ruler_resp.hovered();
+    let mut body_rect_saved = Rect::NOTHING;
+    let mut body_track_left_saved = track_left;
+    let mut body_track_w_saved = track_w;
 
     egui::ScrollArea::vertical()
         .id_salt("timeline_dopesheet_scroll")
@@ -499,124 +571,176 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let (body_rect, body_resp) =
                 ui.allocate_exact_size(Vec2::new(total_w, content_h), Sense::click_and_drag());
-
-            // 内容未超出视窗时允许滚轮单帧步进；超出时保留滚轮上下滚动轨道列表
-            if content_h <= avail_h + 1.0 {
-                handle_wheel_step(app, ui, &body_resp, duration);
-            }
+            timeline_hovered |= body_resp.hovered();
+            body_rect_saved = body_rect;
 
             let body_track_left = body_rect.left() + CHANNEL_W;
             let body_track_right = (body_rect.right() - 14.0).max(body_track_left + 40.0);
             let body_track_w = (body_track_right - body_track_left).max(1.0);
+            body_track_left_saved = body_track_left;
+            body_track_w_saved = body_track_w;
 
-            let mut active_key_drag: Option<DopeKeyDrag> =
-                ui.ctx().data(|d| d.get_temp(drag_state_id));
+            // Ctrl+滚轮缩放时间轴；内容未超出视窗时普通滚轮单帧步进
+            handle_timeline_wheel(
+                app,
+                ui,
+                &body_resp,
+                body_track_left,
+                body_track_w,
+                duration,
+                content_h <= avail_h + 1.0,
+            );
 
-            // 悬停在关键帧菱形上或拖拽重定时显示水平拖动光标
-            if active_key_drag.is_some() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            } else if let Some(hover_pos) = body_resp.hover_pos()
-                && hover_pos.x >= body_track_left
-                && let Some(ai) = app.document.instance.current_animation
-                && let Some(anim) = app.document.skeleton.animations.get(ai)
-            {
-                let row_idx = ((hover_pos.y - body_rect.top()) / ROW_H).floor() as isize;
-                if row_idx >= 0
-                    && let Some(row) = rows.get(row_idx as usize)
-                    && let Some(target) = row_to_key_target(row)
-                    && find_hit_key_time(anim, target, hover_pos.x, body_track_left, body_track_w, duration).is_some()
-                {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            // 悬停关键帧菱形或拖拽重定时显示水平拖动光标
+            let hover_hit = body_resp.hover_pos().and_then(|pos| {
+                if pos.x < body_track_left {
+                    return None;
                 }
+                let ai = app.document.instance.current_animation?;
+                let anim = app.document.skeleton.animations.get(ai)?;
+                let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
+                let row = (row_idx >= 0).then(|| rows.get(row_idx as usize)).flatten()?;
+                let target = row_to_key_target(row)?;
+                let t = find_hit_key_time(
+                    anim,
+                    target,
+                    pos.x,
+                    body_track_left,
+                    body_track_w,
+                    &app.document.dopesheet,
+                )?;
+                Some((target, t))
+            });
+            if hover_hit.is_some()
+                || matches!(
+                    app.document.dopesheet.drag,
+                    DopeDragMode::MoveSelected { .. } | DopeDragMode::ScaleSelected { .. }
+                )
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            } else if matches!(app.document.dopesheet.drag, DopeDragMode::PanView { .. }) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
 
-            // 左键开始拖拽时优先命中关键帧菱形以水平移动时间
+            // 中键拖拽主体平移时间视野
+            if body_resp.drag_started_by(egui::PointerButton::Middle)
+                && let Some(pos) = body_resp.interact_pointer_pos()
+            {
+                app.document.dopesheet.drag = DopeDragMode::PanView {
+                    start_x: pos.x,
+                    orig_min: app.document.dopesheet.view_t_min,
+                    orig_max: app.document.dopesheet.view_t_max,
+                };
+            }
+
+            // 左键开始拖拽：命中关键帧 -> 批量平移选中帧（含总览整列拖动）；命中空白 -> 拉框多选关键帧
+            let additive = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
             if body_resp.drag_started_by(egui::PointerButton::Primary)
                 && let Some(pos) = body_resp.interact_pointer_pos()
                 && pos.x >= body_track_left
                 && let Some(ai) = app.document.instance.current_animation
-                && let Some(anim) = app.document.skeleton.animations.get(ai)
             {
-                let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
-                if row_idx >= 0
-                    && let Some(row) = rows.get(row_idx as usize)
-                    && let Some(target) = row_to_key_target(row)
-                    && let Some(hit_t) = find_hit_key_time(anim, target, pos.x, body_track_left, body_track_w, duration)
-                {
-                    app.document.history.begin_drag(&app.document.skeleton);
-                    app.seek_to_time(hit_t);
-                    active_key_drag = Some(DopeKeyDrag {
-                        anim_idx: ai,
+                let start_hit = app.document.skeleton.animations.get(ai).and_then(|anim| {
+                    let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
+                    let row = (row_idx >= 0).then(|| rows.get(row_idx as usize)).flatten()?;
+                    let target = row_to_key_target(row)?;
+                    let t = find_hit_key_time(
+                        anim,
                         target,
-                        current_time: hit_t,
-                        moved: false,
-                    });
-                    ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, active_key_drag.unwrap()));
-                }
-            }
-
-            if body_resp.dragged_by(egui::PointerButton::Primary)
-                && let Some(pos) = body_resp.interact_pointer_pos()
-            {
-                if let Some(mut drag) = active_key_drag {
-                    let frac = ((pos.x - body_track_left) / body_track_w).clamp(0.0, 1.0);
-                    let raw_t = frac * duration;
-                    let new_t = app.audio.snap_time(raw_t, active_bpm, beat_start).clamp(0.0, duration);
-                    if (new_t - drag.current_time).abs() > 1e-4
-                        && let Some(anim) = app.document.skeleton.animations.get_mut(drag.anim_idx)
-                        && retime_target_key(anim, drag.target, drag.current_time, new_t)
-                    {
-                        drag.current_time = new_t;
-                        drag.moved = true;
-                        ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, drag));
-                        app.seek_to_time(new_t);
+                        pos.x,
+                        body_track_left,
+                        body_track_w,
+                        &app.document.dopesheet,
+                    )?;
+                    Some((target, t))
+                });
+                if let Some((target, hit_t)) = start_hit {
+                    let hit_id = DopeKeyId::new(target, hit_t);
+                    if !app.document.dopesheet.is_key_selected(target, hit_t) {
+                        if additive {
+                            app.document.dopesheet.selected_keys.push(hit_id);
+                        } else {
+                            app.document.dopesheet.selected_keys = vec![hit_id];
+                        }
                     }
-                    active_key_drag = Some(drag);
-                } else if pos.x >= body_track_left {
-                    let frac = ((pos.x - body_track_left) / body_track_w).clamp(0.0, 1.0);
-                    let raw_t = frac * duration;
-                    app.seek_to_time(app.audio.snap_time(raw_t, active_bpm, beat_start).clamp(0.0, duration));
+                    if let Some(orig_anim) = app.document.skeleton.animations.get(ai).cloned() {
+                        app.document.history.begin_drag(&app.document.skeleton);
+                        app.seek_to_time(hit_t);
+                        app.document.dopesheet.drag = DopeDragMode::MoveSelected {
+                            anim_idx: ai,
+                            anchor_time: hit_t,
+                            orig_anim,
+                            orig_keys: app.document.dopesheet.selected_keys.clone(),
+                            moved: false,
+                        };
+                    }
+                } else {
+                    app.document.dopesheet.drag = DopeDragMode::BoxSelect {
+                        start: pos,
+                        additive,
+                    };
                 }
             }
 
-            if let Some(drag) = active_key_drag
-                && (body_resp.drag_stopped_by(egui::PointerButton::Primary)
-                    || !ui.input(|i| i.pointer.primary_down()))
-            {
-                ui.ctx().data_mut(|d| d.remove::<DopeKeyDrag>(drag_state_id));
-                app.document.history.end_drag(drag.moved);
-            }
-
+            // 左键单击：点选/多选关键帧菱形、点空白清选并跳转播放头、或点左侧行头选骨/槽
             if body_resp.clicked_by(egui::PointerButton::Primary)
                 && let Some(pos) = body_resp.interact_pointer_pos()
             {
                 if pos.x >= body_track_left {
-                    let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
-                    let hit_t = (row_idx >= 0)
-                        .then(|| rows.get(row_idx as usize))
-                        .flatten()
-                        .and_then(row_to_key_target)
-                        .and_then(|target| {
-                            let anim = app
-                                .document
-                                .instance
-                                .current_animation
-                                .and_then(|ai| app.document.skeleton.animations.get(ai))?;
-                            find_hit_key_time(anim, target, pos.x, body_track_left, body_track_w, duration)
+                    let hit = app
+                        .document
+                        .instance
+                        .current_animation
+                        .and_then(|ai| app.document.skeleton.animations.get(ai))
+                        .and_then(|anim| {
+                            let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
+                            let row = (row_idx >= 0).then(|| rows.get(row_idx as usize)).flatten()?;
+                            let target = row_to_key_target(row)?;
+                            let t = find_hit_key_time(
+                                anim,
+                                target,
+                                pos.x,
+                                body_track_left,
+                                body_track_w,
+                                &app.document.dopesheet,
+                            )?;
+                            Some((target, t))
                         });
-                    let seek_t = hit_t.unwrap_or_else(|| {
-                        let frac = ((pos.x - body_track_left) / body_track_w).clamp(0.0, 1.0);
-                        app.audio
-                            .snap_time(frac * duration, active_bpm, beat_start)
-                            .clamp(0.0, duration)
-                    });
-                    app.seek_to_time(seek_t);
+                    if let Some((target, hit_t)) = hit {
+                        let id = DopeKeyId::new(target, hit_t);
+                        if additive {
+                            if let Some(p) = app
+                                .document
+                                .dopesheet
+                                .selected_keys
+                                .iter()
+                                .position(|k| k.target == target && (k.time_ms - id.time_ms).abs() <= 6)
+                            {
+                                app.document.dopesheet.selected_keys.remove(p);
+                            } else {
+                                app.document.dopesheet.selected_keys.push(id);
+                            }
+                        } else {
+                            app.document.dopesheet.selected_keys = vec![id];
+                        }
+                        app.seek_to_time(hit_t);
+                    } else {
+                        if !additive {
+                            app.document.dopesheet.selected_keys.clear();
+                        }
+                        let raw_t = app
+                            .document
+                            .dopesheet
+                            .x_to_time(pos.x, body_track_left, body_track_w, duration);
+                        let snapped = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                        app.seek_to_time(snapped);
+                    }
                 } else {
                     let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
                     if row_idx >= 0
                         && let Some(row) = rows.get(row_idx as usize)
                     {
-                        let multi_mod = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
+                        let multi_mod = additive;
                         match row {
                             DopeRow::BoneHeader { bone_idx, .. }
                             | DopeRow::BoneChannel { bone_idx, .. } => {
@@ -663,7 +787,8 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     }
                 }
             }
-            // 右键点击摄影表行可删除指针位置或播放头附近的关键帧（覆盖骨骼、约束、插槽、变形与绘制顺序）
+
+            // 右键点击摄影表行快速删除光标附近的关键帧（含总览整列）
             if body_resp.secondary_clicked()
                 && let Some(pos) = body_resp.interact_pointer_pos()
             {
@@ -672,25 +797,30 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     && let Some(row) = rows.get(row_idx as usize)
                     && let Some(target) = row_to_key_target(row)
                 {
-                    let (del_t, tol) = if pos.x >= body_track_left {
-                        let hit = app
-                            .document
+                    let del_t = if pos.x >= body_track_left {
+                        app.document
                             .instance
                             .current_animation
                             .and_then(|ai| app.document.skeleton.animations.get(ai))
                             .and_then(|anim| {
-                                find_hit_key_time(anim, target, pos.x, body_track_left, body_track_w, duration)
-                            });
-                        if let Some(t) = hit {
-                            (t, 0.008)
-                        } else {
-                            let frac = ((pos.x - body_track_left) / body_track_w).clamp(0.0, 1.0);
-                            (frac * duration, 0.025)
-                        }
+                                find_hit_key_time(
+                                    anim,
+                                    target,
+                                    pos.x,
+                                    body_track_left,
+                                    body_track_w,
+                                    &app.document.dopesheet,
+                                )
+                            })
+                            .unwrap_or_else(|| {
+                                app.document
+                                    .dopesheet
+                                    .x_to_time(pos.x, body_track_left, body_track_w, duration)
+                            })
                     } else {
-                        (app.document.instance.time, 0.025)
+                        app.document.instance.time
                     };
-                    pending_del_target = Some((target, del_t, tol));
+                    pending_del_target = Some((target, del_t));
                 }
             }
 
@@ -703,7 +833,148 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 duration,
                 &rows,
             );
+
+            // 绘制实时框选蓝色矩形
+            if let DopeDragMode::BoxSelect { start, .. } = app.document.dopesheet.drag
+                && let Some(cur) = ui.input(|i| i.pointer.hover_pos()).or(body_resp.interact_pointer_pos())
+            {
+                let sel_rect = Rect::from_two_pos(start, cur);
+                let p = ui.painter_at(body_rect);
+                p.rect_filled(
+                    sel_rect,
+                    CornerRadius::same(2),
+                    Color32::from_rgba_unmultiplied(88, 168, 255, 38),
+                );
+                p.rect_stroke(
+                    sel_rect,
+                    CornerRadius::same(2),
+                    Stroke::new(1.2_f32, Color32::from_rgb(108, 192, 255)),
+                    egui::StrokeKind::Inside,
+                );
+            }
         });
+
+    // 统一驱动持续拖拽与释放收尾（覆盖标尺刷写、视野平移、框选、批量平移与边缘缩放）
+    let any_down = ui.input(|i| i.pointer.primary_down() || i.pointer.middle_down());
+    let cur_ptr = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
+    if !matches!(app.document.dopesheet.drag, DopeDragMode::None) {
+        if any_down && let Some(pos) = cur_ptr {
+            let drag_snap = app.document.dopesheet.drag.clone();
+            match drag_snap {
+                DopeDragMode::ScrubRuler => {
+                    let raw_t = app
+                        .document
+                        .dopesheet
+                        .x_to_time(pos.x, track_left, track_w, duration);
+                    let snapped = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                    app.seek_to_time(snapped);
+                }
+                DopeDragMode::PanView {
+                    start_x,
+                    orig_min,
+                    orig_max,
+                } => {
+                    let span = (orig_max - orig_min).max(1e-4);
+                    let dt = -((pos.x - start_x) / track_w.max(1.0)) * span;
+                    let lo = (orig_min + dt).clamp(0.0, (duration - span).max(0.0));
+                    app.document.dopesheet.view_t_min = lo;
+                    app.document.dopesheet.view_t_max = (lo + span).min(duration);
+                }
+                DopeDragMode::MoveSelected {
+                    anim_idx,
+                    anchor_time,
+                    orig_anim,
+                    orig_keys,
+                    ..
+                } => {
+                    let raw_t = app.document.dopesheet.x_to_time(
+                        pos.x,
+                        body_track_left_saved,
+                        body_track_w_saved,
+                        duration,
+                    );
+                    let target_t = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                    let dt = target_t - anchor_time;
+                    if let Some(anim) = app.document.skeleton.animations.get_mut(anim_idx) {
+                        let new_sel = apply_batch_retime(&orig_anim, anim, &orig_keys, |t| {
+                            (t + dt).clamp(0.0, duration)
+                        });
+                        app.document.dopesheet.selected_keys = new_sel;
+                        if let DopeDragMode::MoveSelected { moved, .. } = &mut app.document.dopesheet.drag {
+                            *moved = *moved || dt.abs() > 1e-4;
+                        }
+                        app.seek_to_time(target_t);
+                    }
+                }
+                DopeDragMode::ScaleSelected {
+                    anim_idx,
+                    pivot_t,
+                    orig_edge_t,
+                    orig_anim,
+                    orig_keys,
+                    ..
+                } => {
+                    let raw_t = app
+                        .document
+                        .dopesheet
+                        .x_to_time(pos.x, track_left, track_w, duration);
+                    let new_edge = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                    let old_span = orig_edge_t - pivot_t;
+                    if old_span.abs() > 1e-3
+                        && let Some(anim) = app.document.skeleton.animations.get_mut(anim_idx)
+                    {
+                        let factor = ((new_edge - pivot_t) / old_span).clamp(0.05, 8.0);
+                        let new_sel = apply_batch_retime(&orig_anim, anim, &orig_keys, |t| {
+                            (pivot_t + (t - pivot_t) * factor).clamp(0.0, duration)
+                        });
+                        app.document.dopesheet.selected_keys = new_sel;
+                        if let DopeDragMode::ScaleSelected { moved, .. } = &mut app.document.dopesheet.drag {
+                            *moved = *moved || (factor - 1.0).abs() > 1e-3;
+                        }
+                        app.refresh_pose();
+                    }
+                }
+                DopeDragMode::BoxSelect { .. } | DopeDragMode::None => {}
+            }
+        } else {
+            let finished = std::mem::replace(&mut app.document.dopesheet.drag, DopeDragMode::None);
+            match finished {
+                DopeDragMode::BoxSelect { start, additive } => {
+                    if let Some(end) = cur_ptr {
+                        let sel_rect = Rect::from_two_pos(start, end);
+                        if sel_rect.width() > 3.0 || sel_rect.height() > 3.0 {
+                            collect_box_selected_keys(
+                                app,
+                                &rows,
+                                body_rect_saved,
+                                body_track_left_saved,
+                                body_track_w_saved,
+                                sel_rect,
+                                additive,
+                            );
+                        }
+                    }
+                }
+                DopeDragMode::MoveSelected { moved, .. }
+                | DopeDragMode::ScaleSelected { moved, .. } => {
+                    app.document.history.end_drag(moved);
+                    if moved {
+                        app.refresh_pose();
+                    }
+                }
+                DopeDragMode::ScrubRuler | DopeDragMode::PanView { .. } | DopeDragMode::None => {}
+            }
+        }
+    }
+
+    // 悬停时间轴时的摄影表快捷键（Ctrl+C / Ctrl+V / Delete / Ctrl+A / Esc）
+    if timeline_hovered
+        && !ui.ctx().wants_keyboard_input()
+        && !app.tutorial.show_hub
+        && !app.tutorial.show_onboarding_modal
+    {
+        handle_dopesheet_shortcuts(app, ui, duration);
+    }
 
     if let Some((b, multi)) = clicked_bone {
         if multi {
@@ -719,20 +990,17 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     if let Some(tab) = open_target_tab {
         app.open_property_tab(tab);
     }
-    if let Some((target, del_t, tol)) = pending_del_target
+    if let Some((target, del_t)) = pending_del_target
         && let Some(ai) = app.document.instance.current_animation
     {
-        let has_hit = app
-            .document
-            .skeleton
-            .animations
-            .get(ai)
-            .is_some_and(|a| collect_target_times(a, target).iter().any(|&t| (t - del_t).abs() < tol));
-        if has_hit {
-            app.push_history_snapshot();
-            if let Some(anim) = app.document.skeleton.animations.get_mut(ai)
-                && delete_target_keys_near(anim, target, del_t, tol)
-            {
+        let del_list = vec![DopeKeyId::new(target, del_t)];
+        app.push_history_snapshot();
+        if let Some(anim) = app.document.skeleton.animations.get_mut(ai) {
+            let n = delete_selected_dope_keys(anim, &del_list);
+            if n > 0 {
+                app.document.dopesheet.selected_keys.retain(|k| {
+                    !(k.target == target && (k.time_ms - del_list[0].time_ms).abs() <= 7)
+                });
                 app.refresh_pose();
                 app.status_message = format!(
                     "{} ({:.2}s)",
@@ -754,16 +1022,443 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     }
 }
 
-fn handle_wheel_step(app: &mut SericApp, ui: &egui::Ui, response: &egui::Response, duration: f32) {
-    if response.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll.abs() > 2.0 {
-            let step = 1.0 / app.config.default_fps.max(1) as f32;
-            let delta = if scroll > 0.0 { -step } else { step };
-            let next_t = (app.document.instance.time + delta).clamp(0.0, duration);
-            app.seek_to_time(next_t);
+// 摄影表二排紧凑工具条（倍速、帧/秒切换、帧吸附、预览循环区间、多帧复制粘贴删除偏移、横向缩放）
+fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32) {
+    let lang = app.config.language;
+    let pal = theme::palette();
+    let fps = app.config.default_fps.max(1);
+    let sel_cnt = app.document.dopesheet.selected_keys.len();
+    let clip_cnt = app.document.dopesheet.clipboard.len();
+    let cur_t = app.document.instance.time;
+
+    egui::Frame::new()
+        .fill(pal.bg_panel)
+        .stroke(Stroke::new(1.0_f32, pal.border_dark))
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().button_padding = Vec2::new(5.0, 1.5);
+
+                // 播放倍速选择器
+                let spd = app.document.dopesheet.playback_speed;
+                egui::ComboBox::from_id_salt("timeline_playback_speed")
+                    .width(52.0)
+                    .selected_text(egui::RichText::new(format!("{spd:.2}x").replace(".00", "")).size(10.5))
+                    .show_ui(ui, |ui| {
+                        for v in [0.25_f32, 0.5, 1.0, 1.5, 2.0] {
+                            let lbl = format!("{v}x");
+                            if ui.selectable_label((spd - v).abs() < 1e-3, lbl).clicked() {
+                                app.document.dopesheet.playback_speed = v;
+                            }
+                        }
+                    });
+
+                // 帧号 / 秒标尺切换 + 整数帧吸附
+                if ui
+                    .selectable_label(
+                        app.document.dopesheet.show_frames,
+                        egui::RichText::new(if app.document.dopesheet.show_frames {
+                            format!("{fps}f")
+                        } else {
+                            lang.text("秒(s)", "Sec").to_string()
+                        })
+                        .size(10.5),
+                    )
+                    .on_hover_text(lang.text("切换标尺显示单位：秒 / 整数帧", "Toggle ruler units: Seconds / Frames"))
+                    .clicked()
+                {
+                    app.document.dopesheet.show_frames = !app.document.dopesheet.show_frames;
+                }
+                if ui
+                    .selectable_label(
+                        app.document.dopesheet.snap_frames,
+                        egui::RichText::new(lang.text("帧吸附", "Frame Snap")).size(10.5),
+                    )
+                    .on_hover_text(lang.text("拖动播放头与关键帧时对齐整数帧网格", "Snap playhead and dragged keys to integer frames"))
+                    .clicked()
+                {
+                    app.document.dopesheet.snap_frames = !app.document.dopesheet.snap_frames;
+                }
+
+                ui.separator();
+                // 局部预览循环区间 [In .. Out]
+                if ui
+                    .small_button("[")
+                    .on_hover_text(lang.text("设当前播放头为循环预览起点 (In)", "Set preview loop In point"))
+                    .clicked()
+                {
+                    let out_t = app
+                        .document
+                        .dopesheet
+                        .preview_range
+                        .map(|(_, b)| b)
+                        .unwrap_or(duration);
+                    let in_t = cur_t.clamp(0.0, (out_t - 0.02).max(0.0));
+                    app.document.dopesheet.preview_range = Some((in_t, out_t.max(in_t + 0.02)));
+                }
+                if ui
+                    .small_button("]")
+                    .on_hover_text(lang.text("设当前播放头为循环预览终点 (Out)", "Set preview loop Out point"))
+                    .clicked()
+                {
+                    let in_t = app
+                        .document
+                        .dopesheet
+                        .preview_range
+                        .map(|(a, _)| a)
+                        .unwrap_or(0.0);
+                    let out_t = cur_t.clamp((in_t + 0.02).min(duration), duration);
+                    app.document.dopesheet.preview_range = Some((in_t.min(out_t - 0.02).max(0.0), out_t));
+                }
+                if let Some((a, b)) = app.document.dopesheet.preview_range {
+                    ui.label(
+                        egui::RichText::new(format!("[{a:.2}..{b:.2}]"))
+                            .size(10.2)
+                            .color(Color32::from_rgb(96, 224, 178)),
+                    );
+                    if ui
+                        .small_button("×")
+                        .on_hover_text(lang.text("清除局部预览循环区间", "Clear preview loop range"))
+                        .clicked()
+                    {
+                        app.document.dopesheet.preview_range = None;
+                    }
+                }
+
+                ui.separator();
+                // 摄影表多帧批量操作
+                if sel_cnt > 0 {
+                    ui.label(
+                        egui::RichText::new(format!("{}{sel_cnt}", lang.text("选", "Sel ")))
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_rgb(108, 198, 255)),
+                    );
+                }
+                if ui
+                    .add_enabled(sel_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("复制帧", "Copy")).size(10.5)).small())
+                    .on_hover_text(lang.text("复制选中关键帧 (Ctrl+C)", "Copy selected keys (Ctrl+C)"))
+                    .clicked()
+                {
+                    dopesheet_copy(app);
+                }
+                if ui
+                    .add_enabled(clip_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("粘贴帧", "Paste")).size(10.5)).small())
+                    .on_hover_text(lang.text("粘贴关键帧到播放头处 (Ctrl+V)", "Paste keys at playhead (Ctrl+V)"))
+                    .clicked()
+                {
+                    dopesheet_paste(app, duration);
+                }
+                if ui
+                    .add_enabled(sel_cnt > 0, egui::Button::new(egui::RichText::new(lang.text("删帧", "Del")).size(10.5)).small())
+                    .on_hover_text(lang.text("删除选中关键帧 (Delete)", "Delete selected keys (Delete)"))
+                    .clicked()
+                {
+                    dopesheet_delete_selected(app);
+                }
+                // Spine 风格循环偏移（Offset）
+                let step_1f = 1.0 / fps as f32;
+                ui.menu_button(egui::RichText::new(lang.text("循环偏移 ▾", "Offset ▾")).size(10.5), |ui| {
+                    ui.label(
+                        egui::RichText::new(if sel_cnt > 0 {
+                            lang.text("作用于已选轨道（模时长循环）", "Affects selected tracks (wraps around)")
+                        } else {
+                            lang.text("作用于整段动画全部轨道", "Affects all tracks in animation")
+                        })
+                        .size(10.5)
+                        .color(pal.text_muted),
+                    );
+                    ui.separator();
+                    for (lbl, dt) in [
+                        (lang.text("左移 1 帧 (-1f)", "Shift -1 frame"), -step_1f),
+                        (lang.text("右移 1 帧 (+1f)", "Shift +1 frame"), step_1f),
+                        (lang.text("左移 3 帧 (-3f)", "Shift -3 frames"), -step_1f * 3.0),
+                        (lang.text("右移 3 帧 (+3f)", "Shift +3 frames"), step_1f * 3.0),
+                        (lang.text("左移 0.10s", "Shift -0.10s"), -0.10),
+                        (lang.text("右移 0.10s", "Shift +0.10s"), 0.10),
+                    ] {
+                        if ui.button(lbl).clicked() {
+                            dopesheet_offset_cycle(app, dt, duration);
+                            ui.close_menu();
+                        }
+                    }
+                });
+
+                // 右侧横向缩放控制
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let zoomed = (app.document.dopesheet.view_t_max - app.document.dopesheet.view_t_min)
+                        < duration - 1e-3;
+                    if ui
+                        .small_button("+")
+                        .on_hover_text(lang.text("放大时间轴局部细节（Ctrl+滚轮）", "Zoom in timeline (Ctrl+Wheel)"))
+                        .clicked()
+                    {
+                        app.document.dopesheet.zoom_around(cur_t, 0.72, duration);
+                    }
+                    if ui
+                        .selectable_label(zoomed, egui::RichText::new(lang.text("全览", "Fit")).size(10.5))
+                        .on_hover_text(lang.text("重置时间轴缩放显示完整时长", "Fit full animation duration"))
+                        .clicked()
+                    {
+                        app.document.dopesheet.fit_all(duration);
+                    }
+                    if ui
+                        .small_button("-")
+                        .on_hover_text(lang.text("缩小时间轴视野", "Zoom out timeline"))
+                        .clicked()
+                    {
+                        app.document.dopesheet.zoom_around(cur_t, 1.38, duration);
+                    }
+                });
+            });
+        });
+}
+
+fn snap_timeline_time(
+    app: &SericApp,
+    raw_t: f32,
+    active_bpm: f32,
+    beat_start: f32,
+    fps: u32,
+    duration: f32,
+) -> f32 {
+    if app.audio.beat_snap {
+        app.audio.snap_time(raw_t, active_bpm, beat_start).clamp(0.0, duration)
+    } else {
+        app.document.dopesheet.snap_frame_time(raw_t, fps, duration)
+    }
+}
+
+fn handle_timeline_wheel(
+    app: &mut SericApp,
+    ui: &egui::Ui,
+    response: &egui::Response,
+    track_left: f32,
+    track_w: f32,
+    duration: f32,
+    allow_step: bool,
+) {
+    if !response.hovered() {
+        return;
+    }
+    let (scroll_y, ctrl, hover_pos) = ui.input(|i| {
+        (
+            i.smooth_scroll_delta.y,
+            i.modifiers.ctrl || i.modifiers.command,
+            i.pointer.hover_pos(),
+        )
+    });
+    if scroll_y.abs() <= 1.0 {
+        return;
+    }
+    if ctrl {
+        let anchor_t = hover_pos
+            .map(|p| app.document.dopesheet.x_to_time(p.x, track_left, track_w, duration))
+            .unwrap_or(app.document.instance.time);
+        let factor = (1.0 - scroll_y * 0.0022).clamp(0.70, 1.40);
+        app.document.dopesheet.zoom_around(anchor_t, factor, duration);
+    } else if allow_step && scroll_y.abs() > 2.0 {
+        let step = 1.0 / app.config.default_fps.max(1) as f32;
+        let delta = if scroll_y > 0.0 { -step } else { step };
+        let next_t = (app.document.instance.time + delta).clamp(0.0, duration);
+        app.seek_to_time(next_t);
+    }
+}
+
+fn handle_dopesheet_shortcuts(app: &mut SericApp, ui: &egui::Ui, duration: f32) {
+    if !app.document.dopesheet.selected_keys.is_empty()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::C))
+    {
+        dopesheet_copy(app);
+    }
+    if !app.document.dopesheet.clipboard.is_empty()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::V))
+    {
+        dopesheet_paste(app, duration);
+    }
+    if !app.document.dopesheet.selected_keys.is_empty()
+        && ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+        })
+    {
+        dopesheet_delete_selected(app);
+    }
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+        && let Some(ai) = app.document.instance.current_animation
+        && let Some(anim) = app.document.skeleton.animations.get(ai)
+    {
+        app.document.dopesheet.selected_keys = collect_summary_times(anim)
+            .into_iter()
+            .map(|t| DopeKeyId::new(DopeKeyTarget::Summary, t))
+            .collect();
+    }
+    if !app.document.dopesheet.selected_keys.is_empty()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        app.document.dopesheet.selected_keys.clear();
+    }
+}
+
+fn dopesheet_copy(app: &mut SericApp) {
+    let Some(ai) = app.document.instance.current_animation else {
+        return;
+    };
+    let Some(anim) = app.document.skeleton.animations.get(ai) else {
+        return;
+    };
+    let entries = copy_selected_keys(anim, &app.document.dopesheet.selected_keys);
+    let count = entries.len();
+    app.document.dopesheet.clipboard = entries;
+    if count > 0 {
+        app.status_message = format!("已复制 {count} 条摄影表关键帧");
+    }
+}
+
+fn dopesheet_paste(app: &mut SericApp, duration: f32) {
+    let Some(ai) = app.document.instance.current_animation else {
+        return;
+    };
+    if app.document.dopesheet.clipboard.is_empty() {
+        return;
+    }
+    let clip = app.document.dopesheet.clipboard.clone();
+    let paste_t = app.document.instance.time;
+    app.push_history_snapshot();
+    if let Some(anim) = app.document.skeleton.animations.get_mut(ai) {
+        let pasted = paste_clipboard_keys(anim, &clip, paste_t, duration);
+        let n = pasted.len();
+        app.document.dopesheet.selected_keys = pasted;
+        app.refresh_pose();
+        app.status_message = format!("已在 {paste_t:.2}s 粘贴 {n} 个关键帧");
+    }
+}
+
+fn dopesheet_delete_selected(app: &mut SericApp) {
+    let Some(ai) = app.document.instance.current_animation else {
+        return;
+    };
+    if app.document.dopesheet.selected_keys.is_empty() {
+        return;
+    }
+    let keys = app.document.dopesheet.selected_keys.clone();
+    app.push_history_snapshot();
+    if let Some(anim) = app.document.skeleton.animations.get_mut(ai) {
+        let n = delete_selected_dope_keys(anim, &keys);
+        app.document.dopesheet.selected_keys.clear();
+        if n > 0 {
+            app.refresh_pose();
+            app.status_message = format!("已批量删除 {n} 条关键帧");
         }
     }
+}
+
+fn dopesheet_offset_cycle(app: &mut SericApp, delta_t: f32, duration: f32) {
+    let Some(ai) = app.document.instance.current_animation else {
+        return;
+    };
+    let sel = app.document.dopesheet.selected_keys.clone();
+    app.push_history_snapshot();
+    if let Some(anim) = app.document.skeleton.animations.get_mut(ai) {
+        let n = offset_cycle_tracks(anim, &sel, delta_t, duration);
+        app.document.dopesheet.selected_keys.clear();
+        if n > 0 {
+            app.refresh_pose();
+            app.status_message = format!("已循环偏移 {n} 条关键帧（{delta_t:+.3}s）");
+        }
+    }
+}
+
+fn collect_box_selected_keys(
+    app: &mut SericApp,
+    rows: &[DopeRow],
+    body_rect: Rect,
+    track_left: f32,
+    track_w: f32,
+    sel_rect: Rect,
+    additive: bool,
+) {
+    let Some(ai) = app.document.instance.current_animation else {
+        return;
+    };
+    let Some(anim) = app.document.skeleton.animations.get(ai) else {
+        return;
+    };
+    let mut picked = if additive {
+        app.document.dopesheet.selected_keys.clone()
+    } else {
+        Vec::new()
+    };
+    let summary_only = sel_rect.bottom() <= body_rect.top() + ROW_H + 2.0;
+    for (r, row) in rows.iter().enumerate() {
+        let y_mid = body_rect.top() + r as f32 * ROW_H + ROW_H * 0.5;
+        if y_mid < sel_rect.top() - 4.0 || y_mid > sel_rect.bottom() + 4.0 {
+            continue;
+        }
+        let Some(target) = row_to_key_target(row) else {
+            continue;
+        };
+        if target == DopeKeyTarget::Summary && !summary_only {
+            continue;
+        }
+        for t in collect_target_times(anim, target) {
+            let x = app.document.dopesheet.time_to_x(t, track_left, track_w);
+            if x >= sel_rect.left() - 4.0 && x <= sel_rect.right() + 4.0 {
+                let id = DopeKeyId::new(target, t);
+                if !picked.contains(&id) {
+                    picked.push(id);
+                }
+            }
+        }
+    }
+    app.document.dopesheet.selected_keys = picked;
+}
+
+// 计算适应当前缩放视野的整洁时间刻度步长（支持帧/秒两种显示单位）
+fn compute_ruler_ticks(dope: &DopesheetState, fps: u32, track_w: f32) -> Vec<(f32, String)> {
+    let t0 = dope.view_t_min;
+    let t1 = dope.view_t_max;
+    let span = (t1 - t0).max(1e-4);
+    let target_ticks = (track_w / 72.0).clamp(4.0, 18.0);
+    let mut out = Vec::new();
+    if dope.show_frames {
+        let f = fps.max(1) as f32;
+        let raw_step_f = (span * f) / target_ticks;
+        let step_f = [1.0_f32, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0]
+            .into_iter()
+            .find(|&s| s >= raw_step_f)
+            .unwrap_or(600.0);
+        let first = ((t0 * f) / step_f).floor() as i32;
+        let last = ((t1 * f) / step_f).ceil() as i32;
+        for idx in first..=last {
+            let fr = idx as f32 * step_f;
+            let t = fr / f;
+            if t >= t0 - 1e-4 && t <= t1 + 1e-4 {
+                out.push((t, format!("{}f", fr.round() as i32)));
+            }
+        }
+    } else {
+        let raw = span / target_ticks;
+        let exp = raw.log10().floor();
+        let mag = 10.0_f32.powf(exp);
+        let norm = raw / mag;
+        let step = mag * if norm < 1.5 { 1.0 } else if norm < 3.5 { 2.0 } else if norm < 7.5 { 5.0 } else { 10.0 };
+        let first = (t0 / step).floor() as i32;
+        let last = (t1 / step).ceil() as i32;
+        for idx in first..=last {
+            let t = idx as f32 * step;
+            if t >= t0 - 1e-4 && t <= t1 + 1e-4 {
+                let lbl = if step < 0.1 {
+                    format!("{t:.2}s")
+                } else {
+                    format!("{t:.1}s")
+                };
+                out.push((t, lbl));
+            }
+        }
+    }
+    out
 }
 
 fn paint_ruler_bar(
@@ -775,15 +1470,19 @@ fn paint_ruler_bar(
 ) {
     let lang = app.config.language;
     let pal = theme::palette();
+    let dope = &app.document.dopesheet;
+    let fps = app.config.default_fps.max(1);
+    let track_left = ruler_rect.left();
+    let track_w = ruler_rect.width().max(1.0);
     let painter = ui.painter_at(bar_rect);
     painter.rect_filled(
-        Rect::from_min_max(bar_rect.min, Pos2::new(ruler_rect.left(), bar_rect.bottom())),
+        Rect::from_min_max(bar_rect.min, Pos2::new(track_left, bar_rect.bottom())),
         0.0,
         pal.bg_panel,
     );
     painter.rect_filled(ruler_rect, 0.0, pal.bg_header);
     painter.line_segment(
-        [Pos2::new(ruler_rect.left(), bar_rect.top()), Pos2::new(ruler_rect.left(), bar_rect.bottom())],
+        [Pos2::new(track_left, bar_rect.top()), Pos2::new(track_left, bar_rect.bottom())],
         Stroke::new(1.0_f32, pal.border_dark),
     );
     painter.line_segment(
@@ -812,19 +1511,35 @@ fn paint_ruler_bar(
         theme::palette().accent_warm,
     );
 
-    let ticks = 10;
-    for i in 0..=ticks {
-        let frac = i as f32 / ticks as f32;
-        let x = ruler_rect.left() + frac * ruler_rect.width();
-        painter.line_segment(
+    let ruler_painter = ui.painter_at(ruler_rect);
+
+    // 局部预览循环区间高亮带
+    if let Some((in_t, out_t)) = dope.preview_range {
+        let x0 = dope.time_to_x(in_t, track_left, track_w).clamp(ruler_rect.left(), ruler_rect.right());
+        let x1 = dope.time_to_x(out_t, track_left, track_w).clamp(ruler_rect.left(), ruler_rect.right());
+        if x1 > x0 + 1.0 {
+            let band = Rect::from_min_max(Pos2::new(x0, ruler_rect.top()), Pos2::new(x1, ruler_rect.bottom()));
+            ruler_painter.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(72, 212, 166, 38));
+            let edge_col = Color32::from_rgb(88, 226, 178);
+            ruler_painter.line_segment([Pos2::new(x0, ruler_rect.top()), Pos2::new(x0, ruler_rect.bottom())], Stroke::new(2.0_f32, edge_col));
+            ruler_painter.line_segment([Pos2::new(x1, ruler_rect.top()), Pos2::new(x1, ruler_rect.bottom())], Stroke::new(2.0_f32, edge_col));
+        }
+    }
+
+    for (t, label) in compute_ruler_ticks(dope, fps, track_w) {
+        let x = dope.time_to_x(t, track_left, track_w);
+        if x < ruler_rect.left() - 2.0 || x > ruler_rect.right() + 2.0 {
+            continue;
+        }
+        ruler_painter.line_segment(
             [Pos2::new(x, ruler_rect.bottom() - 6.0), Pos2::new(x, ruler_rect.bottom())],
             Stroke::new(1.0_f32, theme::palette().border_subtle),
         );
-        painter.text(
-            Pos2::new(x + 3.0, ruler_rect.top() + 4.0),
+        ruler_painter.text(
+            Pos2::new(x + 3.0, ruler_rect.top() + 3.0),
             egui::Align2::LEFT_TOP,
-            format!("{:.1}s", frac * duration),
-            egui::FontId::proportional(10.5),
+            label,
+            egui::FontId::proportional(10.2),
             theme::palette().text_muted,
         );
     }
@@ -834,11 +1549,13 @@ fn paint_ruler_bar(
         && let Some(anim) = app.document.skeleton.animations.get(anim_idx)
     {
         for ev in &anim.events {
-            let frac = (ev.time / duration).clamp(0.0, 1.0);
-            let x = ruler_rect.left() + frac * ruler_rect.width();
+            let x = dope.time_to_x(ev.time, track_left, track_w);
+            if x < ruler_rect.left() - 8.0 || x > ruler_rect.right() + 8.0 {
+                continue;
+            }
             let flag_rect = Rect::from_min_size(Pos2::new(x - 5.0, ruler_rect.top() + 3.0), Vec2::splat(14.0));
-            icons::paint_icon(&painter, flag_rect, Icon::EventFlag, theme::palette().accent_warm);
-            painter.text(
+            icons::paint_icon(&ruler_painter, flag_rect, Icon::EventFlag, theme::palette().accent_warm);
+            ruler_painter.text(
                 Pos2::new(x + 9.0, ruler_rect.top() + 4.0),
                 egui::Align2::LEFT_TOP,
                 &ev.name,
@@ -848,21 +1565,46 @@ fn paint_ruler_bar(
         }
     }
 
+    // 多选关键帧时间括号与左右边缘缩放柄（类似 Spine 摄影表框选缩放）
+    if let Some((t0, t1)) = dope.selected_time_span() {
+        let x0 = dope.time_to_x(t0, track_left, track_w);
+        let x1 = dope.time_to_x(t1, track_left, track_w);
+        let bar_y = ruler_rect.bottom() - 4.0;
+        let col = Color32::from_rgb(108, 206, 255);
+        ruler_painter.rect_filled(
+            Rect::from_min_max(Pos2::new(x0, bar_y - 2.0), Pos2::new(x1, ruler_rect.bottom())),
+            CornerRadius::same(1),
+            Color32::from_rgba_unmultiplied(108, 206, 255, 92),
+        );
+        ruler_painter.line_segment([Pos2::new(x0, bar_y), Pos2::new(x1, bar_y)], Stroke::new(2.0_f32, col));
+        for hx in [x0, x1] {
+            let handle = Rect::from_center_size(Pos2::new(hx, bar_y), Vec2::new(7.0, 9.0));
+            ruler_painter.rect_filled(handle, CornerRadius::same(2), col);
+            ruler_painter.rect_stroke(handle, CornerRadius::same(2), Stroke::new(1.0_f32, pal.border_dark), egui::StrokeKind::Inside);
+        }
+    }
+
     // 蓝色胶囊播放头
-    let head_frac = (app.document.instance.time / duration).clamp(0.0, 1.0);
-    let head_x = ruler_rect.left() + head_frac * ruler_rect.width();
-    let badge = Rect::from_center_size(
-        Pos2::new(head_x, ruler_rect.center().y),
-        Vec2::new(42.0, 17.0),
-    );
-    painter.rect_filled(badge, CornerRadius::same(3), theme::palette().accent_primary);
-    painter.text(
-        badge.center(),
-        egui::Align2::CENTER_CENTER,
-        format!("{:.2}", app.document.instance.time),
-        egui::FontId::proportional(10.5),
-        Color32::WHITE,
-    );
+    let head_x = dope.time_to_x(app.document.instance.time.clamp(0.0, duration), track_left, track_w);
+    if head_x >= ruler_rect.left() - 22.0 && head_x <= ruler_rect.right() + 22.0 {
+        let badge_txt = if dope.show_frames {
+            format!("{}f", (app.document.instance.time * fps as f32).round() as i32)
+        } else {
+            format!("{:.2}", app.document.instance.time)
+        };
+        let badge = Rect::from_center_size(
+            Pos2::new(head_x, ruler_rect.center().y),
+            Vec2::new(42.0, 17.0),
+        );
+        ruler_painter.rect_filled(badge, CornerRadius::same(3), theme::palette().accent_primary);
+        ruler_painter.text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            badge_txt,
+            egui::FontId::proportional(10.5),
+            Color32::WHITE,
+        );
+    }
 }
 
 fn paint_dopesheet_body(
@@ -875,6 +1617,8 @@ fn paint_dopesheet_body(
     rows: &[DopeRow],
 ) {
     let lang = app.config.language;
+    let dope = &app.document.dopesheet;
+    let fps = app.config.default_fps.max(1);
     let painter = ui.painter_at(body_rect);
     let anim = app
         .document.instance
@@ -893,15 +1637,30 @@ fn paint_dopesheet_body(
         Stroke::new(1.0_f32, pal.border_dark),
     );
 
-    // 纵向时间刻度参考线
-    let ticks = 10;
-    for i in 0..=ticks {
-        let frac = i as f32 / ticks as f32;
-        let x = track_left + frac * track_w;
+    // 纵向时间刻度参考线（与缩放后的标尺严格对齐）
+    for (t, _) in compute_ruler_ticks(dope, fps, track_w) {
+        let x = dope.time_to_x(t, track_left, track_w);
+        if x < track_left || x > track_left + track_w {
+            continue;
+        }
         painter.line_segment(
             [Pos2::new(x, body_rect.top()), Pos2::new(x, body_rect.bottom())],
             Stroke::new(1.0_f32, pal.border_subtle),
         );
+    }
+
+    // 预览循环区间边界竖线
+    if let Some((in_t, out_t)) = dope.preview_range {
+        let col = Color32::from_rgba_unmultiplied(88, 226, 178, 95);
+        for edge_t in [in_t, out_t] {
+            let x = dope.time_to_x(edge_t, track_left, track_w);
+            if x >= track_left && x <= track_left + track_w {
+                painter.line_segment(
+                    [Pos2::new(x, body_rect.top()), Pos2::new(x, body_rect.bottom())],
+                    Stroke::new(1.2_f32, col),
+                );
+            }
+        }
     }
 
     // BPM 节拍参考线（存在音频轨道且开启节拍线时叠加显示）
@@ -919,17 +1678,19 @@ fn paint_dopesheet_body(
         let mut idx = 0usize;
         let mut t = track.start_time.rem_euclid(beat_sec);
         while t <= duration + 1e-4 && idx < 400 {
-            let x = track_left + (t / duration).clamp(0.0, 1.0) * track_w;
-            let strong = idx.is_multiple_of(4);
-            let col = if strong {
-                Color32::from_rgba_unmultiplied(112, 224, 178, 86)
-            } else {
-                Color32::from_rgba_unmultiplied(112, 224, 178, 36)
-            };
-            painter.line_segment(
-                [Pos2::new(x, body_rect.top()), Pos2::new(x, body_rect.bottom())],
-                Stroke::new(if strong { 1.2_f32 } else { 0.8_f32 }, col),
-            );
+            let x = dope.time_to_x(t, track_left, track_w);
+            if x >= track_left && x <= track_left + track_w {
+                let strong = idx.is_multiple_of(4);
+                let col = if strong {
+                    Color32::from_rgba_unmultiplied(112, 224, 178, 86)
+                } else {
+                    Color32::from_rgba_unmultiplied(112, 224, 178, 36)
+                };
+                painter.line_segment(
+                    [Pos2::new(x, body_rect.top()), Pos2::new(x, body_rect.bottom())],
+                    Stroke::new(if strong { 1.2_f32 } else { 0.8_f32 }, col),
+                );
+            }
             t += beat_sec;
             idx += 1;
         }
@@ -975,13 +1736,15 @@ fn paint_dopesheet_body(
                     pal.text_primary,
                 );
                 if let Some(a) = anim {
-                    draw_summary_keys_bucketed(
+                    let times = collect_summary_times(a);
+                    draw_row_keys(
                         &painter,
-                        a,
+                        DopeKeyTarget::Summary,
+                        &times,
                         track_left,
                         track_w,
                         y_mid,
-                        duration,
+                        dope,
                         app.document.instance.time,
                         theme::palette().text_primary,
                     );
@@ -1023,8 +1786,9 @@ fn paint_dopesheet_body(
                     if *is_primary { Color32::WHITE } else { theme::palette().text_primary },
                 );
                 if let Some(a) = anim {
-                    let times = collect_bone_all_times(a, *bone_idx);
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, theme::KEY_YELLOW);
+                    let target = DopeKeyTarget::BoneHeader { bone_idx: *bone_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, theme::KEY_YELLOW);
                 }
             }
             DopeRow::BoneChannel { bone_idx, channel, label, dot_col } => {
@@ -1049,124 +1813,80 @@ fn paint_dopesheet_body(
                     if dirty_ch { theme::AUTO_KEY_RED } else { theme::palette().text_muted },
                 );
                 if let Some(a) = anim
-                    && let Some(track) = a.bone_tracks.iter().find(|t| t.bone_index == *bone_idx)
+                    && let Some(target) = row_to_key_target(row)
                 {
-                    let times: Vec<f32> = if channel.translate {
-                        track.translate.iter().map(|k| k.time).collect()
-                    } else if channel.rotate {
-                        track.rotate.iter().map(|k| k.time).collect()
-                    } else if channel.scale {
-                        track.scale.iter().map(|k| k.time).collect()
-                    } else {
-                        track.shear.iter().map(|k| k.time).collect()
-                    };
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, theme::KEY_YELLOW);
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, theme::KEY_YELLOW);
                 }
             }
             DopeRow::IkTrack { constraint_idx, label } => {
                 let col = Color32::from_rgb(76, 224, 198);
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(
-                    Pos2::new(body_rect.left() + 18.0, y_mid),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(10.5),
-                    col,
-                );
-                if let Some(a) = anim
-                    && let Some(track) = a.ik_tracks.iter().find(|t| t.constraint_index == *constraint_idx)
-                {
-                    let times: Vec<f32> = track.keys.iter().map(|k| k.time).collect();
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::IkTrack { constraint_idx: *constraint_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::TransformTrack { constraint_idx, label } => {
                 let col = theme::palette().accent_warm;
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(
-                    Pos2::new(body_rect.left() + 18.0, y_mid),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(10.5),
-                    col,
-                );
-                if let Some(a) = anim
-                    && let Some(track) = a.transform_tracks.iter().find(|t| t.constraint_index == *constraint_idx)
-                {
-                    let times: Vec<f32> = track.keys.iter().map(|k| k.time).collect();
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::TransformTrack { constraint_idx: *constraint_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::PathTrack { constraint_idx, label } => {
                 let col = Color32::from_rgb(196, 152, 255);
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(
-                    Pos2::new(body_rect.left() + 18.0, y_mid),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(10.5),
-                    col,
-                );
-                if let Some(a) = anim
-                    && let Some(track) = a.path_tracks.iter().find(|t| t.constraint_index == *constraint_idx)
-                {
-                    let mut times: Vec<f32> = track.position.iter().map(|k| k.time).collect();
-                    times.extend(track.spacing.iter().map(|k| k.time));
-                    times.extend(track.mix.iter().map(|k| k.time));
-                    dedup_times(&mut times);
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::PathTrack { constraint_idx: *constraint_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::PhysicsTrack { constraint_idx, label } => {
                 let col = Color32::from_rgb(106, 178, 255);
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                painter.text(
-                    Pos2::new(body_rect.left() + 18.0, y_mid),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(10.5),
-                    col,
-                );
-                if let Some(a) = anim
-                    && let Some(track) = a.physics_tracks.iter().find(|t| t.constraint_index == *constraint_idx)
-                {
-                    let times: Vec<f32> = track.keys.iter().map(|k| k.time).collect();
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::PhysicsTrack { constraint_idx: *constraint_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::SlotColor { slot_idx, label } => {
                 let col = Color32::from_rgb(245, 162, 112);
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
                 painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim
-                    && let Some(tr) = a.slot_tracks.iter().find(|t| t.slot_index == *slot_idx)
-                {
-                    let mut times: Vec<f32> = tr.color.iter().map(|k| k.time).collect();
-                    times.extend(tr.dark_color.iter().map(|k| k.time));
-                    dedup_times(&mut times);
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::SlotColor { slot_idx: *slot_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::SlotVisible { slot_idx, label } => {
                 let col = Color32::from_rgb(138, 210, 152);
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
                 painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim
-                    && let Some(tr) = a.slot_tracks.iter().find(|t| t.slot_index == *slot_idx)
-                {
-                    let times: Vec<f32> = tr.visible.iter().map(|k| k.time).collect();
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::SlotVisible { slot_idx: *slot_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::SlotAttachment { slot_idx, label } => {
                 let col = Color32::from_rgb(236, 198, 96);
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
                 painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim
-                    && let Some(tr) = a.slot_tracks.iter().find(|t| t.slot_index == *slot_idx)
-                {
-                    let times: Vec<f32> = tr.attachment.iter().map(|k| k.time).collect();
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                if let Some(a) = anim {
+                    let target = DopeKeyTarget::SlotAttachment { slot_idx: *slot_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::DeformTrack { slot_idx, label } => {
@@ -1174,14 +1894,9 @@ fn paint_dopesheet_body(
                 painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
                 painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
                 if let Some(a) = anim {
-                    let mut times: Vec<f32> = a
-                        .deform_tracks
-                        .iter()
-                        .filter(|t| t.slot_index == *slot_idx)
-                        .flat_map(|t| t.keys.iter().map(|k| k.time))
-                        .collect();
-                    dedup_times(&mut times);
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                    let target = DopeKeyTarget::DeformTrack { slot_idx: *slot_idx };
+                    let times = collect_target_times(a, target);
+                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::DrawOrder => {
@@ -1195,8 +1910,8 @@ fn paint_dopesheet_body(
                     col,
                 );
                 if let Some(a) = anim {
-                    let times: Vec<f32> = a.draw_order.iter().map(|k| k.time).collect();
-                    draw_row_keys(&painter, &times, track_left, track_w, y_mid, duration, app.document.instance.time, col);
+                    let times = collect_target_times(a, DopeKeyTarget::DrawOrder);
+                    draw_row_keys(&painter, DopeKeyTarget::DrawOrder, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
                 }
             }
             DopeRow::AudioTrack { track_idx, label } => {
@@ -1214,8 +1929,8 @@ fn paint_dopesheet_body(
                         col,
                     );
                     if let Some(wav) = app.audio.waveforms.get(&tr.path) {
-                        let start_x = track_left + (tr.start_time / duration) * track_w;
-                        let end_x = track_left + ((tr.start_time + wav.duration_sec) / duration) * track_w;
+                        let start_x = dope.time_to_x(tr.start_time, track_left, track_w);
+                        let end_x = dope.time_to_x(tr.start_time + wav.duration_sec, track_left, track_w);
                         let clip_l = start_x.max(track_left);
                         let clip_r = end_x.min(track_left + track_w);
                         if clip_r > clip_l + 2.0 {
@@ -1243,12 +1958,13 @@ fn paint_dopesheet_body(
     }
 
     // 贯穿摄影表的垂直蓝色播放头线
-    let head_frac = (app.document.instance.time / duration).clamp(0.0, 1.0);
-    let head_x = track_left + head_frac * track_w;
-    painter.line_segment(
-        [Pos2::new(head_x, body_rect.top()), Pos2::new(head_x, body_rect.bottom())],
-        Stroke::new(2.0_f32, theme::palette().accent_primary),
-    );
+    let head_x = dope.time_to_x(app.document.instance.time.clamp(0.0, duration), track_left, track_w);
+    if head_x >= track_left && head_x <= track_left + track_w {
+        painter.line_segment(
+            [Pos2::new(head_x, body_rect.top()), Pos2::new(head_x, body_rect.bottom())],
+            Stroke::new(2.0_f32, theme::palette().accent_primary),
+        );
+    }
 }
 
 // 按当前范围组装多骨骼与全约束摄影表行列表（O(N) 位表去重 + 预建角色表）
@@ -1522,157 +2238,59 @@ fn channel_intersects(a: KeyChannels, b: KeyChannels) -> bool {
         || (a.shear && b.shear)
 }
 
-// 屏幕像素分桶去重绘制总览关键帧（零排序、O(总帧数)，避免 700 骨叠加绘制数千个重影菱形）
-#[allow(clippy::too_many_arguments)]
-fn draw_summary_keys_bucketed(
-    painter: &egui::Painter,
-    anim: &seric_core::Animation,
-    track_left: f32,
-    track_w: f32,
-    y_mid: f32,
-    duration: f32,
-    now: f32,
-    base_col: Color32,
-) {
-    let bucket_count = ((track_w / 3.0).ceil() as usize).clamp(32, 1024);
-    let mut buckets = vec![0u8; bucket_count];
-    let inv_dur = 1.0 / duration.max(1e-4);
-    let max_b = bucket_count - 1;
-
-    let mut mark = |t: f32| {
-        let frac = (t * inv_dur).clamp(0.0, 1.0);
-        let bi = ((frac * max_b as f32).round() as usize).min(max_b);
-        let flag = if (t - now).abs() < 0.025 { 2 } else { 1 };
-        if flag > buckets[bi] {
-            buckets[bi] = flag;
-        }
-    };
-
-    for tr in &anim.bone_tracks {
-        for k in &tr.translate { mark(k.time); }
-        for k in &tr.rotate { mark(k.time); }
-        for k in &tr.scale { mark(k.time); }
-        for k in &tr.shear { mark(k.time); }
-    }
-    for tr in &anim.ik_tracks {
-        for k in &tr.keys { mark(k.time); }
-    }
-    for tr in &anim.transform_tracks {
-        for k in &tr.keys { mark(k.time); }
-    }
-    for tr in &anim.path_tracks {
-        for k in &tr.position { mark(k.time); }
-        for k in &tr.spacing { mark(k.time); }
-        for k in &tr.mix { mark(k.time); }
-    }
-    for tr in &anim.physics_tracks {
-        for k in &tr.keys { mark(k.time); }
-    }
-    for tr in &anim.slot_tracks {
-        for k in &tr.color { mark(k.time); }
-        for k in &tr.dark_color { mark(k.time); }
-        for k in &tr.visible { mark(k.time); }
-        for k in &tr.attachment { mark(k.time); }
-    }
-    for tr in &anim.deform_tracks {
-        for k in &tr.keys { mark(k.time); }
-    }
-    for k in &anim.draw_order {
-        mark(k.time);
-    }
-
-    for (bi, &flag) in buckets.iter().enumerate() {
-        if flag == 0 {
-            continue;
-        }
-        let frac = bi as f32 / max_b as f32;
-        let x = track_left + frac * track_w;
-        let near = flag == 2;
-        let fill = if near { theme::palette().accent_warm } else { base_col };
-        shared_widgets::draw_diamond(
-            painter,
-            Pos2::new(x, y_mid),
-            if near { 5.0 } else { 4.1 },
-            fill,
-            Stroke::new(1.0_f32, theme::palette().border_dark),
-        );
-    }
-}
-
-fn collect_bone_all_times(anim: &seric_core::Animation, bone_idx: usize) -> Vec<f32> {
-    let mut times = Vec::new();
-    if let Some(tr) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) {
-        times.extend(tr.translate.iter().map(|k| k.time));
-        times.extend(tr.rotate.iter().map(|k| k.time));
-        times.extend(tr.scale.iter().map(|k| k.time));
-        times.extend(tr.shear.iter().map(|k| k.time));
-    }
-    dedup_times(&mut times);
-    times
-}
-
-fn dedup_times(times: &mut Vec<f32>) {
-    times.sort_by(|a, b| a.total_cmp(b));
-    let mut out = Vec::with_capacity(times.len());
-    for t in times.drain(..) {
-        if out.last().is_none_or(|prev: &f32| (t - *prev).abs() > 0.005) {
-            out.push(t);
-        }
-    }
-    *times = out;
-}
-
+// 按视口缩放映射绘制单行关键帧菱形，并高亮选中与当前帧
 #[allow(clippy::too_many_arguments)]
 fn draw_row_keys(
     painter: &egui::Painter,
+    target: DopeKeyTarget,
     times: &[f32],
     track_left: f32,
     track_w: f32,
     y_mid: f32,
-    duration: f32,
+    dope: &DopesheetState,
     now: f32,
     base_col: Color32,
 ) {
-    let border = Stroke::new(1.0_f32, theme::palette().border_dark);
+    let border_default = Stroke::new(1.0_f32, theme::palette().border_dark);
+    let border_selected = Stroke::new(1.3_f32, Color32::WHITE);
+    let selected_fill = Color32::from_rgb(98, 206, 255);
+    let right_limit = track_left + track_w + 6.0;
+    let left_limit = track_left - 6.0;
+
     for &t in times {
-        let frac = (t / duration).clamp(0.0, 1.0);
-        let x = track_left + frac * track_w;
+        let x = dope.time_to_x(t, track_left, track_w);
+        if x < left_limit || x > right_limit {
+            continue;
+        }
+        let selected = dope.is_key_selected(target, t);
         let near = (t - now).abs() < 0.025;
-        let fill = if near { theme::palette().accent_warm } else { base_col };
-        shared_widgets::draw_diamond(painter, Pos2::new(x, y_mid), if near { 5.0 } else { 4.1 }, fill, border);
+        let (radius, fill, border) = if selected {
+            (5.3, selected_fill, border_selected)
+        } else if near {
+            (5.0, theme::palette().accent_warm, border_default)
+        } else {
+            (4.1, base_col, border_default)
+        };
+        shared_widgets::draw_diamond(painter, Pos2::new(x, y_mid), radius, fill, border);
     }
 }
 
-// 摄影表可重定时/删除的轨道目标
-#[derive(Clone, Copy)]
-enum DopeKeyTarget {
-    BoneHeader { bone_idx: usize },
-    BoneChannel { bone_idx: usize, channel: KeyChannels },
-    IkTrack { constraint_idx: usize },
-    TransformTrack { constraint_idx: usize },
-    PathTrack { constraint_idx: usize },
-    PhysicsTrack { constraint_idx: usize },
-    SlotColor { slot_idx: usize },
-    SlotVisible { slot_idx: usize },
-    SlotAttachment { slot_idx: usize },
-    DeformTrack { slot_idx: usize },
-    DrawOrder,
-}
-
-// 摄影表左键水平拖拽关键帧的临时状态
-#[derive(Clone, Copy)]
-struct DopeKeyDrag {
-    anim_idx: usize,
-    target: DopeKeyTarget,
-    current_time: f32,
-    moved: bool,
-}
-
+// 将摄影表行转换为可选择与编辑的轨道目标
 fn row_to_key_target(row: &DopeRow) -> Option<DopeKeyTarget> {
     match *row {
+        DopeRow::Summary => Some(DopeKeyTarget::Summary),
         DopeRow::BoneHeader { bone_idx, .. } => Some(DopeKeyTarget::BoneHeader { bone_idx }),
         DopeRow::BoneChannel { bone_idx, channel, .. } => {
-            Some(DopeKeyTarget::BoneChannel { bone_idx, channel })
+            let kind = if channel.translate {
+                BoneChannelKind::Translate
+            } else if channel.rotate {
+                BoneChannelKind::Rotate
+            } else if channel.scale {
+                BoneChannelKind::Scale
+            } else {
+                BoneChannelKind::Shear
+            };
+            Some(DopeKeyTarget::BoneChannel { bone_idx, channel: kind })
         }
         DopeRow::IkTrack { constraint_idx, .. } => Some(DopeKeyTarget::IkTrack { constraint_idx }),
         DopeRow::TransformTrack { constraint_idx, .. } => {
@@ -1687,318 +2305,26 @@ fn row_to_key_target(row: &DopeRow) -> Option<DopeKeyTarget> {
         DopeRow::SlotAttachment { slot_idx, .. } => Some(DopeKeyTarget::SlotAttachment { slot_idx }),
         DopeRow::DeformTrack { slot_idx, .. } => Some(DopeKeyTarget::DeformTrack { slot_idx }),
         DopeRow::DrawOrder => Some(DopeKeyTarget::DrawOrder),
-        DopeRow::Summary | DopeRow::AudioTrack { .. } => None,
+        DopeRow::AudioTrack { .. } => None,
     }
 }
 
-// 收集指定轨道目标的全部关键帧时间点
-fn collect_target_times(anim: &seric_core::Animation, target: DopeKeyTarget) -> Vec<f32> {
-    match target {
-        DopeKeyTarget::BoneHeader { bone_idx } => collect_bone_all_times(anim, bone_idx),
-        DopeKeyTarget::BoneChannel { bone_idx, channel } => {
-            let Some(tr) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) else {
-                return Vec::new();
-            };
-            if channel.translate {
-                tr.translate.iter().map(|k| k.time).collect()
-            } else if channel.rotate {
-                tr.rotate.iter().map(|k| k.time).collect()
-            } else if channel.scale {
-                tr.scale.iter().map(|k| k.time).collect()
-            } else {
-                tr.shear.iter().map(|k| k.time).collect()
-            }
-        }
-        DopeKeyTarget::IkTrack { constraint_idx } => anim
-            .ik_tracks
-            .iter()
-            .find(|t| t.constraint_index == constraint_idx)
-            .map(|t| t.keys.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::TransformTrack { constraint_idx } => anim
-            .transform_tracks
-            .iter()
-            .find(|t| t.constraint_index == constraint_idx)
-            .map(|t| t.keys.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::PathTrack { constraint_idx } => {
-            let mut times = Vec::new();
-            if let Some(tr) = anim.path_tracks.iter().find(|t| t.constraint_index == constraint_idx) {
-                times.extend(tr.position.iter().map(|k| k.time));
-                times.extend(tr.spacing.iter().map(|k| k.time));
-                times.extend(tr.mix.iter().map(|k| k.time));
-                dedup_times(&mut times);
-            }
-            times
-        }
-        DopeKeyTarget::PhysicsTrack { constraint_idx } => anim
-            .physics_tracks
-            .iter()
-            .find(|t| t.constraint_index == constraint_idx)
-            .map(|t| t.keys.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::SlotColor { slot_idx } => {
-            let mut times = Vec::new();
-            if let Some(tr) = anim.slot_tracks.iter().find(|t| t.slot_index == slot_idx) {
-                times.extend(tr.color.iter().map(|k| k.time));
-                times.extend(tr.dark_color.iter().map(|k| k.time));
-                dedup_times(&mut times);
-            }
-            times
-        }
-        DopeKeyTarget::SlotVisible { slot_idx } => anim
-            .slot_tracks
-            .iter()
-            .find(|t| t.slot_index == slot_idx)
-            .map(|t| t.visible.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::SlotAttachment { slot_idx } => anim
-            .slot_tracks
-            .iter()
-            .find(|t| t.slot_index == slot_idx)
-            .map(|t| t.attachment.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::DeformTrack { slot_idx } => {
-            let mut times: Vec<f32> = anim
-                .deform_tracks
-                .iter()
-                .filter(|t| t.slot_index == slot_idx)
-                .flat_map(|t| t.keys.iter().map(|k| k.time))
-                .collect();
-            dedup_times(&mut times);
-            times
-        }
-        DopeKeyTarget::DrawOrder => anim.draw_order.iter().map(|k| k.time).collect(),
-    }
-}
-
-// 在屏幕 X 坐标 ±6.5px 容差内拾取目标轨道上最近的关键帧时间
+// 在屏幕 X 坐标 ±8.5px 容差内拾取目标轨道上最近的关键帧时间
 fn find_hit_key_time(
     anim: &seric_core::Animation,
     target: DopeKeyTarget,
-    click_x: f32,
+    cursor_x: f32,
     track_left: f32,
     track_w: f32,
-    duration: f32,
+    dope: &DopesheetState,
 ) -> Option<f32> {
-    let inv_dur = 1.0 / duration.max(1e-4);
     collect_target_times(anim, target)
         .into_iter()
         .filter_map(|t| {
-            let x = track_left + (t * inv_dur).clamp(0.0, 1.0) * track_w;
-            let dist = (x - click_x).abs();
-            (dist <= 6.5).then_some((t, dist))
+            let x = dope.time_to_x(t, track_left, track_w);
+            let dist = (x - cursor_x).abs();
+            (dist <= 8.5).then_some((t, dist))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(t, _)| t)
-}
-
-fn retime_nearest_key<T, F, S>(keys: &mut [T], old_t: f32, new_t: f32, get_t: F, set_t: S) -> bool
-where
-    F: Fn(&T) -> f32,
-    S: Fn(&mut T, f32),
-{
-    let best = keys
-        .iter()
-        .enumerate()
-        .filter_map(|(i, k)| {
-            let d = (get_t(k) - old_t).abs();
-            (d < 0.008).then_some((i, d))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i);
-    if let Some(i) = best {
-        set_t(&mut keys[i], new_t);
-        keys.sort_by(|a, b| get_t(a).total_cmp(&get_t(b)));
-        true
-    } else {
-        false
-    }
-}
-
-// 将目标轨道在 old_t 处的关键帧移动到 new_t 并保持时间升序
-fn retime_target_key(
-    anim: &mut seric_core::Animation,
-    target: DopeKeyTarget,
-    old_t: f32,
-    new_t: f32,
-) -> bool {
-    match target {
-        DopeKeyTarget::BoneHeader { bone_idx } => {
-            let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
-                return false;
-            };
-            let mut m = false;
-            m |= retime_nearest_key(&mut tr.translate, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m |= retime_nearest_key(&mut tr.rotate, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m |= retime_nearest_key(&mut tr.scale, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m |= retime_nearest_key(&mut tr.shear, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m
-        }
-        DopeKeyTarget::BoneChannel { bone_idx, channel } => {
-            let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
-                return false;
-            };
-            if channel.translate {
-                retime_nearest_key(&mut tr.translate, old_t, new_t, |k| k.time, |k, t| k.time = t)
-            } else if channel.rotate {
-                retime_nearest_key(&mut tr.rotate, old_t, new_t, |k| k.time, |k, t| k.time = t)
-            } else if channel.scale {
-                retime_nearest_key(&mut tr.scale, old_t, new_t, |k| k.time, |k, t| k.time = t)
-            } else {
-                retime_nearest_key(&mut tr.shear, old_t, new_t, |k| k.time, |k, t| k.time = t)
-            }
-        }
-        DopeKeyTarget::IkTrack { constraint_idx } => anim
-            .ik_tracks
-            .iter_mut()
-            .find(|t| t.constraint_index == constraint_idx)
-            .is_some_and(|tr| retime_nearest_key(&mut tr.keys, old_t, new_t, |k| k.time, |k, t| k.time = t)),
-        DopeKeyTarget::TransformTrack { constraint_idx } => anim
-            .transform_tracks
-            .iter_mut()
-            .find(|t| t.constraint_index == constraint_idx)
-            .is_some_and(|tr| retime_nearest_key(&mut tr.keys, old_t, new_t, |k| k.time, |k, t| k.time = t)),
-        DopeKeyTarget::PathTrack { constraint_idx } => {
-            let Some(tr) = anim.path_tracks.iter_mut().find(|t| t.constraint_index == constraint_idx) else {
-                return false;
-            };
-            let mut m = false;
-            m |= retime_nearest_key(&mut tr.position, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m |= retime_nearest_key(&mut tr.spacing, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m |= retime_nearest_key(&mut tr.mix, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m
-        }
-        DopeKeyTarget::PhysicsTrack { constraint_idx } => anim
-            .physics_tracks
-            .iter_mut()
-            .find(|t| t.constraint_index == constraint_idx)
-            .is_some_and(|tr| retime_nearest_key(&mut tr.keys, old_t, new_t, |k| k.time, |k, t| k.time = t)),
-        DopeKeyTarget::SlotColor { slot_idx } => {
-            let Some(tr) = anim.slot_tracks.iter_mut().find(|t| t.slot_index == slot_idx) else {
-                return false;
-            };
-            let mut m = false;
-            m |= retime_nearest_key(&mut tr.color, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m |= retime_nearest_key(&mut tr.dark_color, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            m
-        }
-        DopeKeyTarget::SlotVisible { slot_idx } => anim
-            .slot_tracks
-            .iter_mut()
-            .find(|t| t.slot_index == slot_idx)
-            .is_some_and(|tr| retime_nearest_key(&mut tr.visible, old_t, new_t, |k| k.time, |k, t| k.time = t)),
-        DopeKeyTarget::SlotAttachment { slot_idx } => anim
-            .slot_tracks
-            .iter_mut()
-            .find(|t| t.slot_index == slot_idx)
-            .is_some_and(|tr| retime_nearest_key(&mut tr.attachment, old_t, new_t, |k| k.time, |k, t| k.time = t)),
-        DopeKeyTarget::DeformTrack { slot_idx } => {
-            let mut m = false;
-            for tr in anim.deform_tracks.iter_mut().filter(|t| t.slot_index == slot_idx) {
-                m |= retime_nearest_key(&mut tr.keys, old_t, new_t, |k| k.time, |k, t| k.time = t);
-            }
-            m
-        }
-        DopeKeyTarget::DrawOrder => {
-            retime_nearest_key(&mut anim.draw_order, old_t, new_t, |k| k.time, |k, t| k.time = t)
-        }
-    }
-}
-
-fn retain_outside_tol<T, F>(keys: &mut Vec<T>, target_t: f32, tol: f32, get_t: F) -> bool
-where
-    F: Fn(&T) -> f32,
-{
-    let before = keys.len();
-    keys.retain(|k| (get_t(k) - target_t).abs() >= tol);
-    keys.len() != before
-}
-
-// 删除目标轨道在 target_t ± tol 内的关键帧
-fn delete_target_keys_near(
-    anim: &mut seric_core::Animation,
-    target: DopeKeyTarget,
-    target_t: f32,
-    tol: f32,
-) -> bool {
-    match target {
-        DopeKeyTarget::BoneHeader { bone_idx } => {
-            let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
-                return false;
-            };
-            let mut d = false;
-            d |= retain_outside_tol(&mut tr.translate, target_t, tol, |k| k.time);
-            d |= retain_outside_tol(&mut tr.rotate, target_t, tol, |k| k.time);
-            d |= retain_outside_tol(&mut tr.scale, target_t, tol, |k| k.time);
-            d |= retain_outside_tol(&mut tr.shear, target_t, tol, |k| k.time);
-            d
-        }
-        DopeKeyTarget::BoneChannel { bone_idx, channel } => {
-            let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) else {
-                return false;
-            };
-            if channel.translate {
-                retain_outside_tol(&mut tr.translate, target_t, tol, |k| k.time)
-            } else if channel.rotate {
-                retain_outside_tol(&mut tr.rotate, target_t, tol, |k| k.time)
-            } else if channel.scale {
-                retain_outside_tol(&mut tr.scale, target_t, tol, |k| k.time)
-            } else {
-                retain_outside_tol(&mut tr.shear, target_t, tol, |k| k.time)
-            }
-        }
-        DopeKeyTarget::IkTrack { constraint_idx } => anim
-            .ik_tracks
-            .iter_mut()
-            .find(|t| t.constraint_index == constraint_idx)
-            .is_some_and(|tr| retain_outside_tol(&mut tr.keys, target_t, tol, |k| k.time)),
-        DopeKeyTarget::TransformTrack { constraint_idx } => anim
-            .transform_tracks
-            .iter_mut()
-            .find(|t| t.constraint_index == constraint_idx)
-            .is_some_and(|tr| retain_outside_tol(&mut tr.keys, target_t, tol, |k| k.time)),
-        DopeKeyTarget::PathTrack { constraint_idx } => {
-            let Some(tr) = anim.path_tracks.iter_mut().find(|t| t.constraint_index == constraint_idx) else {
-                return false;
-            };
-            let mut d = false;
-            d |= retain_outside_tol(&mut tr.position, target_t, tol, |k| k.time);
-            d |= retain_outside_tol(&mut tr.spacing, target_t, tol, |k| k.time);
-            d |= retain_outside_tol(&mut tr.mix, target_t, tol, |k| k.time);
-            d
-        }
-        DopeKeyTarget::PhysicsTrack { constraint_idx } => anim
-            .physics_tracks
-            .iter_mut()
-            .find(|t| t.constraint_index == constraint_idx)
-            .is_some_and(|tr| retain_outside_tol(&mut tr.keys, target_t, tol, |k| k.time)),
-        DopeKeyTarget::SlotColor { slot_idx } => {
-            let Some(tr) = anim.slot_tracks.iter_mut().find(|t| t.slot_index == slot_idx) else {
-                return false;
-            };
-            let mut d = false;
-            d |= retain_outside_tol(&mut tr.color, target_t, tol, |k| k.time);
-            d |= retain_outside_tol(&mut tr.dark_color, target_t, tol, |k| k.time);
-            d
-        }
-        DopeKeyTarget::SlotVisible { slot_idx } => anim
-            .slot_tracks
-            .iter_mut()
-            .find(|t| t.slot_index == slot_idx)
-            .is_some_and(|tr| retain_outside_tol(&mut tr.visible, target_t, tol, |k| k.time)),
-        DopeKeyTarget::SlotAttachment { slot_idx } => anim
-            .slot_tracks
-            .iter_mut()
-            .find(|t| t.slot_index == slot_idx)
-            .is_some_and(|tr| retain_outside_tol(&mut tr.attachment, target_t, tol, |k| k.time)),
-        DopeKeyTarget::DeformTrack { slot_idx } => {
-            let mut d = false;
-            for tr in anim.deform_tracks.iter_mut().filter(|t| t.slot_index == slot_idx) {
-                d |= retain_outside_tol(&mut tr.keys, target_t, tol, |k| k.time);
-            }
-            d
-        }
-        DopeKeyTarget::DrawOrder => retain_outside_tol(&mut anim.draw_order, target_t, tol, |k| k.time),
-    }
 }

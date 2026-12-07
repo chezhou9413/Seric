@@ -349,6 +349,10 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     let point_world_readout = app.document.instance.evaluate_point_world(&app.document.skeleton, slot_idx);
     let lang = app.config.language;
     let mut do_create_linked = false;
+    let mut pending_path_bezier: Option<bool> = None;
+    let mut pending_path_smooth = false;
+    let mut pending_path_add_knot = false;
+    let mut pending_path_del_knot: Option<usize> = None;
     let mut do_unlink_mesh = false;
     let mut do_sync_linked = false;
     let mut pending_link_to: Option<(usize, String)> = None;
@@ -672,15 +676,116 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             }
             Attachment::Path(path) => {
                 theme::sub_panel(ui, lang.text("路径附件 (Path)", "Path Attachment"), true, |ui| {
-                    let closed_changed = ui.checkbox(&mut path.closed, lang.text("闭合路径", "Closed Path")).changed();
-                    att_changed |= att_undo.observe_discrete(closed_changed);
-                    for (pi, pt) in path.points.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("P{pi}"));
-                            let rx = ui.add(egui::DragValue::new(&mut pt.x).speed(1.0));
-                            let ry = ui.add(egui::DragValue::new(&mut pt.y).speed(1.0));
-                            att_changed |= att_undo.observe_drag(&rx) | att_undo.observe_drag(&ry);
+                    ui.horizontal_wrapped(|ui| {
+                        let mut bezier = path.is_bezier;
+                        if ui
+                            .checkbox(&mut bezier, lang.text("三次贝塞尔曲线", "Cubic Bezier"))
+                            .on_hover_text(lang.text(
+                                "按 Spine 标准每 3 点 [入柄, 锚点, 出柄] 存储，视口可直接拖拽切线手柄",
+                                "Spine-style cubic Bezier [in, anchor, out] with interactive viewport handles",
+                            ))
+                            .changed()
+                        {
+                            pending_path_bezier = Some(bezier);
+                        }
+                        let closed_changed = ui
+                            .checkbox(&mut path.closed, lang.text("闭合路径", "Closed"))
+                            .changed();
+                        att_changed |= att_undo.observe_discrete(closed_changed);
+                    });
+
+                    let valid_bezier = crate::app::path_ops::is_valid_bezier_path(path);
+                    if valid_bezier {
+                        let knots = path.points.len() / 3;
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .small_button(lang.text("自动平滑切线", "Auto Smooth"))
+                                .clicked()
+                            {
+                                pending_path_smooth = true;
+                            }
+                            if ui
+                                .small_button(lang.text("+ 追加节点", "+ Add Knot"))
+                                .clicked()
+                            {
+                                pending_path_add_knot = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} {knots}",
+                                    lang.text("锚点数:", "Knots:")
+                                ))
+                                .size(10.5)
+                                .color(theme::palette().text_muted),
+                            );
                         });
+                        ui.label(
+                            egui::RichText::new(lang.text(
+                                "视口：拖锚点联动手柄 · 拖柄对齐切线（Shift 对称 / Alt 折角）· Alt+点曲线插点",
+                                "Viewport: Drag anchor/handles (Shift sym / Alt break) · Alt+click curve to insert",
+                            ))
+                            .size(10.0)
+                            .color(theme::palette().text_muted),
+                        );
+                        ui.add_space(4.0);
+                        for k in 0..knots {
+                            let in_i = k * 3;
+                            let an_i = k * 3 + 1;
+                            let out_i = k * 3 + 2;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("K{k}"))
+                                        .strong()
+                                        .color(Color32::from_rgb(80, 225, 175)),
+                                );
+                                let rx = ui.add(egui::DragValue::new(&mut path.points[an_i].x).speed(1.0).prefix("X:"));
+                                let ry = ui.add(egui::DragValue::new(&mut path.points[an_i].y).speed(1.0).prefix("Y:"));
+                                att_changed |= att_undo.observe_drag(&rx) | att_undo.observe_drag(&ry);
+                                if knots > 2
+                                    && ui
+                                        .small_button("×")
+                                        .on_hover_text(lang.text("删除此贝塞尔节点", "Delete knot"))
+                                        .clicked()
+                                {
+                                    pending_path_del_knot = Some(k);
+                                }
+                            });
+                            if path.closed || k > 0 {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(14.0);
+                                    ui.label(
+                                        egui::RichText::new(lang.text("入柄", "In"))
+                                            .size(10.0)
+                                            .color(theme::palette().text_muted),
+                                    );
+                                    let rx = ui.add(egui::DragValue::new(&mut path.points[in_i].x).speed(1.0));
+                                    let ry = ui.add(egui::DragValue::new(&mut path.points[in_i].y).speed(1.0));
+                                    att_changed |= att_undo.observe_drag(&rx) | att_undo.observe_drag(&ry);
+                                });
+                            }
+                            if path.closed || k + 1 < knots {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(14.0);
+                                    ui.label(
+                                        egui::RichText::new(lang.text("出柄", "Out"))
+                                            .size(10.0)
+                                            .color(theme::palette().text_muted),
+                                    );
+                                    let rx = ui.add(egui::DragValue::new(&mut path.points[out_i].x).speed(1.0));
+                                    let ry = ui.add(egui::DragValue::new(&mut path.points[out_i].y).speed(1.0));
+                                    att_changed |= att_undo.observe_drag(&rx) | att_undo.observe_drag(&ry);
+                                });
+                            }
+                        }
+                    } else {
+                        for (pi, pt) in path.points.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("P{pi}"));
+                                let rx = ui.add(egui::DragValue::new(&mut pt.x).speed(1.0));
+                                let ry = ui.add(egui::DragValue::new(&mut pt.y).speed(1.0));
+                                att_changed |= att_undo.observe_drag(&rx) | att_undo.observe_drag(&ry);
+                            });
+                        }
                     }
                 });
             }
@@ -733,6 +838,32 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
         app.clear_selected_mesh_weights();
     } else if let Some((verts, b_idx, new_w, rec_undo)) = pending_vertex_weight {
         app.set_vertices_bone_weight(slot_idx, &verts, b_idx, new_w, rec_undo);
+    } else if let Some(enable) = pending_path_bezier {
+        app.set_path_bezier_mode(slot_idx, enable);
+    } else if pending_path_smooth {
+        app.smooth_path_bezier_handles(slot_idx);
+    } else if pending_path_add_knot {
+        let last_world = app
+            .special_attachment_world_points(slot_idx)
+            .and_then(|pts| {
+                let n = pts.len();
+                if n >= 6 && n % 3 == 0 {
+                    let last = pts[n - 2];
+                    let prev = pts[n - 5];
+                    let dx = (last.x - prev.x).clamp(-120.0, 120.0);
+                    let dy = (last.y - prev.y).clamp(-120.0, 120.0);
+                    Some(seric_core::Vec2::new(
+                        last.x + if dx.abs() < 10.0 { 70.0 } else { dx * 0.65 },
+                        last.y + dy * 0.35,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(seric_core::Vec2::new(90.0, 0.0));
+        app.insert_bezier_path_knot(slot_idx, None, last_world);
+    } else if let Some(k) = pending_path_del_knot {
+        app.remove_bezier_path_knot(slot_idx, k);
     } else if att_changed {
         app.refresh_pose();
     }

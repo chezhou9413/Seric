@@ -157,8 +157,21 @@ pub(super) fn draw_armature_bones(
             continue;
         };
         let glyph = super::BoneGlyph::new(app, rect, world, bone.length);
+        let has_ctrl_shape = bone
+            .control
+            .as_ref()
+            .is_some_and(|c| c.shape != seric_core::BoneControlShape::Bone);
+        let ctrl_r = bone
+            .control
+            .as_ref()
+            .filter(|c| c.shape != seric_core::BoneControlShape::Bone)
+            .map(|c| super::control_bone_draw::control_screen_radius(app, c.size) + 18.0)
+            .unwrap_or(0.0);
         // 视口外骨骼直接跳过，避免大骨架场景提交不可见图元
-        if !cull.intersects(Rect::from_two_pos(glyph.head, glyph.tip).expand(glyph.wing.max(glyph.head_r + 6.0))) {
+        if !cull.intersects(
+            Rect::from_two_pos(glyph.head, glyph.tip)
+                .expand(glyph.wing.max(glyph.head_r + 6.0).max(ctrl_r)),
+        ) {
             continue;
         }
         let is_primary = idx == app.selection.selected_bone;
@@ -166,10 +179,12 @@ pub(super) fn draw_armature_bones(
         let is_multi = !is_primary && (f & FLAG_MULTI) != 0;
         let is_hovered = hovered_bone == Some(idx);
         let prio = if is_hovered {
-            4
+            5
         } else if is_primary {
-            3
+            4
         } else if is_multi {
+            3
+        } else if has_ctrl_shape {
             2
         } else if (f & (FLAG_IK | FLAG_PHYS)) != 0 {
             1
@@ -236,6 +251,11 @@ pub(super) fn draw_armature_bones(
             }
         }
 
+        let custom_rgb = bone
+            .control
+            .as_ref()
+            .and_then(|c| c.color)
+            .map(|[r, g, b]| Color32::from_rgb(r, g, b));
         let (stroke_rgb, fill_rgb, fill_mul, base_stroke_w) = if is_primary {
             let aw = theme::palette().accent_warm;
             (aw, Color32::from_rgb(246, 178, 74), 1.35_f32, 1.55_f32)
@@ -253,6 +273,8 @@ pub(super) fn draw_armature_bones(
                 1.25_f32,
                 1.35_f32,
             )
+        } else if let Some(col) = custom_rgb {
+            (col, col, 0.95_f32, 1.25_f32)
         } else if is_ik_driven {
             (
                 Color32::from_rgb(56, 228, 198),
@@ -294,6 +316,57 @@ pub(super) fn draw_armature_bones(
         }
 
         let stroke_w = (base_stroke_w * width_sqrt).clamp(0.85, 2.2);
+
+        // 绘制控制骨的位移滑轨 / 2D 边界框 / 旋转限位扇形
+        if let Some(ctrl) = &bone.control
+            && ctrl.limits.is_active()
+        {
+            let parent_world = bone
+                .parent
+                .and_then(|p| app.document.instance.world_transforms.get(p).copied())
+                .unwrap_or(seric_core::Affine2D::IDENTITY);
+            super::control_bone_draw::draw_bone_limit_overlay(
+                app,
+                painter,
+                rect,
+                bone,
+                ctrl,
+                head,
+                parent_world,
+                stroke_rgb,
+                is_primary || is_multi || hovered_any,
+                alpha_scale,
+            );
+        }
+
+        // 控制骨采用专属视口造型绘制（圆环 / 菱形 / 方框 / 十字靶 / 滑块）
+        if let Some(ctrl) = &bone.control
+            && ctrl.shape != seric_core::BoneControlShape::Bone
+        {
+            let world = app
+                .document
+                .instance
+                .world_transforms
+                .get(idx)
+                .copied()
+                .unwrap_or(seric_core::Affine2D::IDENTITY);
+            super::control_bone_draw::draw_control_bone_shape(
+                app,
+                painter,
+                head,
+                world,
+                ctrl,
+                stroke_color,
+                fill_color,
+                rim_color,
+                (stroke_w * 1.15).clamp(1.2, 2.6),
+                contrast_rim,
+                is_primary || is_multi || hovered_any,
+                is_dirty,
+                scale_alpha(theme::AUTO_KEY_RED, alpha_scale),
+            );
+            continue;
+        }
 
         // Spine 风格纤细锥形骨身：先画暗色高对比外描边，再画半透明骨身与高亮内边
         if glyph.has_length {
@@ -461,11 +534,18 @@ pub(super) fn draw_selected_slots_overlay(
         if !min_u.is_finite() {
             return;
         }
+        // 外延扩补网格可能含越界 UV，将轮廓采样范围收口在有效贴图 [0,1] 内防止边缘拖影
+        let uv_bounds = [
+            min_u.clamp(0.0, 1.0),
+            min_v.clamp(0.0, 1.0),
+            max_u.clamp(0.0, 1.0),
+            max_v.clamp(0.0, 1.0),
+        ];
         overlay_items.push(GlSlotOverlayItem {
             index_offset: offset,
             index_count: count,
             texture_id,
-            uv_bounds: [min_u, min_v, max_u, max_v],
+            uv_bounds,
             fill_color,
             outline_color,
             outline_px: outline_pt * ppp,
@@ -929,8 +1009,38 @@ pub(super) fn draw_special_overlays(
                     .iter()
                     .map(|&wp| world_to_screen(rect, app.view.pan, app.view.zoom, wp.x, wp.y))
                     .collect();
-                if pts.len() >= 2 {
-                    let col = Color32::from_rgb(80, 225, 175);
+                let col = Color32::from_rgb(80, 225, 175);
+                if crate::app::path_ops::is_valid_bezier_path(path) {
+                    let knots = world_pts.len() / 3;
+                    let seg_count = if path.closed { knots } else { knots - 1 };
+                    let steps = 24usize;
+                    let mut curve_pts = Vec::with_capacity(seg_count * steps + 1);
+                    for k in 0..seg_count {
+                        let next_k = (k + 1) % knots;
+                        let p0 = world_pts[k * 3 + 1];
+                        let p1 = world_pts[k * 3 + 2];
+                        let p2 = world_pts[next_k * 3];
+                        let p3 = world_pts[next_k * 3 + 1];
+                        for s in 0..steps {
+                            let wp = crate::app::path_ops::eval_cubic_bezier(
+                                p0,
+                                p1,
+                                p2,
+                                p3,
+                                s as f32 / steps as f32,
+                            );
+                            curve_pts.push(world_to_screen(rect, app.view.pan, app.view.zoom, wp.x, wp.y));
+                        }
+                    }
+                    let end_wp = if path.closed { world_pts[1] } else { world_pts[(knots - 1) * 3 + 1] };
+                    curve_pts.push(world_to_screen(rect, app.view.pan, app.view.zoom, end_wp.x, end_wp.y));
+                    painter.add(Shape::line(curve_pts, Stroke::new(2.2_f32, col)));
+                    if handles_active {
+                        super::special_points_ui::draw_bezier_path_handles(
+                            painter, app, slot_idx, &pts, path.closed, col, hover_pos,
+                        );
+                    }
+                } else if pts.len() >= 2 {
                     let stroke = Stroke::new(2.0_f32, col);
                     if path.closed {
                         painter.add(Shape::closed_line(pts.clone(), stroke));
