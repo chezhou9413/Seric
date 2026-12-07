@@ -1,4 +1,4 @@
-//交互式 WebAssembly 运行时演练场：聚焦 Fedora 与 Goatee 双角色独演及同台同步演示。
+//交互式 WebAssembly 运行时演练场：聚焦闹吃与古振兴双角色独演及同台同步演示。
 import { STAGE_PRESETS, ANIM_LABELS } from './demos-catalog.js';
 import { SericStageController } from './runtime-stage.js';
 

@@ -1,4 +1,4 @@
-//首屏实时 Seric WebAssembly 舞台控制：默认展示黑帽壮汉与短发歌手双人同台对唱，支持单人切换、骨骼与线框检视。
+//首屏实时 Seric WebAssembly 舞台控制：默认展示闹吃与古振兴双人同台对唱，支持单人切换、骨骼与线框检视。
 import { STAGE_PRESETS } from './demos-catalog.js';
 import { SericStageController } from './runtime-stage.js';
 

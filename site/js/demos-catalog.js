@@ -1,4 +1,4 @@
-//官网展示用的双人 RhythmDuel 原生导出角色包配置（仅包含 Fedora 与 Goatee）。
+//官网展示用的双人原生导出角色包配置（闹吃与古振兴）。
 export const DEMO_ACTORS = {
   fedora: {
     id: 'fedora',
@@ -7,16 +7,16 @@ export const DEMO_ACTORS = {
     atlasSize: '2048×2048',
     defaultAnim: 'sing_phrase',
     zh: {
-      name: '黑帽壮汉 · Fedora',
-      shortName: '黑帽壮汉',
+      name: '闹吃',
+      shortName: '闹吃',
       tag: '17 骨骼 · 4 套动作与口型切换',
-      summary: '正面半身节奏对战角色，含 17 根层级骨骼、3 组同步口型（face_rest / face_a / face_o）与 4 套完整节奏动作。',
+      summary: '正面半身节奏对战角色「闹吃」，含 17 根层级骨骼、3 组同步口型（face_rest / face_a / face_o）与 4 套完整节奏动作。',
     },
     en: {
-      name: 'Fedora Performer',
-      shortName: 'Fedora',
+      name: 'Naochi',
+      shortName: 'Naochi',
       tag: '17 Bones · 4 Synced Actions',
-      summary: 'Front-facing rhythm performer rig with 17 bones, 3 lip-sync face shapes (rest / a / o), and 4 choreographed actions.',
+      summary: 'Front-facing rhythm performer rig Naochi with 17 bones, 3 lip-sync face shapes (rest / a / o), and 4 choreographed actions.',
     },
   },
   goatee: {
@@ -26,16 +26,16 @@ export const DEMO_ACTORS = {
     atlasSize: '2048×2048',
     defaultAnim: 'sing_phrase',
     zh: {
-      name: '短发歌手 · Goatee',
-      shortName: '短发歌手',
+      name: '古振兴',
+      shortName: '古振兴',
       tag: '17 骨骼 · 4 套动作与手势切换',
-      summary: '轮唱对手角色，17 根骨骼搭配拳掌部件切换与同步口型关键帧，与黑帽壮汉共用同一套 143 秒双人节拍时间轴。',
+      summary: '轮唱对手角色「古振兴」，17 根骨骼搭配拳掌部件切换与同步口型关键帧，与闹吃共用同一套 143 秒双人节拍时间轴。',
     },
     en: {
-      name: 'Goatee Vocalist',
-      shortName: 'Goatee',
+      name: 'Gu Zhenxing',
+      shortName: 'Gu Zhenxing',
       tag: '17 Bones · Hand & Lip-Sync',
-      summary: 'Duet counterpart with 17 bones, fist/palm attachment switching, lip-sync frames, and shared 143-second duet timing.',
+      summary: 'Duet counterpart Gu Zhenxing with 17 bones, fist/palm attachment switching, lip-sync frames, and shared 143-second duet timing.',
     },
   },
 };
@@ -53,15 +53,15 @@ export const STAGE_PRESETS = [
       name: '双人同台轮唱',
       shortName: '双人同台',
       tag: '双 .srb 实时同帧同步 · 143s',
-      summary: '黑帽壮汉与短发歌手在同一画布由两个 SericWebPlayer 实例同帧驱动，共享底边舞台根与 duet_reference 全长时间轴，实时演绎轮唱交接。',
-      source: 'RhythmDuel 原生导出 · Fedora.srb + Goatee.srb',
+      summary: '闹吃与古振兴在同一画布由两个 SericWebPlayer 实例同帧驱动，共享底边舞台根与 duet_reference 全长时间轴，实时演绎轮唱交接。',
+      source: '原生角色包 · 闹吃 + 古振兴',
     },
     en: {
       name: 'Duet Stage Sync',
       shortName: 'Duet Sync',
       tag: '2 Live .srb Instances · 143s',
-      summary: 'Fedora and Goatee run side-by-side on one shared stage via two synchronized SericWebPlayer instances aligned at baseline height.',
-      source: 'RhythmDuel Native Export · Fedora.srb + Goatee.srb',
+      summary: 'Naochi and Gu Zhenxing run side-by-side on one shared stage via two synchronized SericWebPlayer instances aligned at baseline height.',
+      source: 'Native Packages · Naochi + Gu Zhenxing',
     },
   },
   {
@@ -72,18 +72,18 @@ export const STAGE_PRESETS = [
     fitPadding: 0.80,
     srbSize: '90.6 KB',
     zh: {
-      name: '黑帽壮汉 · Fedora',
-      shortName: '黑帽壮汉',
+      name: '闹吃',
+      shortName: '闹吃',
       tag: '17 骨骼 · 单角色检视',
       summary: DEMO_ACTORS.fedora.zh.summary,
-      source: 'RhythmDuel 原生导出 · Fedora.srb (90.6 KB)',
+      source: '原生角色包 · 闹吃 (90.6 KB)',
     },
     en: {
-      name: 'Fedora Performer',
-      shortName: 'Fedora',
+      name: 'Naochi',
+      shortName: 'Naochi',
       tag: '17 Bones · Solo Inspect',
       summary: DEMO_ACTORS.fedora.en.summary,
-      source: 'RhythmDuel Native Export · Fedora.srb (90.6 KB)',
+      source: 'Native Package · Naochi (90.6 KB)',
     },
   },
   {
@@ -94,18 +94,18 @@ export const STAGE_PRESETS = [
     fitPadding: 0.80,
     srbSize: '117.8 KB',
     zh: {
-      name: '短发歌手 · Goatee',
-      shortName: '短发歌手',
+      name: '古振兴',
+      shortName: '古振兴',
       tag: '17 骨骼 · 单角色检视',
       summary: DEMO_ACTORS.goatee.zh.summary,
-      source: 'RhythmDuel Native Export · Goatee.srb (117.8 KB)',
+      source: '原生角色包 · 古振兴 (117.8 KB)',
     },
     en: {
-      name: 'Goatee Vocalist',
-      shortName: 'Goatee',
+      name: 'Gu Zhenxing',
+      shortName: 'Gu Zhenxing',
       tag: '17 Bones · Solo Inspect',
       summary: DEMO_ACTORS.goatee.en.summary,
-      source: 'RhythmDuel Native Export · Goatee.srb (117.8 KB)',
+      source: 'Native Package · Gu Zhenxing (117.8 KB)',
     },
   },
 ];
