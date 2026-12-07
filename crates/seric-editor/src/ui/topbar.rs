@@ -1,6 +1,7 @@
 // 顶部菜单栏、自定义工作区页签、页面自定义窗口与底部状态栏
 
 use crate::app::{AppScreen, EditorMode, PropertyTab, SericApp, WorkMode};
+use crate::config::dock::{DockPreset, EditorAreaKind};
 use crate::config::i18n;
 use crate::config::keymap::ShortcutAction;
 use crate::config::workspace::WorkspacePage;
@@ -45,24 +46,19 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         ui.close_menu();
                     }
                     ui.separator();
-                    let s_pkg = sc(app, ShortcutAction::ExportPackage);
-                    if svg_icons::svg_menu_item(ui, SvgIcon::PackageOut, theme::palette().accent_warm, lang.text("导出工程包...", "Export Package..."), s_pkg.as_deref()).clicked() {
-                        app.export_project_package_dialog();
-                        ui.close_menu();
-                    }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::PackageIn, theme::palette().accent_primary, lang.text("导入工程包...", "Import Package..."), None).clicked() {
-                        app.import_project_package_dialog(ctx);
-                        ui.close_menu();
-                    }
-                    ui.separator();
                     let s_open = sc(app, ShortcutAction::OpenProject);
-                    if svg_icons::svg_menu_item(ui, SvgIcon::FolderOpen, Color32::from_rgb(240, 196, 88), lang.text("打开 .seric 工程...", "Open .seric..."), s_open.as_deref()).clicked() {
+                    if svg_icons::svg_menu_item(ui, SvgIcon::FolderOpen, Color32::from_rgb(240, 196, 88), lang.text("打开工程 (.seric)...", "Open Project (.seric)..."), s_open.as_deref()).clicked() {
                         app.open_seric_dialog(ctx);
                         ui.close_menu();
                     }
                     let s_save = sc(app, ShortcutAction::SaveProject);
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Save, Color32::from_rgb(104, 188, 248), lang.text("保存 .seric 工程...", "Save .seric..."), s_save.as_deref()).clicked() {
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Save, Color32::from_rgb(104, 188, 248), lang.text("保存工程 (.seric)...", "Save Project (.seric)..."), s_save.as_deref()).clicked() {
                         app.save_seric_dialog();
+                        ui.close_menu();
+                    }
+                    let s_pkg = sc(app, ShortcutAction::ExportPackage);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::PackageOut, theme::palette().accent_warm, lang.text("导出单文件工程 (.seric)...", "Export Single-File (.seric)..."), s_pkg.as_deref()).clicked() {
+                        app.export_project_package_dialog();
                         ui.close_menu();
                     }
                     ui.separator();
@@ -208,19 +204,60 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                 });
 
-                // 视图菜单（全项 SVG 图标 + 勾选态）
+                // 视图菜单（全项 SVG 图标 + 停靠面板开关 + Blender 风格布局预设）
                 ui.menu_button(lang.text("视图", "View"), |ui| {
-                    ui.set_min_width(206.0);
+                    ui.set_min_width(226.0);
                     let mut changed = false;
                     {
                         let p = app.active_page_mut();
-                        changed |= svg_icons::svg_menu_checkbox(ui, SvgIcon::PanelTree, theme::palette().accent_primary, &mut p.show_outliner, lang.text("大纲视图", "Outliner"));
-                        changed |= svg_icons::svg_menu_checkbox(ui, SvgIcon::PanelProps, theme::palette().accent_warm, &mut p.show_properties, lang.text("属性面板", "Properties"));
-                        changed |= svg_icons::svg_menu_checkbox(ui, SvgIcon::PanelTimeline, theme::palette().accent_primary, &mut p.show_timeline, lang.text("时间轴", "Timeline"));
+                        let tree = p.ensure_dock_layout();
+                        let mut has_out = tree.contains_kind(EditorAreaKind::Outliner);
+                        let mut has_prop = tree.contains_kind(EditorAreaKind::Properties);
+                        let mut has_con = tree.contains_kind(EditorAreaKind::Constraints);
+                        let mut has_tl = tree.contains_kind(EditorAreaKind::Timeline);
+                        let mut has_curve = tree.contains_kind(EditorAreaKind::CurveEditor);
+                        let mut has_plg = tree.contains_kind(EditorAreaKind::Plugins);
+
+                        if svg_icons::svg_menu_checkbox(ui, SvgIcon::PanelTree, theme::palette().accent_primary, &mut has_out, lang.text("层级树 (Outliner)", "Outliner")) {
+                            tree.toggle_kind(EditorAreaKind::Outliner, has_out);
+                            changed = true;
+                        }
+                        if svg_icons::svg_menu_checkbox(ui, SvgIcon::PanelProps, theme::palette().accent_warm, &mut has_prop, lang.text("属性面板 (Properties)", "Properties")) {
+                            tree.toggle_kind(EditorAreaKind::Properties, has_prop);
+                            changed = true;
+                        }
+                        if svg_icons::svg_menu_checkbox(ui, SvgIcon::Link, Color32::from_rgb(76, 232, 208), &mut has_con, lang.text("独立约束专板 (IK/物理/路径)", "Constraints Panel")) {
+                            tree.toggle_kind(EditorAreaKind::Constraints, has_con);
+                            changed = true;
+                        }
+                        if svg_icons::svg_menu_checkbox(ui, SvgIcon::PanelTimeline, theme::palette().accent_primary, &mut has_tl, lang.text("时间轴摄影表", "Timeline")) {
+                            tree.toggle_kind(EditorAreaKind::Timeline, has_tl);
+                            changed = true;
+                        }
+                        if svg_icons::svg_menu_checkbox(ui, SvgIcon::Curve, Color32::from_rgb(184, 136, 252), &mut has_curve, lang.text("内嵌曲线编辑器", "Docked Curve Editor")) {
+                            tree.toggle_kind(EditorAreaKind::CurveEditor, has_curve);
+                            changed = true;
+                        }
+                        if svg_icons::svg_menu_checkbox(ui, SvgIcon::Plugin, Color32::from_rgb(184, 136, 252), &mut has_plg, lang.text("插件面板", "Plugin Panel")) {
+                            tree.toggle_kind(EditorAreaKind::Plugins, has_plg);
+                            changed = true;
+                        }
+                        p.sync_flags_from_dock();
                         changed |= svg_icons::svg_menu_checkbox(ui, SvgIcon::Toolbar, theme::palette().text_primary, &mut p.show_toolbar, lang.text("视口工具栏", "Viewport Toolbar"));
-                        changed |= svg_icons::svg_menu_checkbox(ui, SvgIcon::Plugin, Color32::from_rgb(184, 136, 252), &mut p.show_plugins, lang.text("插件面板", "Plugin Panel"));
                     }
-                    svg_icons::svg_menu_checkbox(ui, SvgIcon::Curve, theme::palette().accent_primary, &mut app.document.curve_editor.open_window, lang.text("曲线编辑器窗口", "Curve Editor"));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::Curve, theme::palette().accent_primary, &mut app.document.curve_editor.open_window, lang.text("独立曲线浮窗", "Floating Curve Window"));
+
+                    ui.separator();
+                    ui.menu_button(lang.text("界面排版预设 (可自由拆分/合并)", "Layout Presets (Split / Merge)"), |ui| {
+                        ui.set_min_width(248.0);
+                        for preset in DockPreset::ALL {
+                            if ui.button(preset.label(lang)).clicked() {
+                                app.active_page_mut().apply_dock_preset(preset);
+                                changed = true;
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::ImageAdd, Color32::from_rgb(94, 214, 168), lang.text("图像与网格面板", "Image & Mesh"), None).clicked() {
                         app.open_property_tab(PropertyTab::Slot);

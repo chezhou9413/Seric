@@ -9,6 +9,10 @@ use crate::ui::shared_widgets::{
 };
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
+use crate::ui::timeline_key_inspector::{
+    InspectorAction, apply_curve_to_selected_keys, curve_label, curve_presets,
+    show_selected_keyframe_inspector, sync_selection_from_dope_target,
+};
 use crate::ui::timeline_ops::{
     BoneChannelKind, DopeDragMode, DopeKeyId, DopeKeyTarget, DopesheetState, apply_batch_retime,
     collect_summary_times, collect_target_times, copy_selected_keys, delete_selected_dope_keys,
@@ -381,6 +385,15 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     // 摄影表扩展工具条（倍速 | 帧/秒与帧吸附 | 预览循环区间 | 多帧批量操作与循环偏移 | 横向缩放）
     show_dopesheet_tools_bar(app, ui, duration);
 
+    // 选中关键帧属性编辑条（单帧改时间/数值/曲线，多帧批量改曲线、复制粘贴、Delete 删除）
+    match show_selected_keyframe_inspector(app, ui, duration) {
+        InspectorAction::Copy => dopesheet_copy(app),
+        InspectorAction::Paste => dopesheet_paste(app, duration),
+        InspectorAction::Delete => dopesheet_delete_selected(app),
+        InspectorAction::ClearSelection => app.document.dopesheet.selected_keys.clear(),
+        InspectorAction::None => {}
+    }
+
     // 音频轨道存在时在标尺上方提供紧凑 BPM / 起始偏移 / 静音 / 删除微调条
     if !app.document.skeleton.audio_tracks.is_empty() {
         let mut remove_audio: Option<usize> = None;
@@ -558,7 +571,10 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut clicked_slot: Option<usize> = None;
     let mut clicked_constraint_bone: Option<usize> = None;
     let mut open_target_tab: Option<PropertyTab> = None;
-    let mut pending_del_target: Option<(DopeKeyTarget, f32)> = None;
+    let mut clicked_key_target: Option<DopeKeyTarget> = None;
+    let mut pending_ctx_action: Option<InspectorAction> = None;
+    let mut pending_ctx_curve: Option<seric_core::Curve> = None;
+    let mut pending_ctx_open_curve = false;
     let mut pending_toggle_mute_audio: Option<usize> = None;
     let mut timeline_hovered = ruler_resp.hovered();
     let mut body_rect_saved = Rect::NOTHING;
@@ -663,6 +679,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                             app.document.dopesheet.selected_keys = vec![hit_id];
                         }
                     }
+                    clicked_key_target = Some(target);
                     if let Some(orig_anim) = app.document.skeleton.animations.get(ai).cloned() {
                         app.document.history.begin_drag(&app.document.skeleton);
                         app.seek_to_time(hit_t);
@@ -723,6 +740,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         } else {
                             app.document.dopesheet.selected_keys = vec![id];
                         }
+                        clicked_key_target = Some(target);
                         app.seek_to_time(hit_t);
                     } else {
                         if !additive {
@@ -788,41 +806,76 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
             }
 
-            // 右键点击摄影表行快速删除光标附近的关键帧（含总览整列）
+            // 右键命中关键帧时仅选中并弹出操作菜单（不再直接误删；删除改由 Delete 键或菜单触发）
             if body_resp.secondary_clicked()
                 && let Some(pos) = body_resp.interact_pointer_pos()
+                && pos.x >= body_track_left
+                && let Some(ai) = app.document.instance.current_animation
+                && let Some(anim) = app.document.skeleton.animations.get(ai)
             {
                 let row_idx = ((pos.y - body_rect.top()) / ROW_H).floor() as isize;
                 if row_idx >= 0
                     && let Some(row) = rows.get(row_idx as usize)
                     && let Some(target) = row_to_key_target(row)
+                    && let Some(hit_t) = find_hit_key_time(
+                        anim,
+                        target,
+                        pos.x,
+                        body_track_left,
+                        body_track_w,
+                        &app.document.dopesheet,
+                    )
                 {
-                    let del_t = if pos.x >= body_track_left {
-                        app.document
-                            .instance
-                            .current_animation
-                            .and_then(|ai| app.document.skeleton.animations.get(ai))
-                            .and_then(|anim| {
-                                find_hit_key_time(
-                                    anim,
-                                    target,
-                                    pos.x,
-                                    body_track_left,
-                                    body_track_w,
-                                    &app.document.dopesheet,
-                                )
-                            })
-                            .unwrap_or_else(|| {
-                                app.document
-                                    .dopesheet
-                                    .x_to_time(pos.x, body_track_left, body_track_w, duration)
-                            })
-                    } else {
-                        app.document.instance.time
-                    };
-                    pending_del_target = Some((target, del_t));
+                    if !app.document.dopesheet.is_key_selected(target, hit_t) {
+                        app.document.dopesheet.selected_keys = vec![DopeKeyId::new(target, hit_t)];
+                    }
+                    clicked_key_target = Some(target);
+                    app.seek_to_time(hit_t);
                 }
             }
+
+            let ctx_sel_cnt = app.document.dopesheet.selected_keys.len();
+            let ctx_clip_cnt = app.document.dopesheet.clipboard.len();
+            body_resp.context_menu(|ui| {
+                ui.set_min_width(168.0);
+                if ui
+                    .add_enabled(ctx_sel_cnt > 0, egui::Button::new(lang.text("复制关键帧 (Ctrl+C)", "Copy Keys (Ctrl+C)")))
+                    .clicked()
+                {
+                    pending_ctx_action = Some(InspectorAction::Copy);
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(ctx_clip_cnt > 0, egui::Button::new(lang.text("粘贴到当前帧 (Ctrl+V)", "Paste at Playhead (Ctrl+V)")))
+                    .clicked()
+                {
+                    pending_ctx_action = Some(InspectorAction::Paste);
+                    ui.close_menu();
+                }
+                if ctx_sel_cnt > 0 {
+                    ui.separator();
+                    ui.menu_button(lang.text("设置缓动曲线", "Set Curve"), |ui| {
+                        for (lbl, preset) in curve_presets(lang) {
+                            if ui.button(lbl).clicked() {
+                                pending_ctx_curve = Some(preset);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    if ui.button(lang.text("在曲线编辑器中编辑", "Open in Curve Editor")).clicked() {
+                        pending_ctx_open_curve = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(egui::RichText::new(lang.text("删除选中关键帧 (Delete)", "Delete Selected (Delete)")).color(theme::AUTO_KEY_RED))
+                        .clicked()
+                    {
+                        pending_ctx_action = Some(InspectorAction::Delete);
+                        ui.close_menu();
+                    }
+                }
+            });
 
             paint_dopesheet_body(
                 app,
@@ -967,13 +1020,13 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         }
     }
 
-    // 悬停时间轴时的摄影表快捷键（Ctrl+C / Ctrl+V / Delete / Ctrl+A / Esc）
-    if timeline_hovered
+    // 只要悬停时间轴或存在已选关键帧，即可用 Delete 删帧、Ctrl+C/V 复制粘贴（避免 Delete 误删骨骼）
+    if (timeline_hovered || !app.document.dopesheet.selected_keys.is_empty())
         && !ui.ctx().wants_keyboard_input()
         && !app.tutorial.show_hub
         && !app.tutorial.show_onboarding_modal
     {
-        handle_dopesheet_shortcuts(app, ui, duration);
+        handle_dopesheet_shortcuts(app, ui, duration, timeline_hovered);
     }
 
     if let Some((b, multi)) = clicked_bone {
@@ -986,29 +1039,36 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         app.select_single_slot(si, false);
     } else if let Some(b) = clicked_constraint_bone {
         app.select_single_bone(b);
+    } else if let Some(target) = clicked_key_target {
+        sync_selection_from_dope_target(app, target);
     }
     if let Some(tab) = open_target_tab {
         app.open_property_tab(tab);
     }
-    if let Some((target, del_t)) = pending_del_target
+    if let Some(act) = pending_ctx_action {
+        match act {
+            InspectorAction::Copy => dopesheet_copy(app),
+            InspectorAction::Paste => dopesheet_paste(app, duration),
+            InspectorAction::Delete => dopesheet_delete_selected(app),
+            InspectorAction::ClearSelection => app.document.dopesheet.selected_keys.clear(),
+            InspectorAction::None => {}
+        }
+    }
+    if let Some(curve) = pending_ctx_curve
         && let Some(ai) = app.document.instance.current_animation
     {
-        let del_list = vec![DopeKeyId::new(target, del_t)];
+        let sel = app.document.dopesheet.selected_keys.clone();
         app.push_history_snapshot();
         if let Some(anim) = app.document.skeleton.animations.get_mut(ai) {
-            let n = delete_selected_dope_keys(anim, &del_list);
+            let n = apply_curve_to_selected_keys(anim, &sel, curve);
             if n > 0 {
-                app.document.dopesheet.selected_keys.retain(|k| {
-                    !(k.target == target && (k.time_ms - del_list[0].time_ms).abs() <= 7)
-                });
                 app.refresh_pose();
-                app.status_message = format!(
-                    "{} ({:.2}s)",
-                    lang.text("已删除关键帧", "Deleted keyframe"),
-                    del_t
-                );
+                app.status_message = format!("已修改 {n} 帧曲线 → {}", curve_label(curve, lang));
             }
         }
+    }
+    if pending_ctx_open_curve {
+        app.document.curve_editor.open_window = true;
     }
     if let Some(ti) = pending_toggle_mute_audio
         && ti < app.document.skeleton.audio_tracks.len()
@@ -1266,18 +1326,23 @@ fn handle_timeline_wheel(
     }
 }
 
-fn handle_dopesheet_shortcuts(app: &mut SericApp, ui: &egui::Ui, duration: f32) {
-    if !app.document.dopesheet.selected_keys.is_empty()
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::C))
-    {
+fn handle_dopesheet_shortcuts(
+    app: &mut SericApp,
+    ui: &egui::Ui,
+    duration: f32,
+    timeline_hovered: bool,
+) {
+    let has_sel = !app.document.dopesheet.selected_keys.is_empty();
+    if has_sel && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::C)) {
         dopesheet_copy(app);
     }
     if !app.document.dopesheet.clipboard.is_empty()
+        && (timeline_hovered || has_sel)
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::V))
     {
         dopesheet_paste(app, duration);
     }
-    if !app.document.dopesheet.selected_keys.is_empty()
+    if has_sel
         && ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                 || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
@@ -1285,7 +1350,8 @@ fn handle_dopesheet_shortcuts(app: &mut SericApp, ui: &egui::Ui, duration: f32) 
     {
         dopesheet_delete_selected(app);
     }
-    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+    if timeline_hovered
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
         && let Some(ai) = app.document.instance.current_animation
         && let Some(anim) = app.document.skeleton.animations.get(ai)
     {
@@ -1294,7 +1360,8 @@ fn handle_dopesheet_shortcuts(app: &mut SericApp, ui: &egui::Ui, duration: f32) 
             .map(|t| DopeKeyId::new(DopeKeyTarget::Summary, t))
             .collect();
     }
-    if !app.document.dopesheet.selected_keys.is_empty()
+    if timeline_hovered
+        && has_sel
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         app.document.dopesheet.selected_keys.clear();

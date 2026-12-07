@@ -352,11 +352,8 @@ fn show_sidebar(
             if sidebar_action_row(ui, SvgIcon::Plus, lang.text("新建空白工程", "New Project"), pal.accent_warm, pal).clicked() {
                 app.create_blank_project(ui.ctx());
             }
-            if sidebar_action_row(ui, SvgIcon::FolderOpen, lang.text("打开 .seric 工程", "Open .seric"), pal.accent_primary, pal).clicked() {
+            if sidebar_action_row(ui, SvgIcon::FolderOpen, lang.text("打开工程 (.seric)", "Open Project (.seric)"), pal.accent_primary, pal).clicked() {
                 app.open_seric_dialog(ui.ctx());
-            }
-            if sidebar_action_row(ui, SvgIcon::PackageIn, lang.text("导入工程包 (.sericproj)", "Import Package"), Color32::from_rgb(92, 184, 108), pal).clicked() {
-                app.import_project_package_dialog(ui.ctx());
             }
             if sidebar_action_row(ui, SvgIcon::Layers, lang.text("导入 PSD 图层", "Import PSD"), Color32::from_rgb(104, 174, 245), pal).clicked() {
                 app.import_psd_dialog(ui.ctx());

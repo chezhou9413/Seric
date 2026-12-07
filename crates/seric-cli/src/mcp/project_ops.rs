@@ -10,10 +10,10 @@ use seric_core::{
 };
 use std::path::Path;
 
-//导出及渲染使用经过工程目录解析的媒体路径。
+//导出及渲染使用经过工程目录或单文件解包目录解析的媒体路径。
 pub fn load_project_with_paths(path: &Path) -> Result<SkeletonData, String> {
     let (mut skel, source) = super::project_file::load(path)?;
-    if let Some(base) = source.file.parent() {
+    if let Some(base) = source.asset_root.as_deref().or_else(|| source.file.parent()) {
         for media in skel.textures.iter_mut().map(|t| &mut t.path)
             .chain(skel.audio_tracks.iter_mut().map(|a| &mut a.path)) {
             if Path::new(media).is_relative() { *media = base.join(&*media).to_string_lossy().into_owned(); }

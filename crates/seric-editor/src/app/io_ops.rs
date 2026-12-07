@@ -19,17 +19,11 @@ impl SericApp {
         dir
     }
 
-    // 导出完整可迁移工程包目录（project.seric + assets/*.png + runtime/skeleton.srb + workspace.json）
+    // 导出 Blender 风格自包含单文件工程（.seric：内嵌全部贴图、音频、多角色场景、布局与 SRB）
     pub fn export_project_package_dialog(&mut self) {
-        let Some(parent_dir) = rfd::FileDialog::new()
-            .set_directory(Self::default_samples_dir())
-            .pick_folder()
-        else {
-            return;
-        };
-
         let safe_name: String = self
-            .document.skeleton
+            .document
+            .skeleton
             .name
             .chars()
             .map(|c| {
@@ -40,42 +34,48 @@ impl SericApp {
                 }
             })
             .collect();
-        let folder_name = if safe_name.trim_matches('_').is_empty() {
-            "seric_project.sericproj".to_string()
+        let default_name = if safe_name.trim_matches('_').is_empty() {
+            "seric_project.seric".to_string()
         } else {
-            format!("{safe_name}.sericproj")
+            format!("{safe_name}.seric")
         };
-        let pkg_dir = parent_dir.join(folder_name);
+        let Some(path) = rfd::FileDialog::new()
+            .set_directory(Self::default_samples_dir())
+            .set_file_name(&default_name)
+            .add_filter("Seric 单文件工程", &["seric"])
+            .save_file()
+        else {
+            return;
+        };
         if self.config.auto_backup_enabled && self.tutorial.sandbox_backup.is_none()
-            && let Err(err) = super::backup::create_backup_now(self, "pre_pkg") {
+            && let Err(err) = super::backup::create_backup_now(self, "pre_pkg")
+        {
             self.status_message = err;
             return;
         }
-        let copied_tex = self.document.skeleton.textures.len();
-        let write_result = self.scene.describe(|s| s).write_project(
-            &pkg_dir, self.document.skeleton.clone(), Some(&self.config), true, true,
-        );
-
-        match write_result {
-            Ok(srb_len) => {
+        let tex_count = self.document.skeleton.textures.len();
+        match self.scene.describe(|s| s).write_single_file(
+            &path,
+            self.document.skeleton.clone(),
+            Some(&self.config),
+            true,
+            false,
+        ) {
+            Ok((total_len, srb_len)) => {
+                self.config.push_recent(
+                    self.document.skeleton.name.clone(),
+                    path.to_string_lossy().into_owned(),
+                    false,
+                );
+                self.save_config();
                 self.status_message = format!(
-                    "已导出工程包 {}（含 {copied_tex} 张贴图，SRB {srb_len} 字节）",
-                    pkg_dir.display()
+                    "已导出单文件工程 {}（{:.1} KB · 含 {tex_count} 张贴图 · SRB {srb_len} 字节）",
+                    path.display(),
+                    total_len as f64 / 1024.0
                 );
             }
             Err(err) => self.status_message = err,
         }
-    }
-
-    // 导入完整工程包目录（弹窗选择）
-    pub fn import_project_package_dialog(&mut self, ctx: &egui::Context) {
-        let Some(pkg_dir) = rfd::FileDialog::new()
-            .set_directory(Self::default_samples_dir())
-            .pick_folder()
-        else {
-            return;
-        };
-        self.open_project_package_path(ctx, &pkg_dir);
     }
 
     // 按指定目录路径直接打开 .sericproj 工程包并登记到最近工程
@@ -120,38 +120,70 @@ impl SericApp {
         }
     }
 
-    // 保存单个 .seric JSON 工程文件
+    // 保存自包含单文件 .seric 工程（内嵌全部贴图、音频、多角色场景与布局，与 Blender 单文件一致）
     pub fn save_seric_dialog(&mut self) {
+        let safe_name: String = self
+            .document
+            .skeleton
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let default_name = if safe_name.trim_matches('_').is_empty() {
+            "project.seric".to_string()
+        } else {
+            format!("{safe_name}.seric")
+        };
         let Some(path) = rfd::FileDialog::new()
             .set_directory(Self::default_samples_dir())
-            .set_file_name("project.seric")
-            .add_filter("Seric 工程", &["seric", "json"])
+            .set_file_name(&default_name)
+            .add_filter("Seric 单文件工程", &["seric"])
             .save_file()
         else {
             return;
         };
         if self.config.auto_backup_enabled && self.tutorial.sandbox_backup.is_none()
-            && let Err(err) = super::backup::create_backup_now(self, "pre_save") {
+            && let Err(err) = super::backup::create_backup_now(self, "pre_save")
+        {
             self.status_message = err;
             return;
         }
-        match self.project_json()
-            .and_then(|s| seric_pipeline::write_file_atomic(&path, s).map_err(|e| e.to_string()))
-        {
-            Ok(()) => {
-                self.config.push_recent(self.document.skeleton.name.clone(), path.to_string_lossy().into_owned(), false);
+        let tex_count = self.document.skeleton.textures.len();
+        match self.scene.describe(|s| s).write_single_file(
+            &path,
+            self.document.skeleton.clone(),
+            Some(&self.config),
+            false,
+            false,
+        ) {
+            Ok((total_len, _)) => {
+                self.config.push_recent(
+                    self.document.skeleton.name.clone(),
+                    path.to_string_lossy().into_owned(),
+                    false,
+                );
                 self.save_config();
-                self.status_message = format!("已保存工程到 {}", path.display());
+                self.status_message = format!(
+                    "已保存单文件工程 {}（{:.1} KB · 内嵌 {tex_count} 张贴图）",
+                    path.display(),
+                    total_len as f64 / 1024.0
+                );
             }
             Err(err) => self.status_message = format!("保存失败: {err}"),
         }
     }
 
-    // 打开单个 .seric JSON 工程文件（弹窗选择）
+    // 打开单个 .seric 工程文件（弹窗选择）
     pub fn open_seric_dialog(&mut self, ctx: &egui::Context) {
         let Some(path) = rfd::FileDialog::new()
             .set_directory(Self::default_samples_dir())
-            .add_filter("Seric 工程", &["seric", "json"])
+            .add_filter("Seric 单文件工程", &["seric", "json"])
             .pick_file()
         else {
             return;
@@ -159,7 +191,7 @@ impl SericApp {
         self.open_seric_file_path(ctx, &path);
     }
 
-    // 按指定路径打开单个 .seric 文件并登记最近工程
+    // 按指定路径打开单个 .seric 工程文件并登记最近工程
     pub fn open_seric_file_path(&mut self, ctx: &egui::Context, path: &Path) {
         match self.read_document(path) {
             Ok((data, scene)) => {
@@ -168,6 +200,25 @@ impl SericApp {
                 self.save_config();
                 self.replace_skeleton(ctx, data, format!("已打开工程 {}", path.display()));
                 self.scene = scene;
+                let pick = self
+                    .document
+                    .skeleton
+                    .animations
+                    .iter()
+                    .position(|a| a.name.eq_ignore_ascii_case("idle") && a.duration > 0.1)
+                    .or_else(|| {
+                        if self.document.skeleton.animations.first().is_some_and(|a| a.duration <= 0.1) {
+                            self.document.skeleton.animations.iter().position(|a| a.duration > 0.1)
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(idx) = pick {
+                    self.document.instance.set_animation(&self.document.skeleton, Some(idx), true);
+                    self.view.mode = super::EditorMode::Animate;
+                    self.refresh_pose();
+                }
+                self.fit_camera_to_skeleton();
             }
             Err(err) => self.status_message = format!("读取工程失败: {err}"),
         }
@@ -414,18 +465,19 @@ impl SericApp {
             );
             return;
         }
-        let out_pkg = PathBuf::from(&self.config.projects_root).join(format!("{prefix}.sericproj"));
-        match import_dragonbones_to_package(&ske_path, &tex_json, &tex_png, &out_pkg, None, None) {
-            Ok(_) => {
-                self.open_project_package_path(ctx, &out_pkg);
-                self.refresh_project_manager();
-                self.panels.screen = AppScreen::Editor;
+        let staging = temp_import_staging_dir(prefix);
+        match import_dragonbones_to_package(&ske_path, &tex_json, &tex_png, &staging, None, None)
+            .and_then(|_| self.finalize_imported_package_as_single_file(ctx, &staging, prefix))
+        {
+            Ok(_) => {}
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                self.status_message = format!("DragonBones 转换失败: {err}");
             }
-            Err(err) => self.status_message = format!("DragonBones 转换失败: {err}"),
         }
     }
 
-    // 导入 Spine 3.8/4.x JSON 或 3.8/4.x 二进制 .skel（自动匹配同目录 .atlas 与散图 PNG）并生成丝线工程包
+    // 导入 Spine 3.8/4.x JSON 或 3.8/4.x 二进制 .skel（自动匹配同目录 .atlas 与散图 PNG）并生成单文件 .seric 工程
     pub fn import_spine_dialog(&mut self, ctx: &egui::Context) {
         let Some(input_path) = rfd::FileDialog::new()
             .add_filter("Spine Skeleton (.json / .skel)", &["json", "skel", "bytes"])
@@ -442,27 +494,34 @@ impl SericApp {
             .or_else(|| fname.strip_suffix(".skel"))
             .or_else(|| fname.strip_suffix(".json"))
             .unwrap_or(&fname);
-        let out_pkg = PathBuf::from(&self.config.projects_root).join(format!("{stem}.sericproj"));
-        match import_spine_to_package(&input_path, None, &out_pkg, None) {
-            Ok(rep) => {
-                self.open_project_package_path(ctx, &out_pkg);
-                self.refresh_project_manager();
-                self.panels.screen = AppScreen::Editor;
-                self.status_message = format!(
-                    "已导入 Spine {} 工程（骨骼 {} | 插槽 {} | 皮肤 {} | 约束 {} | 动画 {}）",
-                    rep.spine_version,
-                    rep.bone_count,
-                    rep.slot_count,
-                    rep.skin_count,
-                    rep.constraint_count,
-                    rep.anim_count
-                );
+        let staging = temp_import_staging_dir(stem);
+        match import_spine_to_package(&input_path, None, &staging, None) {
+            Ok(rep) => match self.finalize_imported_package_as_single_file(ctx, &staging, stem) {
+                Ok(out_seric) => {
+                    self.status_message = format!(
+                        "已导入 Spine {} 单文件工程 {}（骨骼 {} | 插槽 {} | 皮肤 {} | 约束 {} | 动画 {}）",
+                        rep.spine_version,
+                        out_seric.display(),
+                        rep.bone_count,
+                        rep.slot_count,
+                        rep.skin_count,
+                        rep.constraint_count,
+                        rep.anim_count
+                    );
+                }
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    self.status_message = format!("Spine 单文件封装失败: {err}");
+                }
+            },
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                self.status_message = format!("Spine JSON 导入失败: {err}");
             }
-            Err(err) => self.status_message = format!("Spine JSON 导入失败: {err}"),
         }
     }
 
-    // 导入 Live2D Cubism 3/4/5 模型（.model3.json / .moc3 / .moc.bytes）并生成丝线工程包
+    // 导入 Live2D Cubism 3/4/5 模型（.model3.json / .moc3 / .moc.bytes）并生成单文件 .seric 工程
     pub fn import_live2d_dialog(&mut self, ctx: &egui::Context) {
         let Some(input_path) = rfd::FileDialog::new()
             .add_filter(
@@ -491,26 +550,69 @@ impl SericApp {
                     .and_then(|s| s.to_str())
                     .unwrap_or("live2d_import")
             });
-        let out_pkg = PathBuf::from(&self.config.projects_root).join(format!("{stem}.sericproj"));
-        match import_live2d_to_package(&input_path, &out_pkg, None) {
-            Ok(rep) => {
-                self.open_project_package_path(ctx, &out_pkg);
-                self.refresh_project_manager();
-                self.panels.screen = AppScreen::Editor;
-                self.status_message = format!(
-                    "已导入 Live2D (moc3 v{}) 工程（骨骼 {} | 网格 {} | 裁剪 {} | 皮肤 {} | 滑块 {} | 动画 {}）",
-                    rep.moc_version,
-                    rep.bone_count,
-                    rep.artmesh_count,
-                    rep.clipping_count,
-                    rep.skin_count,
-                    rep.slider_count,
-                    rep.anim_count
-                );
+        let staging = temp_import_staging_dir(stem);
+        match import_live2d_to_package(&input_path, &staging, None) {
+            Ok(rep) => match self.finalize_imported_package_as_single_file(ctx, &staging, stem) {
+                Ok(out_seric) => {
+                    self.status_message = format!(
+                        "已导入 Live2D (moc3 v{}) 单文件工程 {}（骨骼 {} | 网格 {} | 裁剪 {} | 皮肤 {} | 滑块 {} | 动画 {}）",
+                        rep.moc_version,
+                        out_seric.display(),
+                        rep.bone_count,
+                        rep.artmesh_count,
+                        rep.clipping_count,
+                        rep.skin_count,
+                        rep.slider_count,
+                        rep.anim_count
+                    );
+                }
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    self.status_message = format!("Live2D 单文件封装失败: {err}");
+                }
+            },
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                self.status_message = format!("Live2D 导入失败: {err}");
             }
-            Err(err) => self.status_message = format!("Live2D 导入失败: {err}"),
         }
     }
+
+    // 将外部格式临时导入结果封装为单文件 .seric，清理临时目录并立即打开
+    fn finalize_imported_package_as_single_file(
+        &mut self,
+        ctx: &egui::Context,
+        staging_dir: &Path,
+        stem: &str,
+    ) -> Result<PathBuf, String> {
+        let proj_path = staging_dir.join("project.seric");
+        let text = std::fs::read_to_string(&proj_path)
+            .map_err(|e| format!("读取临时导入工程 {} 失败：{e}", proj_path.display()))?;
+        let mut skel = from_json_str(&text)?;
+        resolve_relative_assets(&mut skel, staging_dir);
+        let root = PathBuf::from(&self.config.projects_root);
+        let _ = std::fs::create_dir_all(&root);
+        let out_seric = root.join(format!("{stem}.seric"));
+        super::scene::SceneState::default()
+            .describe(|s| s)
+            .write_single_file(&out_seric, skel, None, true, false)?;
+        let _ = std::fs::remove_dir_all(staging_dir);
+        self.open_seric_file_path(ctx, &out_seric);
+        self.refresh_project_manager();
+        self.panels.screen = AppScreen::Editor;
+        Ok(out_seric)
+    }
+}
+
+// 为外部格式导入生成临时暂存目录，封装为单文件 .seric 后立即删除
+fn temp_import_staging_dir(stem: &str) -> PathBuf {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    crate::platform::user_dir("cache")
+        .join("import_staging")
+        .join(format!("{stem}_{}_{ts}", std::process::id()))
 }
 
 pub(super) fn resolve_relative_assets(data: &mut SkeletonData, base_dir: &Path) {

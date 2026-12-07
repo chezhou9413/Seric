@@ -366,6 +366,7 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
         p.show_toolbar = true;
         p.show_bones = true;
         p.show_grid = true;
+        p.apply_dock_preset(crate::config::dock::DockPreset::ClassicRight);
     }
     if app.config.viewport_bg_gray < 60 {
         app.config.viewport_bg_gray = 62;

@@ -5,7 +5,7 @@ use super::scene::{SceneState, SecondarySkeleton};
 use super::{EditorConfig, SericApp};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
-use seric_core::{SkeletonData, compile_skeleton, from_json_str, to_json_string};
+use seric_core::{SkeletonData, compile_skeleton, from_json_str};
 use std::path::{Component, Path};
 
 //单文件直接内嵌骨架，工程包清单保存同目录内的文件名。
@@ -122,10 +122,36 @@ impl SericApp {
         .map_err(|e| format!("序列化工程失败：{e}"))
     }
 
-    //载入独立工程或备份，全部数据完成校验后交给调用方切换。
-    pub(super) fn read_document(&self, path: &Path) -> Result<(SkeletonData, SceneState), String> {
-        let text = std::fs::read_to_string(path)
+    //载入自包含单文件 .seric 工程（或纯 JSON 快照），全部数据与贴图校验通过后交给调用方切换。
+    pub(crate) fn read_document(&self, path: &Path) -> Result<(SkeletonData, SceneState), String> {
+        let raw = std::fs::read(path)
             .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+        if seric_pipeline::single_file::is_single_file_bundle(&raw) {
+            let entries = seric_pipeline::single_file::decode_bundle(&raw)?;
+            let cache_dir = crate::platform::user_dir("cache/projects")
+                .join(seric_pipeline::single_file::bundle_cache_key(&raw));
+            seric_pipeline::single_file::unpack_bundle_media(&entries, &cache_dir)?;
+            let proj_bytes = entries
+                .iter()
+                .find(|(k, _)| k == "project.json")
+                .map(|(_, v)| v.as_slice())
+                .ok_or_else(|| format!("单文件工程 {} 缺少 project.json", path.display()))?;
+            let file: ProjectFile<SkeletonData> = serde_json::from_slice(proj_bytes)
+                .map_err(|e| format!("解析 {} 失败：{e}", path.display()))?;
+            let prepare = |mut data: SkeletonData| {
+                compile_skeleton(&mut data)?;
+                resolve_relative_assets(&mut data, &cache_dir);
+                Ok(data)
+            };
+            let scene = match file.scene {
+                Some(scene) => SceneState::assemble(scene, &self.config, prepare)?,
+                None => SceneState::default(),
+            };
+            return Ok((prepare(file.primary)?, scene));
+        }
+
+        let text = String::from_utf8(raw)
+            .map_err(|_| format!("读取 {} 失败：文件不是有效的 UTF-8 JSON 或 Seric 容器", path.display()))?;
         let file: ProjectFile<SkeletonData> = serde_json::from_str(&text)
             .map_err(|e| format!("解析 {} 失败：{e}", path.display()))?;
         let prepare = |mut data: SkeletonData| {
@@ -144,84 +170,99 @@ impl SericApp {
 }
 
 impl<T: std::borrow::Borrow<SkeletonData>> SceneFile<T> {
-    //文件菜单和导出中心交付相同的多角色工程，资源齐备后才替换原目录。
-    pub(crate) fn write_project(
+    // 导出 Blender 风格自包含单文件 .seric（主骨架、附加角色、全部贴图与音频、可选 SRB 与布局一次性内嵌）
+    pub(crate) fn write_single_file(
         &self,
         dest: &Path,
         mut primary: SkeletonData,
         workspace: Option<&EditorConfig>,
         include_srb: bool,
         pretty: bool,
-    ) -> Result<usize, String> {
-        seric_pipeline::project_package::publish(dest, |dir| {
-            seric_pipeline::copy_project_assets(&mut primary, &dir.join("assets"), "assets")?;
-            let mut size = 0;
-            if include_srb {
-                let runtime = dir.join("runtime");
-                std::fs::create_dir(&runtime).map_err(|e| format!("创建运行时目录失败：{e}"))?;
-                let bytes = seric_core::encode_srb(&primary)?;
-                size = bytes.len();
-                seric_pipeline::write_file_atomic(runtime.join("skeleton.srb"), bytes)
-                    .map_err(|e| format!("写入 skeleton.srb 失败：{e}"))?;
-            }
-            if let Some(layout) = workspace {
-                let bytes = serde_json::to_vec_pretty(layout)
-                    .map_err(|e| format!("序列化布局失败：{e}"))?;
-                seric_pipeline::write_file_atomic(dir.join("workspace.json"), bytes)
-                    .map_err(|e| format!("写入 workspace.json 失败：{e}"))?;
-            }
-            let manifest = serde_json::json!({
-                "format": "seric-project-package", "version": 1, "project_name": primary.name,
-                "bones": primary.bones.len(), "slots": primary.slots.len(),
-                "animations": primary.animations.len(), "textures": primary.textures.len()
-            });
-            let bytes =
-                serde_json::to_vec_pretty(&manifest).map_err(|e| format!("序列化清单失败：{e}"))?;
-            seric_pipeline::write_file_atomic(dir.join("manifest.json"), bytes)
-                .map_err(|e| format!("写入 manifest.json 失败：{e}"))?;
-            self.save_package(dir)?;
-            let bytes = if pretty {
-                serde_json::to_vec_pretty(&primary)
-            } else {
-                serde_json::to_vec(&primary)
-            }
-            .map_err(|e| format!("序列化工程失败：{e}"))?;
-            seric_pipeline::write_file_atomic(dir.join("project.seric"), bytes)
-                .map_err(|e| format!("写入 project.seric 失败：{e}"))?;
-            Ok(size)
-        })
-    }
+    ) -> Result<(usize, usize), String> {
+        let mut owned_entries: Vec<(String, Vec<u8>)> = Vec::new();
+        owned_entries.extend(
+            seric_pipeline::single_file::collect_skeleton_asset_entries(&mut primary, "assets")?,
+        );
 
-    //每个附加骨架分别写入自己的资源目录。
-    pub(super) fn save_package(&self, pkg_dir: &Path) -> Result<(), String> {
-        let sec_dir = pkg_dir.join("secondary");
-        if !sec_dir.exists() && self.secondary.is_empty() && self.active_offset == [0.0; 2] {
-            return Ok(());
-        }
-        std::fs::create_dir_all(&sec_dir).map_err(|e| format!("创建附加骨架目录失败：{e}"))?;
-        let mut secondary = Vec::with_capacity(self.secondary.len());
-        for (i, entry) in self.secondary.iter().enumerate() {
-            let name = format!("skeleton_{i:02}.seric");
-            let assets = format!("assets_{i:02}");
-            let mut portable = entry.file.borrow().clone();
-            seric_pipeline::copy_project_assets(&mut portable, &sec_dir.join(&assets), &assets)?;
-            seric_pipeline::write_file_atomic(sec_dir.join(&name), to_json_string(&portable)?)
-                .map_err(|e| format!("写入附加骨架 {name} 失败：{e}"))?;
-            secondary.push(SceneEntry {
-                file: name,
-                offset_x: entry.offset_x,
-                offset_y: entry.offset_y,
-                visible: entry.visible,
-                locked: entry.locked,
-            });
-        }
-        let manifest = SceneFile {
-            active_offset: self.active_offset,
-            secondary,
+        let scene_opt = if self.secondary.is_empty() && self.active_offset == [0.0; 2] {
+            None
+        } else {
+            let mut sec_entries = Vec::with_capacity(self.secondary.len());
+            for (i, entry) in self.secondary.iter().enumerate() {
+                let mut sec_skel = entry.file.borrow().clone();
+                let prefix = format!("secondary/{i:02}/assets");
+                owned_entries.extend(
+                    seric_pipeline::single_file::collect_skeleton_asset_entries(&mut sec_skel, &prefix)?,
+                );
+                sec_entries.push(SceneEntry {
+                    file: sec_skel,
+                    offset_x: entry.offset_x,
+                    offset_y: entry.offset_y,
+                    visible: entry.visible,
+                    locked: entry.locked,
+                });
+            }
+            Some(SceneFile {
+                active_offset: self.active_offset,
+                secondary: sec_entries,
+            })
         };
-        let text = serde_json::to_string_pretty(&manifest)
-            .map_err(|e| format!("序列化场景清单失败：{e}"))?;
-        seric_pipeline::write_file_atomic(sec_dir.join("scene.json"), text)
-            .map_err(|e| format!("写入场景清单失败：{e}"))
+
+        let manifest = serde_json::json!({
+            "format": "seric-single-project",
+            "version": 1,
+            "project_name": primary.name,
+            "bones": primary.bones.len(),
+            "slots": primary.slots.len(),
+            "animations": primary.animations.len(),
+            "textures": primary.textures.len()
+        });
+        let manifest_bytes = serde_json::to_vec(&manifest)
+            .map_err(|e| format!("序列化工程清单失败：{e}"))?;
+
+        let srb_bytes = if include_srb {
+            Some(seric_core::encode_srb(&primary)?)
+        } else {
+            None
+        };
+        let srb_len = srb_bytes.as_ref().map_or(0, Vec::len);
+
+        let workspace_bytes = match workspace {
+            Some(cfg) => Some(
+                serde_json::to_vec_pretty(cfg)
+                    .map_err(|e| format!("序列化工作区布局失败：{e}"))?,
+            ),
+            None => None,
+        };
+
+        let project_payload = ProjectFile {
+            primary,
+            scene: scene_opt,
+        };
+        let project_bytes = if pretty {
+            serde_json::to_vec_pretty(&project_payload)
+        } else {
+            serde_json::to_vec(&project_payload)
+        }
+        .map_err(|e| format!("序列化单文件工程失败：{e}"))?;
+
+        let mut bundle_refs: Vec<(&str, &[u8])> = Vec::with_capacity(owned_entries.len() + 4);
+        bundle_refs.push(("manifest.json", &manifest_bytes));
+        bundle_refs.push(("project.json", &project_bytes));
+        if let Some(wb) = &workspace_bytes {
+            bundle_refs.push(("workspace.json", wb));
+        }
+        if let Some(sb) = &srb_bytes {
+            bundle_refs.push(("runtime/skeleton.srb", sb));
+        }
+        for (name, bytes) in &owned_entries {
+            bundle_refs.push((name.as_str(), bytes.as_slice()));
+        }
+
+        let packed = seric_pipeline::single_file::encode_bundle(&bundle_refs)?;
+        let total_len = packed.len();
+        seric_pipeline::write_file_atomic(dest, packed)
+            .map_err(|e| format!("写入单文件工程 {} 失败：{e}", dest.display()))?;
+        Ok((total_len, srb_len))
     }
 }

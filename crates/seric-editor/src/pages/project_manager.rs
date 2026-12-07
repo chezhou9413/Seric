@@ -57,9 +57,7 @@ fn inspect_project(json_file: &Path, entry_path: &Path, is_package: bool) -> Man
     let size_kb = std::fs::metadata(json_file)
         .map(|meta| (meta.len() / 1024).max(1))
         .unwrap_or(0);
-    if is_package
-        && let Some(m) = read_package_manifest(entry_path)
-    {
+    if let Some(m) = read_package_manifest(entry_path) {
         return ManagedProject {
             name: if m.project_name.is_empty() { fallback } else { m.project_name },
             path: entry_path.to_path_buf(),
@@ -168,11 +166,8 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                 {
                     app.create_blank_project(ui.ctx());
                 }
-                if ui.button(lang.text("打开 .seric...", "Open .seric...")).clicked() {
+                if ui.button(lang.text("打开工程 (.seric)...", "Open Project (.seric)...")).clicked() {
                     app.open_seric_dialog(ui.ctx());
-                }
-                if ui.button(lang.text("导入工程包...", "Import Package...")).clicked() {
-                    app.import_project_package_dialog(ui.ctx());
                 }
                 if ui.button(lang.text("导入 Spine...", "Import Spine...")).clicked() {
                     app.import_spine_dialog(ui.ctx());
@@ -183,7 +178,7 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                 if ui.button(lang.text("导入 PSD...", "Import PSD...")).clicked() {
                     app.import_psd_dialog(ui.ctx());
                 }
-                if ui.button(lang.text("导出当前工程包", "Export Package")).clicked() {
+                if ui.button(lang.text("导出单文件工程 (.seric)", "Export Project (.seric)")).clicked() {
                     app.export_project_package_dialog();
                     app.refresh_project_manager();
                 }
@@ -221,8 +216,8 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                                 ui.vertical_centered(|ui| {
                                     ui.label(
                                         RichText::new(lang.text(
-                                            "当前目录下没有匹配的 .seric 或 .sericproj 工程",
-                                            "No matching .seric or .sericproj projects found",
+                                            "当前目录下没有匹配的 .seric 工程",
+                                            "No matching .seric projects found",
                                         ))
                                         .size(13.5)
                                         .color(pal.text_muted),
@@ -405,10 +400,9 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
         } else {
             path.with_extension("srb")
         };
-        let res = std::fs::read_to_string(&json_path)
-            .map_err(|e| e.to_string())
-            .and_then(|s| from_json_str(&s))
-            .and_then(|skel| encode_srb(&skel))
+        let res = app
+            .read_document(&json_path)
+            .and_then(|(skel, _)| encode_srb(&skel))
             .and_then(|bytes| {
                 let n = bytes.len();
                 seric_pipeline::write_file_atomic(&srb_path, bytes).map(|()| n).map_err(|e| e.to_string())

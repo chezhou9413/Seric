@@ -729,6 +729,7 @@ fn show_empty_filter_state(
 
 fn open_case_item(app: &mut SericApp, ctx: &egui::Context, case: &CaseItem) {
     match &case.path {
+        Some(p) if p.is_file() => app.open_seric_file_path(ctx, p),
         Some(dir) => app.open_project_package_path(ctx, dir),
         None => {
             let demo = create_demo_skeleton();

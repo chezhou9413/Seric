@@ -3,7 +3,7 @@
 use super::session::DocumentState;
 use super::{EditorConfig, SericApp};
 use eframe::egui;
-use seric_core::{SkeletonData, build_render_data, compile_skeleton, from_json_str};
+use seric_core::{SkeletonData, build_render_data, compile_skeleton};
 
 //附加角色的位置与编辑会话。
 #[derive(Clone)]
@@ -73,7 +73,7 @@ impl SericApp {
         self.add_secondary_skeleton(copy, offset);
     }
 
-    //从单骨架工程导入角色，资源相对于原文件定位。
+    //从单文件 .seric 工程导入附加角色（自动解包内嵌贴图）
     pub fn import_secondary_skeleton_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Seric 骨架工程", &["seric", "json"])
@@ -81,14 +81,8 @@ impl SericApp {
         else {
             return;
         };
-        match std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|txt| from_json_str(&txt))
-        {
-            Ok(mut skeleton) => {
-                if let Some(parent) = path.parent() {
-                    super::io_ops::resolve_relative_assets(&mut skeleton, parent);
-                }
+        match self.read_document(&path) {
+            Ok((skeleton, _)) => {
                 let offset = self.scene.active_offset
                     + egui::vec2(180.0 * (self.scene.secondary.len() + 1) as f32, 0.0);
                 self.add_secondary_skeleton(skeleton, offset);
@@ -190,24 +184,29 @@ mod tests {
 
         assert_eq!(app.scene.secondary[0].document.history.undo_len(), 1);
 
-        //工程包保留所有角色。
+        //单文件 .seric 保留主角色与全部附加角色。
         let tmp = std::env::temp_dir().join(format!("seric_scene_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        app.scene.describe(|s| s).save_package(&tmp).unwrap();
+        let file_multi = tmp.join("multi.seric");
+        app.scene
+            .describe(|s| s)
+            .write_single_file(&file_multi, app.document.skeleton.clone(), None, true, false)
+            .unwrap();
 
-        app.scene.secondary.clear();
-        app.scene = SceneState::load_package(&tmp, &app.config).unwrap();
-        assert_eq!(app.scene.secondary.len(), 1);
-        assert_eq!(app.scene.secondary[0].document.skeleton.name, primary_name);
+        let (loaded_primary, loaded_scene) = app.read_document(&file_multi).unwrap();
+        assert_eq!(loaded_primary.name, extra_name);
+        assert_eq!(loaded_scene.secondary.len(), 1);
+        assert_eq!(loaded_scene.secondary[0].document.skeleton.name, primary_name);
+
+        let file_single = tmp.join("single.seric");
         app.scene = SceneState::default();
-        app.scene.describe(|s| s).save_package(&tmp).unwrap();
-        assert!(
-            SceneState::load_package(&tmp, &app.config)
-                .unwrap()
-                .secondary
-                .is_empty()
-        );
+        app.scene
+            .describe(|s| s)
+            .write_single_file(&file_single, app.document.skeleton.clone(), None, false, false)
+            .unwrap();
+        let (_, empty_scene) = app.read_document(&file_single).unwrap();
+        assert!(empty_scene.secondary.is_empty());
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 }

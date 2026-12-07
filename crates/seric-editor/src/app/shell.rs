@@ -7,7 +7,7 @@ use crate::pages::{
 };
 use crate::plugins;
 use crate::tutorial;
-use crate::ui::{curve_editor, outliner, properties, theme, timeline, topbar, viewport};
+use crate::ui::{curve_editor, dock_layout, theme, topbar};
 use eframe::egui::{self, Stroke};
 
 impl eframe::App for SericApp {
@@ -136,116 +136,9 @@ fn advance_editor_frame(app: &mut SericApp, ctx: &egui::Context, dt: f32) {
     }
 }
 
-// 渲染主编辑器停靠区（底部时间轴、左侧插件栏、右侧大纲与属性区、中央 2D 视口）
+// 渲染 Blender 风格可自由拆分、合并与拖拽停靠的主工作区
 fn show_editor_dock_layout(app: &mut SericApp, ctx: &egui::Context, pal: theme::LivePalette) {
-    let page = app.active_page().clone();
-    let anim_dur = if app.config.enable_animations { 0.16 } else { 0.0 };
-
-    let tl_open_t = ctx.animate_bool_with_time(
-        egui::Id::new("anim_timeline_dock"),
-        page.show_timeline,
-        anim_dur,
-    );
-    if tl_open_t > 0.02 {
-        let tl_resp = egui::TopBottomPanel::bottom("seric_timeline")
-            .resizable(page.show_timeline)
-            .default_height(152.0 * tl_open_t)
-            .min_height((112.0 * tl_open_t).max(16.0))
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.bg_timeline)
-                    .stroke(Stroke::new(1.0_f32, pal.border_dark)),
-            )
-            .show(ctx, |ui| {
-                if tl_open_t < 0.99 {
-                    ui.multiply_opacity(tl_open_t);
-                }
-                timeline::show_timeline(app, ui);
-            });
-        app.record_tutorial_target("timeline_bar", tl_resp.response.rect);
-    }
-
-    let plg_open_t = ctx.animate_bool_with_time(
-        egui::Id::new("anim_plugins_dock"),
-        page.show_plugins,
-        anim_dur,
-    );
-    if plg_open_t > 0.02 {
-        egui::SidePanel::left("seric_plugins_dock")
-            .resizable(page.show_plugins)
-            .default_width(250.0 * plg_open_t)
-            .min_width((210.0_f32.min(ctx.screen_rect().width() * 0.23) * plg_open_t).max(1.0))
-            .max_width((ctx.screen_rect().width() * 0.32).max(1.0))
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.bg_panel)
-                    .stroke(Stroke::new(1.0_f32, pal.border_dark)),
-            )
-            .show(ctx, |ui| {
-                if plg_open_t < 0.99 {
-                    ui.multiply_opacity(plg_open_t);
-                }
-                plugins::show_plugin_panel(app, ui);
-            });
-    }
-
-    let show_right = page.show_outliner || page.show_properties;
-    let right_open_t =
-        ctx.animate_bool_with_time(egui::Id::new("anim_right_dock"), show_right, anim_dur);
-    if right_open_t > 0.02 {
-        egui::SidePanel::right("seric_right_dock")
-            .resizable(show_right)
-            .default_width(316.0 * right_open_t)
-            .min_width((276.0_f32.min(ctx.screen_rect().width() * 0.29) * right_open_t).max(1.0))
-            .max_width(460.0_f32.min(ctx.screen_rect().width() * 0.40).max(1.0))
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.bg_panel)
-                    .stroke(Stroke::new(1.0_f32, pal.border_dark)),
-            )
-            .show(ctx, |ui| {
-                if right_open_t < 0.99 {
-                    ui.multiply_opacity(right_open_t);
-                }
-                match (page.show_outliner, page.show_properties) {
-                    (true, true) => {
-                        let out_resp = egui::TopBottomPanel::top("outliner_split")
-                            .resizable(true)
-                            .default_height(236.0)
-                            .min_height(130.0)
-                            .frame(egui::Frame::new().fill(pal.bg_panel))
-                            .show_inside(ui, |ui| outliner::show_outliner(app, ui));
-                        let prop_resp = egui::CentralPanel::default()
-                            .frame(
-                                egui::Frame::new()
-                                    .fill(pal.bg_panel)
-                                    .stroke(Stroke::new(1.0_f32, pal.border_dark)),
-                            )
-                            .show_inside(ui, |ui| properties::show_properties(app, ui));
-                        app.record_tutorial_target("outliner_panel", out_resp.response.rect);
-                        app.record_tutorial_target("properties_rail", prop_resp.response.rect);
-                    }
-                    (true, false) => {
-                        let r = ui.available_rect_before_wrap();
-                        outliner::show_outliner(app, ui);
-                        app.record_tutorial_target("outliner_panel", r);
-                    }
-                    (false, true) => {
-                        let r = ui.available_rect_before_wrap();
-                        properties::show_properties(app, ui);
-                        app.record_tutorial_target("properties_rail", r);
-                    }
-                    (false, false) => {}
-                }
-            });
-    }
-
-    let bg_g = app.config.viewport_bg_gray;
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(egui::Color32::from_rgb(bg_g, bg_g, bg_g)))
-        .show(ctx, |ui| {
-            viewport::show_viewport(app, ui);
-        });
+    dock_layout::show_dock_workspace(app, ctx, pal);
 }
 
 // 统一渲染全部可拖动、可缩放的独立与悬浮工具窗口

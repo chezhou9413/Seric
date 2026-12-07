@@ -10,6 +10,7 @@ pub use audio::{DecodedAudio, compute_waveform_peaks, decode_wav_bytes, encode_m
 pub mod formats;
 pub mod output;
 pub mod project_package;
+pub mod single_file;
 
 pub use formats::dragonbones::{DragonBonesReport, import_dragonbones_to_package};
 pub use formats::live2d::{Live2DImportReport, import_live2d_to_package, import_live2d_to_skeleton};

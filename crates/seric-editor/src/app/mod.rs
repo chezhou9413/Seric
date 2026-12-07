@@ -295,11 +295,15 @@ impl SericApp {
         &mut self.config.pages[idx]
     }
 
-    // 跳转到指定属性编辑专页，并确保右侧属性面板处于展开可见状态
+    // 跳转到指定属性编辑专页，并确保停靠树中的属性或约束区域处于激活可见状态
     pub fn open_property_tab(&mut self, tab: PropertyTab) {
         self.panels.prop_tab = tab;
-        if !self.active_page().show_properties {
-            self.active_page_mut().show_properties = true;
+        let page = self.active_page_mut();
+        let tree = page.ensure_dock_layout();
+        let had_props = tree.contains_kind(crate::config::dock::EditorAreaKind::Properties);
+        tree.focus_or_open_kind(crate::config::dock::EditorAreaKind::Properties);
+        page.sync_flags_from_dock();
+        if !had_props {
             self.save_config();
         }
     }

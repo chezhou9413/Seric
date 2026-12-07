@@ -273,3 +273,85 @@ pub fn show_properties(app: &mut SericApp, ui: &mut egui::Ui) {
         });
     });
 }
+
+// 独立的约束专板（IK / 物理 / 变换·路径·滑块·皮肤），可与属性面板分开排版或合并成页签
+pub fn show_constraints_panel(app: &mut SericApp, ui: &mut egui::Ui) {
+    let lang = app.config.language;
+    let pal = theme::palette();
+    let ik_count = app
+        .document
+        .skeleton
+        .constraints
+        .iter()
+        .filter(|c| matches!(c, Constraint::Ik(_)))
+        .count();
+    let phy_count = app
+        .document
+        .skeleton
+        .constraints
+        .iter()
+        .filter(|c| matches!(c, Constraint::Physics(_)))
+        .count();
+    let rig_count = app
+        .document
+        .skeleton
+        .constraints
+        .len()
+        .saturating_sub(ik_count + phy_count);
+
+    let sub_id = egui::Id::new("seric_constraints_panel_subtab");
+    let mut sub_tab: u8 = ui.ctx().data(|d| d.get_temp(sub_id).unwrap_or(2));
+
+    egui::Frame::new()
+        .fill(pal.bg_subheader)
+        .stroke(Stroke::new(1.0_f32, pal.border_dark))
+        .inner_margin(Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let items = [
+                    (0u8, SvgIcon::Ik, format!("IK ({ik_count})"), Color32::from_rgb(76, 232, 208)),
+                    (1u8, SvgIcon::Physics, format!("{} ({phy_count})", lang.text("物理", "Physics")), Color32::from_rgb(112, 186, 255)),
+                    (2u8, SvgIcon::Link, format!("{} ({rig_count})", lang.text("变换/路径/滑块", "Rig/Path")), pal.accent_warm),
+                ];
+                for (idx, icon, label, col) in items {
+                    let active = sub_tab == idx;
+                    if svg_icons::svg_chip_btn(ui, icon, col, &label, active, col, &label).clicked() {
+                        sub_tab = idx;
+                    }
+                }
+            });
+        });
+    ui.ctx().data_mut(|d| d.insert_temp(sub_id, sub_tab));
+
+    egui::ScrollArea::vertical()
+        .id_salt(("constraints_panel_scroll", sub_tab))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(Margin::symmetric(6, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().slider_width = (ui.available_width() * 0.34).clamp(32.0, 105.0);
+                    match sub_tab {
+                        0 => {
+                            rig_tab::show_ik_tab(app, ui);
+                            crate::plugins::ui_runtime::show_plugin_mounted_panels(
+                                app,
+                                ui,
+                                seric_plugin_api::PluginUiMount::PropertiesIk,
+                            );
+                        }
+                        1 => {
+                            rig_tab::show_physics_tab(app, ui);
+                            crate::plugins::ui_runtime::show_plugin_mounted_panels(
+                                app,
+                                ui,
+                                seric_plugin_api::PluginUiMount::PropertiesPhysics,
+                            );
+                        }
+                        _ => rig_tab::show_rig_tab(app, ui),
+                    }
+                });
+        });
+}

@@ -159,16 +159,26 @@ fn write_export(
             })
         }
         ExportTarget::ProjectPackage => {
-            let pkg = dir.join(format!("{stem}.sericproj"));
+            let out = dir.join(format!("{stem}.seric"));
             let mut portable = skeleton.clone();
             if options.pkg_strip_unused_textures {
                 strip_unused_textures(&mut portable);
             }
-            scene.ok_or("工程包缺少场景快照")?.write_project(
-                &pkg, portable, options.pkg_include_workspace.then_some(config),
-                options.pkg_include_srb, options.pkg_pretty_json,
+            let (total_len, _) = scene.ok_or("单文件工程缺少场景快照")?.write_single_file(
+                &out,
+                portable,
+                options.pkg_include_workspace.then_some(config),
+                options.pkg_include_srb,
+                options.pkg_pretty_json,
             )?;
-            Ok((format!("已导出便携工程包：{}", pkg.display()), pkg))
+            Ok((
+                format!(
+                    "已导出单文件工程：{}（{:.1} KB）",
+                    out.display(),
+                    total_len as f64 / 1024.0
+                ),
+                dir.clone(),
+            ))
         }
         ExportTarget::SpineJson => {
             let out = dir.join(format!("{stem}.json"));

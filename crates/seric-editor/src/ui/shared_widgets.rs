@@ -166,14 +166,40 @@ pub fn workspace_page_editor_ui(
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(4.0);
-    changed |= ui.checkbox(&mut page.show_outliner, lang.text("大纲视图 (Outliner)", "Outliner")).changed();
-    changed |= ui.checkbox(&mut page.show_properties, lang.text("属性编辑器 (Properties)", "Properties")).changed();
-    changed |= ui.checkbox(&mut page.show_timeline, lang.text("底部时间轴 (Timeline)", "Timeline")).changed();
+    if ui.checkbox(&mut page.show_outliner, lang.text("层级树 (Outliner)", "Outliner")).changed() {
+        let show = page.show_outliner;
+        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Outliner, show);
+        changed = true;
+    }
+    if ui.checkbox(&mut page.show_properties, lang.text("属性编辑器 (Properties)", "Properties")).changed() {
+        let show = page.show_properties;
+        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Properties, show);
+        changed = true;
+    }
+    if ui.checkbox(&mut page.show_timeline, lang.text("底部时间轴 (Timeline)", "Timeline")).changed() {
+        let show = page.show_timeline;
+        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Timeline, show);
+        changed = true;
+    }
     changed |= ui.checkbox(&mut page.show_toolbar, lang.text("视口左侧工具栏", "Viewport Toolbar")).changed();
-    changed |= ui.checkbox(&mut page.show_plugins, lang.text("插件侧边栏 (Plugins)", "Plugins Panel")).changed();
+    if ui.checkbox(&mut page.show_plugins, lang.text("插件侧边栏 (Plugins)", "Plugins Panel")).changed() {
+        let show = page.show_plugins;
+        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Plugins, show);
+        changed = true;
+    }
     changed |= ui.checkbox(&mut page.show_bones, lang.text("视口骨骼与操纵杆", "Bones & Gizmos")).changed();
     changed |= ui.checkbox(&mut page.show_grid, lang.text("视口背景网格", "Viewport Grid")).changed();
     changed |= ui.checkbox(&mut page.show_onion_skin, lang.text("洋葱皮残影", "Onion Skin")).changed();
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(lang.text("快速布局：", "Preset:")).color(theme::palette().text_muted));
+        for preset in crate::config::dock::DockPreset::ALL {
+            if ui.small_button(preset.label(lang)).clicked() {
+                page.apply_dock_preset(preset);
+                changed = true;
+            }
+        }
+    });
     changed
 }
 
@@ -343,13 +369,17 @@ pub struct PackageManifestSummary {
     pub textures: usize,
 }
 
-// 读取并解析工程包目录下的 manifest.json
-pub fn read_package_manifest(pkg_dir: &Path) -> Option<PackageManifestSummary> {
-    let text = std::fs::read_to_string(pkg_dir.join("manifest.json")).ok()?;
+// 读取单文件 .seric 或工程目录的 manifest.json 摘要
+pub fn read_package_manifest(path: &Path) -> Option<PackageManifestSummary> {
+    if path.is_file() {
+        let val = seric_pipeline::single_file::read_bundle_manifest(path)?;
+        return serde_json::from_value(val).ok();
+    }
+    let text = std::fs::read_to_string(path.join("manifest.json")).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-// 递归两层扫描目录下的 .sericproj 工程包目录（无写盘副作用）
+// 递归两层扫描目录下的单文件 .seric 与 .sericproj 工程（无写盘副作用）
 pub fn scan_sericproj_packages(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     collect_packages_recursive(dir, 0, &mut out);
@@ -362,13 +392,17 @@ fn collect_packages_recursive(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) 
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if seric_pipeline::project_package::is_work_directory(&path) || !path.is_dir() {
+        if seric_pipeline::project_package::is_work_directory(&path) {
             continue;
         }
-        if path.join("project.seric").exists() {
+        if path.is_dir() {
+            if path.join("project.seric").exists() {
+                out.push(path);
+            } else if depth < 2 {
+                collect_packages_recursive(&path, depth + 1, out);
+            }
+        } else if path.extension().and_then(|e| e.to_str()) == Some("seric") {
             out.push(path);
-        } else if depth < 2 {
-            collect_packages_recursive(&path, depth + 1, out);
         }
     }
 }

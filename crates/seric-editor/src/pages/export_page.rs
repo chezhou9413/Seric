@@ -56,8 +56,8 @@ impl ExportTarget {
             ),
             Self::ProjectPackage => (
                 SvgIcon::PackageOut,
-                lang.text("便携工程包 (.sericproj)", "Portable Package (.sericproj)"),
-                lang.text("打包源工程、全部贴图与预编译 .srb", "Self-contained project folder"),
+                lang.text("单文件工程 (.seric)", "Single-File Project (.seric)"),
+                lang.text("自包含单文件，内嵌骨架、贴图、音频与布局", "Self-contained single .seric project file"),
             ),
             Self::SpineJson => (
                 SvgIcon::Spine,
@@ -1009,19 +1009,7 @@ fn build_preview_manifest(app: &SericApp) -> Vec<String> {
         }
         ExportTarget::SrbBinary => vec![dir.join(format!("{stem}.srb")).display().to_string()],
         ExportTarget::ProjectPackage => {
-            let pkg = dir.join(format!("{stem}.sericproj"));
-            let mut v = vec![
-                pkg.join("project.seric").display().to_string(),
-                pkg.join("manifest.json").display().to_string(),
-                pkg.join("assets/*").display().to_string(),
-            ];
-            if app.panels.export_state.pkg_include_srb {
-                v.push(pkg.join("runtime/skeleton.srb").display().to_string());
-            }
-            if app.panels.export_state.pkg_include_workspace {
-                v.push(pkg.join("workspace.json").display().to_string());
-            }
-            v
+            vec![dir.join(format!("{stem}.seric")).display().to_string()]
         }
         ExportTarget::SpineJson => {
             let mut v = vec![dir.join(format!("{stem}.json")).display().to_string()];
