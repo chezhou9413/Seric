@@ -114,7 +114,7 @@
 
             <div class="stage-hud-tools">
               <button id="hero-btn-bones" type="button" class="hud-chip" aria-pressed="false" data-i18n="hero.btnBones">骨骼叠加</button>
-              <button id="hero-btn-gust" type="button" class="hud-chip" data-i18n="hero.btnGust">拂风测试</button>
+              <button id="hero-btn-wire" type="button" class="hud-chip" aria-pressed="false" data-i18n="hero.btnWire">网格线框</button>
               <button id="hero-btn-refit" type="button" class="hud-chip" data-i18n="hero.btnRefit">复位视角</button>
             </div>
 
@@ -173,33 +173,6 @@
                 </label>
               </div>
 
-              <div id="lab-skin-group" class="insp-group" hidden>
-                <div class="insp-head">
-                  <span data-i18n="lab.secSkins">实时皮肤换装</span>
-                </div>
-                <div id="lab-skins" class="anim-chips"></div>
-              </div>
-
-              <div id="lab-physics-group" class="insp-group">
-                <div class="insp-head">
-                  <span data-i18n="lab.secPhysics">实时物理约束</span>
-                </div>
-                <label class="slider-row">
-                  <span data-i18n="lab.windLabel">风力偏移</span>
-                  <input id="lab-wind" type="range" min="-30" max="30" step="1" value="0" />
-                  <output id="lab-wind-out">0</output>
-                </label>
-                <label class="slider-row">
-                  <span data-i18n="lab.gravityLabel">重力倍率</span>
-                  <input id="lab-gravity" type="range" min="0" max="2.5" step="0.1" value="1" />
-                  <output id="lab-gravity-out">1.0x</output>
-                </label>
-                <div class="toggle-grid">
-                  <button id="lab-gust" type="button" class="chip-btn is-cyan" data-i18n="lab.btnGust">施加阵风</button>
-                  <button id="lab-reset-phys" type="button" class="chip-btn" data-i18n="lab.btnResetPhys">重置惯性</button>
-                </div>
-              </div>
-
               <div class="insp-group">
                 <div class="insp-head">
                   <span data-i18n="lab.secOverlays">运行时实时检视</span>
@@ -218,19 +191,12 @@
                 </div>
                 <div id="lab-pick-box" class="pick-box"></div>
               </div>
-
-              <div class="insp-group">
-                <div class="insp-head">
-                  <span data-i18n="lab.secEvents">实时动画事件帧</span>
-                </div>
-                <div id="lab-event-feed" class="event-feed"></div>
-              </div>
             </aside>
           </div>
 
           <div class="lab-footer-note">
-            <span data-i18n="lab.footerLeft">所有角色均直接通过 runtimes/seric-web 的 loadSericPlayer 加载。</span>
-            <a href="./assets/demos/LICENSE-DragonBonesJS-MIT.txt" target="_blank" rel="noopener noreferrer" data-i18n="lab.footerLicense">查看 DragonBonesJS MIT 示范署名</a>
+            <span data-i18n="lab.footerLeft">所有角色均直接通过 runtimes/seric-web 的 loadSericPlayer 加载原生 .srb 文件实时驱动。</span>
+            <span data-i18n="lab.footerRight">双人同台模式使用两个独立实例在共享时间轴上同步求解。</span>
           </div>
         </div>
       </div>

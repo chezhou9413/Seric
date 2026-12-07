@@ -1,5 +1,5 @@
-//交互式 WebAssembly 运行时演练场：统一控制 6 套真实导出的 .srb 角色包与全部运行时 API。
-import { DEMO_CATALOG } from './demos-catalog.js';
+//交互式 WebAssembly 运行时演练场：聚焦 Fedora 与 Goatee 双角色独演及同台同步演示。
+import { STAGE_PRESETS, ANIM_LABELS } from './demos-catalog.js';
 import { SericStageController } from './runtime-stage.js';
 
 export function initLabStudio(getLocalePack, getLang) {
@@ -16,52 +16,41 @@ export function initLabStudio(getLocalePack, getLang) {
   const sourceEl = document.getElementById('lab-source');
   const animListEl = document.getElementById('lab-anims');
   const animCountEl = document.getElementById('lab-anim-count');
-  const skinSectionEl = document.getElementById('lab-skin-group');
-  const skinListEl = document.getElementById('lab-skins');
-  const physicsGroupEl = document.getElementById('lab-physics-group');
-  const windInput = document.getElementById('lab-wind');
-  const windOut = document.getElementById('lab-wind-out');
-  const gravInput = document.getElementById('lab-gravity');
-  const gravOut = document.getElementById('lab-gravity-out');
   const speedInput = document.getElementById('lab-speed');
   const speedOut = document.getElementById('lab-speed-out');
-  const gustBtn = document.getElementById('lab-gust');
-  const resetPhysBtn = document.getElementById('lab-reset-phys');
 
   const togBones = document.getElementById('lab-tog-bones');
   const togWire = document.getElementById('lab-tog-wire');
   const togBounds = document.getElementById('lab-tog-bounds');
   const togLoop = document.getElementById('lab-tog-loop');
   const pickBox = document.getElementById('lab-pick-box');
-  const eventFeed = document.getElementById('lab-event-feed');
   const labTelEl = document.getElementById('lab-telemetry');
 
-  let activeDemo = DEMO_CATALOG[0];
-  let currentPlayer = null;
+  let activePreset = STAGE_PRESETS[0];
+  let currentActors = [];
   let lastPick = null;
-  let recentEvents = [];
   let lastTel = null;
   let scrubbing = false;
 
   const renderActors = () => {
     const lang = getLang();
     actorsEl.innerHTML = '';
-    for (const demo of DEMO_CATALOG) {
+    for (const preset of STAGE_PRESETS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'actor-btn';
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(demo.id === activeDemo.id));
+      btn.setAttribute('aria-selected', String(preset.id === activePreset.id));
       btn.innerHTML = `
-        <span class="actor-btn-name">${demo[lang].shortName}</span>
-        <span class="actor-btn-tag">${demo[lang].tag}</span>
+        <span class="actor-btn-name">${preset[lang].name}</span>
+        <span class="actor-btn-tag">${preset[lang].tag}</span>
       `;
       btn.addEventListener('click', () => {
-        if (demo.id === activeDemo.id) return;
-        activeDemo = demo;
+        if (preset.id === activePreset.id) return;
+        activePreset = preset;
         renderActors();
         renderMeta();
-        stage.loadDemo(demo).catch(err => {
+        stage.loadPreset(preset).catch(err => {
           loadingEl.hidden = false;
           loadingEl.textContent = err.message;
         });
@@ -72,72 +61,46 @@ export function initLabStudio(getLocalePack, getLang) {
 
   const renderMeta = () => {
     const lang = getLang();
-    summaryEl.textContent = activeDemo[lang].summary;
-    sourceEl.textContent = `${activeDemo[lang].source} · SRB ${activeDemo.srbSize} · Atlas ${activeDemo.atlasSize}`;
-    physicsGroupEl.hidden = !activeDemo.hasPhysics;
+    summaryEl.textContent = activePreset[lang].summary;
+    sourceEl.textContent = activePreset[lang].source;
   };
 
   const renderAnimations = () => {
     animListEl.innerHTML = '';
-    if (!currentPlayer) return;
-    const anims = currentPlayer.skeleton.animations || [];
+    const primary = currentActors[0]?.player;
+    if (!primary) return;
+    const lang = getLang();
+    const anims = primary.skeleton.animations || [];
     animCountEl.textContent = `${anims.length}`;
+
     anims.forEach((anim, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'chip-btn';
-      btn.setAttribute('aria-pressed', String(idx === currentPlayer.animIndex));
-      btn.textContent = anim.name;
+      btn.setAttribute('aria-pressed', String(idx === primary.animIndex));
+      btn.textContent = ANIM_LABELS[anim.name]?.[lang] || anim.name;
       btn.addEventListener('click', () => {
-        stage.playAnimation(idx, 0.2);
+        const startAt = anim.name === 'duet_reference' ? 9.1 : null;
+        stage.playAnimation(anim.name, 0.2, startAt);
         renderAnimations();
       });
       animListEl.appendChild(btn);
     });
   };
 
-  const renderSkins = () => {
-    skinListEl.innerHTML = '';
-    const skins = currentPlayer?.skeleton.skins || [];
-    skinSectionEl.hidden = skins.length === 0;
-    if (!skins.length) return;
-    skins.forEach((skin, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chip-btn is-cyan';
-      const active = currentPlayer.activeSkins.includes(idx) || (idx === 0 && currentPlayer.activeSkins.length === 0);
-      btn.setAttribute('aria-pressed', String(active));
-      btn.textContent = skin.name;
-      btn.addEventListener('click', () => {
-        stage.setSkins(idx === 0 ? [] : [idx]);
-        renderSkins();
-      });
-      skinListEl.appendChild(btn);
-    });
-  };
-
   const renderPickBox = () => {
     const t = getLocalePack().lab;
+    const lang = getLang();
     if (!lastPick?.name) {
       pickBox.textContent = t.pickEmpty;
       return;
     }
+    const who = lastPick.actor[lang].shortName;
     const stackText = lastPick.hits.join(' / ');
     pickBox.innerHTML = `
-      <div>${t.pickHitPrefix}<strong>${lastPick.name}</strong></div>
+      <div>${t.pickHitPrefix}<strong>${who} · ${lastPick.name}</strong></div>
       <div style="margin-top:4px;font-size:0.76rem;">${t.pickStack}${stackText}</div>
     `;
-  };
-
-  const renderEvents = () => {
-    const t = getLocalePack().lab;
-    if (!recentEvents.length) {
-      eventFeed.innerHTML = `<span style="font-size:0.78rem;color:var(--ink-muted)">${t.eventsEmpty}</span>`;
-      return;
-    }
-    eventFeed.innerHTML = recentEvents
-      .map(ev => `<span class="event-pill">${ev}</span>`)
-      .join('');
   };
 
   const renderTelemetry = () => {
@@ -166,7 +129,6 @@ export function initLabStudio(getLocalePack, getLang) {
   };
 
   const stage = new SericStageController(canvas, overlay, {
-    pointerWind: false,
     showBones: false,
     showWireframe: false,
     showBounds: false,
@@ -174,32 +136,17 @@ export function initLabStudio(getLocalePack, getLang) {
       loadingEl.hidden = !busy;
       if (busy) loadingEl.textContent = getLocalePack().lab.loading;
     },
-    onLoaded: (player) => {
-      currentPlayer = player;
+    onLoaded: (actors) => {
+      currentActors = actors;
       lastPick = null;
-      recentEvents = [];
-      windInput.value = '0';
-      windOut.textContent = '0';
-      gravInput.value = '1';
-      gravOut.textContent = '1.0x';
       renderMeta();
       renderAnimations();
-      renderSkins();
       renderPickBox();
-      renderEvents();
       syncPlayButton();
     },
-    onPick: (name, hits) => {
-      lastPick = name ? { name, hits } : null;
+    onPick: (picked) => {
+      lastPick = picked;
       renderPickBox();
-    },
-    onEvents: (names) => {
-      const stamp = currentPlayer ? `@${currentPlayer.time.toFixed(2)}s` : '';
-      for (const name of names) {
-        recentEvents.unshift(`${name} ${stamp}`);
-      }
-      recentEvents = recentEvents.slice(0, 6);
-      renderEvents();
     },
     onTelemetry: (tel) => {
       lastTel = tel;
@@ -213,7 +160,7 @@ export function initLabStudio(getLocalePack, getLang) {
   });
 
   refitBtn.addEventListener('click', () => {
-    stage.fitToAnimation(activeDemo.fitPadding ?? 0.78);
+    stage.fitToStage(activePreset.fitPadding ?? 0.80);
   });
 
   scrubEl.addEventListener('pointerdown', () => { scrubbing = true; });
@@ -222,32 +169,10 @@ export function initLabStudio(getLocalePack, getLang) {
     stage.scrubNormalized(Number(scrubEl.value));
   });
 
-  windInput.addEventListener('input', () => {
-    const w = Number(windInput.value);
-    windOut.textContent = `${w > 0 ? '+' : ''}${w}`;
-    stage.setPhysicsParams(w, Number(gravInput.value));
-  });
-
-  gravInput.addEventListener('input', () => {
-    const g = Number(gravInput.value);
-    gravOut.textContent = `${g.toFixed(1)}x`;
-    stage.setPhysicsParams(Number(windInput.value), g);
-  });
-
   speedInput.addEventListener('input', () => {
     const s = Number(speedInput.value);
     speedOut.textContent = `${s.toFixed(2)}x`;
     stage.speed = s;
-  });
-
-  gustBtn.addEventListener('click', () => stage.triggerGust(30));
-  resetPhysBtn.addEventListener('click', () => {
-    windInput.value = '0';
-    windOut.textContent = '0';
-    gravInput.value = '1';
-    gravOut.textContent = '1.0x';
-    stage.setPhysicsParams(0, 1);
-    stage.resetPhysics();
   });
 
   const bindToggle = (btn, key) => {
@@ -266,11 +191,9 @@ export function initLabStudio(getLocalePack, getLang) {
   renderActors();
   renderMeta();
   renderPickBox();
-  renderEvents();
   syncPlayButton();
 
-  //页面首屏优先加载完毕后再异步初始化演练场默认角色。
-  stage.loadDemo(activeDemo).catch(err => {
+  stage.loadPreset(activePreset).catch(err => {
     loadingEl.hidden = false;
     loadingEl.textContent = err.message;
   });
@@ -279,8 +202,8 @@ export function initLabStudio(getLocalePack, getLang) {
     refreshLocale() {
       renderActors();
       renderMeta();
+      renderAnimations();
       renderPickBox();
-      renderEvents();
       syncPlayButton();
       renderTelemetry();
     },

@@ -1,5 +1,5 @@
-//首屏实时 Seric WebAssembly 舞台控制：支持角色快捷切换、鼠标拂风、骨骼叠加与点图拾取。
-import { DEMO_CATALOG } from './demos-catalog.js';
+//首屏实时 Seric WebAssembly 舞台控制：默认展示黑帽壮汉与短发歌手双人同台对唱，支持单人切换、骨骼与线框检视。
+import { STAGE_PRESETS } from './demos-catalog.js';
 import { SericStageController } from './runtime-stage.js';
 
 export function initHeroStage(getLocalePack, getLang) {
@@ -9,21 +9,22 @@ export function initHeroStage(getLocalePack, getLang) {
   const hintEl = document.getElementById('hero-hint');
   const telEl = document.getElementById('hero-telemetry');
   const btnBones = document.getElementById('hero-btn-bones');
-  const btnGust = document.getElementById('hero-btn-gust');
+  const btnWire = document.getElementById('hero-btn-wire');
   const btnRefit = document.getElementById('hero-btn-refit');
 
-  const heroDemos = DEMO_CATALOG.filter(d => d.heroDefault);
-  let activeId = heroDemos[0].id;
+  let activeId = STAGE_PRESETS[0].id;
   let lastPick = null;
   let lastTel = null;
 
   const renderHint = () => {
     const t = getLocalePack().hero;
+    const lang = getLang();
     if (lastPick?.name) {
+      const who = lastPick.actor[lang].shortName;
       const layers = lastPick.hits.length > 1
         ? ` · ${lastPick.hits.length} ${t.stageHintLayers}`
         : '';
-      hintEl.textContent = `${t.stageHintPicked}${lastPick.name}${layers}`;
+      hintEl.textContent = `${t.stageHintPicked}${who} / ${lastPick.name}${layers}`;
     } else {
       hintEl.textContent = t.stageHintDefault;
     }
@@ -47,15 +48,14 @@ export function initHeroStage(getLocalePack, getLang) {
   };
 
   const stage = new SericStageController(canvas, overlay, {
-    pointerWind: true,
     showBones: false,
-    onLoaded: (player, demo) => {
+    showWireframe: false,
+    onLoaded: () => {
       lastPick = null;
-      btnGust.hidden = !demo.hasPhysics;
       renderHint();
     },
-    onPick: (name, hits) => {
-      lastPick = name ? { name, hits } : null;
+    onPick: (picked) => {
+      lastPick = picked;
       renderHint();
     },
     onTelemetry: (tel) => {
@@ -67,17 +67,17 @@ export function initHeroStage(getLocalePack, getLang) {
   const renderTabs = () => {
     const lang = getLang();
     tabsEl.innerHTML = '';
-    for (const demo of heroDemos) {
+    for (const preset of STAGE_PRESETS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'stage-pill';
-      btn.setAttribute('aria-pressed', String(demo.id === activeId));
-      btn.textContent = demo[lang].shortName;
+      btn.setAttribute('aria-pressed', String(preset.id === activeId));
+      btn.textContent = preset[lang].shortName;
       btn.addEventListener('click', () => {
-        if (demo.id === activeId) return;
-        activeId = demo.id;
+        if (preset.id === activeId) return;
+        activeId = preset.id;
         renderTabs();
-        stage.loadDemo(demo).catch(err => {
+        stage.loadPreset(preset).catch(err => {
           hintEl.textContent = err.message;
         });
       });
@@ -91,18 +91,20 @@ export function initHeroStage(getLocalePack, getLang) {
     stage.setOverlayOptions({ showBones: next });
   });
 
-  btnGust.addEventListener('click', () => {
-    stage.triggerGust(28);
+  btnWire.addEventListener('click', () => {
+    const next = btnWire.getAttribute('aria-pressed') !== 'true';
+    btnWire.setAttribute('aria-pressed', String(next));
+    stage.setOverlayOptions({ showWireframe: next });
   });
 
   btnRefit.addEventListener('click', () => {
-    const demo = heroDemos.find(d => d.id === activeId);
-    stage.fitToAnimation(demo?.fitPadding ?? 0.78);
+    const preset = STAGE_PRESETS.find(p => p.id === activeId);
+    stage.fitToStage(preset?.fitPadding ?? 0.80);
   });
 
   renderTabs();
   renderHint();
-  stage.loadDemo(heroDemos[0]).catch(err => {
+  stage.loadPreset(STAGE_PRESETS[0]).catch(err => {
     hintEl.textContent = err.message;
   });
 
