@@ -1,0 +1,24 @@
+@font-face{font-family:ArcadeCN;src:url("assets/Fonts/ArcadeCN.otf")}*{box-sizing:border-box}[hidden]{display:none!important}
+:root{--ink:#101726;--slab:#212c3e;--milk:#fcf4de;--soft:#aebfc8;--mint:#7deecc;--gold:#ffcc6d;--coral:#ff8991;color-scheme:dark}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0c111b;color:var(--milk);font-family:ArcadeCN,"Microsoft YaHei",sans-serif;overscroll-behavior:none}
+#stage{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform:translate(-50%,-50%) scale(var(--scale,1));overflow:hidden;background:#0c111b;isolation:isolate;touch-action:none}
+.scenery,#menu,#playpage,#modal{position:absolute;inset:0}
+.scenery::before,.scenery::after{content:"";position:absolute;top:-1px;width:641.5px;height:722px;background-size:641.5px 722px}
+.scenery::before{left:-.75px;background-image:url("assets/Art/Wilds.png")}.scenery::after{left:639.25px;background-image:url("assets/Art/ToyTown.png")}
+.actor{position:absolute;inset:0;width:1280px;height:720px;pointer-events:none}
+.box{position:absolute;margin:0;border:0;border-radius:0;padding:0;white-space:pre;display:flex;align-items:center;color:var(--milk)}
+button.box{cursor:pointer;justify-content:center;font-family:inherit;text-align:center;touch-action:none}
+button.box:hover{filter:brightness(1.08)}button.box:active{filter:brightness(.87)}button.box:disabled{opacity:.68;cursor:wait}
+:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+#status{position:absolute;left:420px;bottom:72px;background:var(--ink);padding:8px;color:var(--soft)}#stage:not([data-mode=loading]):not([data-mode=starting]) #status:not(.error){display:none}
+#pads{position:absolute;top:140px;width:196px;height:394px;display:grid;grid-template-columns:repeat(4,1fr)}
+#pads button{background:transparent;border:0;color:transparent;touch-action:none;padding:0}
+#pads button.on{background:linear-gradient(transparent 78%,#ffffff16 88%,transparent 99%)}
+#settings-controls{position:absolute;inset:0;pointer-events:none}#settings-controls button,#settings-controls input,#settings-controls summary,#settings-controls details{pointer-events:auto}
+#calAdvanced{position:absolute;left:36px;top:339px;width:677px;padding:9px 10px;margin:0;background:var(--ink);z-index:5;color:var(--soft);font-size:16px;border:1px solid var(--slab)}
+#calAdvanced[open]{box-shadow:0 0 0 5px var(--ink)}#calAdvanced summary{cursor:pointer}#calAdvanced button{font-family:inherit;background:var(--slab);border:0;color:var(--milk);padding:7px;margin:8px 3px 0}#calAdvanced input{width:68px;margin-left:4px}#calText{margin:7px 0}
+.grade{text-shadow:2px 3px var(--ink)}.grade-sub{text-shadow:1px 2px var(--ink)}
+
+#advanced-trigger:hover{filter:none}
+
+.performance{position:absolute;inset:0}#menu-mobile,#game-mobile{display:none}#pads span{font-size:0}
