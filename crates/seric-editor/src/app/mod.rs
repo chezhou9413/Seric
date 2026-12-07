@@ -347,6 +347,7 @@ impl SericApp {
     pub fn toggle_curve_window(&mut self) {
         self.document.curve_editor.open_window = !self.document.curve_editor.open_window;
         if self.document.curve_editor.open_window {
+            crate::ui::curve_editor::focus_keyed_bone_if_empty(self);
             self.document.curve_editor.needs_auto_fit = true;
         }
     }

@@ -24,6 +24,9 @@ pub fn show_curve_editor_window(app: &mut SericApp, ctx: &egui::Context) {
     if !app.document.curve_editor.open_window {
         return;
     }
+    if app.document.curve_editor.last_bone == usize::MAX {
+        focus_keyed_bone_if_empty(app);
+    }
     let lang = app.config.language;
     let screen = ctx.screen_rect();
     let def = Vec2::new(
@@ -104,6 +107,95 @@ pub fn show_curve_editor_panel(app: &mut SericApp, ui: &mut egui::Ui) {
         });
 }
 
+//当前选中骨骼无线段时自动切到首个含动画关键帧的骨骼，并确保至少一条有帧通道处于可见状态。
+pub fn focus_keyed_bone_if_empty(app: &mut SericApp) {
+    let Some(ai) = app.document.instance.current_animation else {
+        return;
+    };
+    let Some(anim) = app.document.skeleton.animations.get(ai) else {
+        return;
+    };
+    let cur = app.selection.selected_bone;
+    let bone_max_keys = |bi: usize| -> usize {
+        anim.bone_tracks
+            .iter()
+            .find(|t| t.bone_index == bi)
+            .map(|tr| {
+                tr.translate
+                    .len()
+                    .max(tr.rotate.len())
+                    .max(tr.scale.len())
+                    .max(tr.shear.len())
+            })
+            .unwrap_or(0)
+    };
+
+    if bone_max_keys(cur) < 2 {
+        let best = anim
+            .bone_tracks
+            .iter()
+            .filter(|tr| tr.bone_index < app.document.skeleton.bones.len())
+            .max_by_key(|tr| {
+                let peak = tr
+                    .translate
+                    .len()
+                    .max(tr.rotate.len())
+                    .max(tr.scale.len())
+                    .max(tr.shear.len());
+                (peak >= 2, peak, tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len())
+            })
+            .filter(|tr| {
+                tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len() > 0
+            })
+            .map(|tr| tr.bone_index);
+        if let Some(target) = best {
+            app.selection.selected_bone = target;
+            app.selection.selected_bones = vec![target];
+        }
+    }
+
+    let chosen = app.selection.selected_bone;
+    let has_visible_curve = CurveChannel::ALL.into_iter().any(|ch| {
+        app.document.curve_editor.is_channel_visible(ch)
+            && read_channel_keys(&app.document.skeleton, ai, chosen, ch).len() >= 2
+    });
+    if !has_visible_curve {
+        let mut best_ch = None;
+        let mut best_len = 0;
+        for ch in CurveChannel::ALL {
+            let n = read_channel_keys(&app.document.skeleton, ai, chosen, ch).len();
+            if n > 0 {
+                app.document.curve_editor.set_channel_visible(ch, true);
+                if n > best_len {
+                    best_len = n;
+                    best_ch = Some(ch);
+                }
+            }
+        }
+        if let Some(ch) = best_ch {
+            app.document.curve_editor.active_channel = ch;
+        }
+    }
+    app.document.curve_editor.needs_auto_fit = true;
+}
+
+//统计某骨骼在当前动画中的关键帧总数，供曲线窗口骨骼下拉框提示。
+fn bone_total_keys(app: &SericApp, bone_idx: usize) -> usize {
+    let Some(ai) = app.document.instance.current_animation else {
+        return 0;
+    };
+    let Some(tr) = app
+        .document
+        .skeleton
+        .animations
+        .get(ai)
+        .and_then(|a| a.bone_tracks.iter().find(|t| t.bone_index == bone_idx))
+    else {
+        return 0;
+    };
+    tr.translate.len() + tr.rotate.len() + tr.scale.len() + tr.shear.len()
+}
+
 // 渲染顶部切线模式、加删点、控制点精确坐标与适配工具栏
 fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
@@ -117,12 +209,45 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         icons::icon_inline(ui, Icon::Curve, 13.0, theme::palette().accent_warm);
-                ui.label(
-                    egui::RichText::new(&bone_name)
-                        .size(11.5)
-                        .strong()
-                        .color(theme::palette().text_primary),
-                );
+                let bone_entries: Vec<(usize, String, usize)> = app
+                    .document
+                    .skeleton
+                    .bones
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| (i, b.name.clone(), bone_total_keys(app, i)))
+                    .collect();
+                let mut picked_bone = app.selection.selected_bone;
+                egui::ComboBox::from_id_salt("seric_curve_bone_picker")
+                    .selected_text(
+                        egui::RichText::new(&bone_name)
+                            .size(11.5)
+                            .strong()
+                            .color(theme::palette().text_primary),
+                    )
+                    .width(128.0)
+                    .show_ui(ui, |ui| {
+                        for (bi, name, count) in &bone_entries {
+                            let label = if *count > 0 {
+                                format!("{name} ({count})")
+                            } else {
+                                name.clone()
+                            };
+                            let text = egui::RichText::new(label).size(11.5).color(if *count > 0 {
+                                theme::palette().text_primary
+                            } else {
+                                theme::palette().text_muted
+                            });
+                            if ui.selectable_label(picked_bone == *bi, text).clicked() {
+                                picked_bone = *bi;
+                            }
+                        }
+                    });
+                if picked_bone != app.selection.selected_bone {
+                    app.selection.selected_bone = picked_bone;
+                    app.selection.selected_bones = vec![picked_bone];
+                    app.document.curve_editor.needs_auto_fit = true;
+                }
                 ui.separator();
 
                 if svg_icons::svg_icon_btn(

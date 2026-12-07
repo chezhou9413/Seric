@@ -1,5 +1,6 @@
 //封装真实 seric-web（WebAssembly + WebGL 2）单角色与双人同台同步渲染、视角自适配、骨骼/线框叠加与像素级点图。
 import { loadSericPlayer } from '../vendor/seric-web/src/index.js';
+import { WireframeGlRenderer } from './wireframe-gl.js';
 
 const WASM_URL = new URL('../vendor/seric-web/seric_ffi.wasm', import.meta.url);
 let wasmModulePromise = null;
@@ -36,6 +37,7 @@ export class SericStageController {
     this.showBones = Boolean(options.showBones);
     this.showWireframe = Boolean(options.showWireframe);
     this.showBounds = Boolean(options.showBounds);
+    this.wireGl = null;
 
     this.zoom = 1;
     this.panX = 0;
@@ -262,32 +264,23 @@ export class SericStageController {
     this._emitTelemetry(renderItems);
   }
 
-  //使用 WASM 输出的实时矩阵与变形顶点叠加绘制骨骼、线框和挂点。
+  //使用 WebGL 2 GL_LINES 绘制去重三角线框，再用 2D 层绘制少量骨骼箭头与挂点。
   _drawOverlay(renderItems, scale, dpr) {
     const ctx = this.ctx2d;
     ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
     if (!this.showWireframe && !this.showBones && !this.showBounds) return;
 
-    for (const { entry, frame, ox, oy } of renderItems) {
-      const player = entry.player;
-
-      if (this.showWireframe) {
-        const v = frame.vertices;
-        const idx = frame.indices;
-        ctx.save();
-        ctx.strokeStyle = 'rgba(56, 198, 244, 0.45)';
-        ctx.lineWidth = Math.max(1, 0.9 * dpr);
-        ctx.beginPath();
-        for (let i = 0; i < idx.length; i += 3) {
-          const a = idx[i] * 8, b = idx[i + 1] * 8, c = idx[i + 2] * 8;
-          ctx.moveTo(ox + v[a] * scale, oy - v[a + 1] * scale);
-          ctx.lineTo(ox + v[b] * scale, oy - v[b + 1] * scale);
-          ctx.lineTo(ox + v[c] * scale, oy - v[c + 1] * scale);
-          ctx.closePath();
-        }
-        ctx.stroke();
-        ctx.restore();
+    if (this.showWireframe) {
+      this.wireGl ??= new WireframeGlRenderer();
+      if (this.wireGl.render(renderItems, this.overlay.width, this.overlay.height, scale)) {
+        ctx.drawImage(this.wireGl.canvas, 0, 0);
       }
+    }
+
+    if (!this.showBones && !this.showBounds) return;
+
+    for (const { entry, ox, oy } of renderItems) {
+      const player = entry.player;
 
       if (this.showBones) {
         const bones = player.skeleton.bones || [];
@@ -521,6 +514,8 @@ export class SericStageController {
     if (this.rafId) cancelAnimationFrame(this.rafId);
     this.resizeObserver?.disconnect();
     this.intersectionObserver?.disconnect();
+    this.wireGl?.dispose();
+    this.wireGl = null;
     this._releaseActors();
   }
 }

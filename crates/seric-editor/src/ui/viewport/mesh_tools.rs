@@ -835,16 +835,7 @@ pub(super) fn draw_mesh_and_weight_overlay(
                 MeshEditTool::ControlPoints => (Color32::from_rgba_unmultiplied(92, 224, 210, 115), 0.95_f32),
                 MeshEditTool::MoveVertex => (Color32::from_rgba_unmultiplied(92, 224, 210, 165), 1.0_f32),
             };
-            let vlen = screen_pts.len();
-            for tri in mesh.indices.chunks_exact(3) {
-                let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                if a < vlen && b < vlen && c < vlen {
-                    let st = Stroke::new(wire_w, wire_col);
-                    painter.line_segment([screen_pts[a], screen_pts[b]], st);
-                    painter.line_segment([screen_pts[b], screen_pts[c]], st);
-                    painter.line_segment([screen_pts[c], screen_pts[a]], st);
-                }
-            }
+            draw_deduped_wireframe(painter, &screen_pts, &mesh.indices, wire_w, wire_col);
         }
 
         // 3. 切刀细分悬停预览（有活跃折线切刀时绘制折线与交点预览）
@@ -892,9 +883,22 @@ pub(super) fn draw_mesh_and_weight_overlay(
             };
             let mut primary_tag: Option<(Pos2, usize)> = None;
             let mut hard_bind_hover_tag: Option<(Pos2, usize)> = None;
+            let dense_mesh = screen_pts.len() > 240;
+            let mut dot_mesh = egui::Mesh::default();
             for (vi, &sp) in screen_pts.iter().enumerate() {
                 let is_primary = is_primary_slot && app.mesh.selected_mesh_vertex == Some(vi);
                 let is_multi = is_primary_slot && app.mesh.mesh_selected_vertices.contains(&vi);
+                let is_hovered = hovered_vi == Some(vi);
+                if dense_mesh && !is_primary && !is_multi && !is_hovered {
+                    let (r, fill) = if app.mesh.mesh_tool == MeshEditTool::WeightPaint {
+                        let w = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
+                        (2.8_f32, heatmap_color(w, 230))
+                    } else {
+                        (2.5_f32, Color32::from_rgb(112, 216, 252))
+                    };
+                    push_diamond_quad(&mut dot_mesh, sp, r, fill);
+                    continue;
+                }
                 if app.mesh.mesh_tool == MeshEditTool::WeightPaint {
                     let w = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
                     let fill = heatmap_color(w, 245);
@@ -941,6 +945,9 @@ pub(super) fn draw_mesh_and_weight_overlay(
                     painter.circle_filled(sp, r, fill);
                     painter.circle_stroke(sp, r, Stroke::new(1.1_f32, Color32::from_rgb(16, 22, 28)));
                 }
+            }
+            if !dot_mesh.vertices.is_empty() {
+                painter.add(egui::Shape::mesh(dot_mesh));
             }
             // 点绑硬权重模式在悬停顶点旁实时提示即将绑定的目标骨骼
             if let Some((sp, vi)) = hard_bind_hover_tag {
@@ -1228,4 +1235,82 @@ pub(super) fn find_hit_triangle(pts: &[Pos2], indices: &[u32], p: Pos2) -> Optio
         }
     }
     None
+}
+
+//将三角网共享边去重后合并为单个 egui::Mesh 批渲染，避免高密网格逐边细分导致帧率骤降。
+fn draw_deduped_wireframe(
+    painter: &egui::Painter,
+    pts: &[Pos2],
+    indices: &[u32],
+    width: f32,
+    color: Color32,
+) {
+    let vlen = pts.len();
+    if vlen == 0 || indices.len() < 3 {
+        return;
+    }
+    let mut edges: Vec<u64> = Vec::with_capacity(indices.len());
+    for tri in indices.chunks_exact(3) {
+        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if a >= vlen || b >= vlen || c >= vlen {
+            continue;
+        }
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let (lo, hi) = if u < v { (u as u64, v as u64) } else { (v as u64, u as u64) };
+            edges.push((lo << 32) | hi);
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+
+    let half_w = (width * 0.5).max(0.45);
+    let mut wire_mesh = egui::Mesh::default();
+    wire_mesh.vertices.reserve(edges.len() * 4);
+    wire_mesh.indices.reserve(edges.len() * 6);
+    for key in edges {
+        let a = (key >> 32) as usize;
+        let b = (key & 0xFFFF_FFFF) as usize;
+        let pa = pts[a];
+        let pb = pts[b];
+        let d = pb - pa;
+        let len = d.length();
+        if len < 1e-4 {
+            continue;
+        }
+        let n = Vec2::new(-d.y / len, d.x / len) * half_w;
+        let base = wire_mesh.vertices.len() as u32;
+        for pos in [pa + n, pb + n, pb - n, pa - n] {
+            wire_mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv: egui::epaint::WHITE_UV,
+                color,
+            });
+        }
+        wire_mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    if !wire_mesh.vertices.is_empty() {
+        painter.add(egui::Shape::mesh(wire_mesh));
+    }
+}
+
+//高密网格下用单次合并的菱形四边面绘制普通顶点，大幅减少 egui 圆形路径细分开销。
+fn push_diamond_quad(mesh: &mut egui::Mesh, center: Pos2, radius: f32, color: Color32) {
+    let base = mesh.vertices.len() as u32;
+    let pts = [
+        Pos2::new(center.x, center.y - radius),
+        Pos2::new(center.x + radius, center.y),
+        Pos2::new(center.x, center.y + radius),
+        Pos2::new(center.x - radius, center.y),
+    ];
+    for pos in pts {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
+    }
+    mesh.indices
+        .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }

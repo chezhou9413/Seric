@@ -191,6 +191,31 @@ pub(super) fn draw_all_curves_and_handles(
         draw_order.push(app.document.curve_editor.active_channel);
     }
 
+    let has_any_visible_key = draw_order.iter().any(|ch| !channel_data[ch.index()].is_empty());
+    if !has_any_visible_key {
+        let lang = app.config.language;
+        let bone_name = app
+            .document
+            .skeleton
+            .bones
+            .get(bone_idx)
+            .map(|b| b.name.as_str())
+            .unwrap_or("-");
+        let msg = if lang == crate::config::i18n::Language::ZhCn {
+            format!("骨骼「{bone_name}」在当前可见通道暂无关键帧 · 可在左上角切换有帧骨骼或双击画布加点")
+        } else {
+            format!("No keyframes on bone '{bone_name}' in visible channels — pick a keyed bone above or double-click to insert")
+        };
+        painter.text(
+            view.plot_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            msg,
+            egui::FontId::proportional(12.0),
+            theme::palette().text_muted,
+        );
+        return;
+    }
+
     for ch in draw_order {
         let keys = &channel_data[ch.index()];
         if keys.is_empty() {
@@ -204,12 +229,13 @@ pub(super) fn draw_all_curves_and_handles(
             Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 175)
         };
 
-        // 绘制曲线前后水平延展虚线（首帧之前与末帧之后的恒定值）
+        // 绘制曲线前后水平延展虚线（单帧通道略提亮，避免与零轴重合时难以辨认）
         let first = keys[0];
         let last = *keys.last().unwrap();
+        let ext_alpha = if keys.len() == 1 { 150 } else { 85 };
         let ext_stroke = Stroke::new(
-            1.0_f32,
-            Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 80),
+            if keys.len() == 1 { 1.4_f32 } else { 1.0_f32 },
+            Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), ext_alpha),
         );
         let first_pt = view.to_screen(first.time, first.value);
         if first_pt.x > view.plot_rect.left() {

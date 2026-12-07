@@ -239,9 +239,9 @@ pub(super) fn auto_fit_view(app: &mut SericApp) {
             app.document.curve_editor.active_channel,
             CurveChannel::ScaleX | CurveChannel::ScaleY
         ) {
-            1.0
+            0.4
         } else {
-            24.0
+            4.0
         });
         let pad = span * 0.22;
         app.document.curve_editor.view_v_min = min_v - pad;
