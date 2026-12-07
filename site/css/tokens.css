@@ -1,0 +1,49 @@
+/* 丝线官网设计令牌：取自品牌图标与编辑器曜石/深海双调色板。 */
+:root {
+  --bg-void: #0a0e17;
+  --bg-surface: #111725;
+  --bg-stage: #151d2e;
+  --bg-elevated: #1b2438;
+  --bg-hover: #232e46;
+
+  --ink-primary: #f2f5fa;
+  --ink-secondary: #a2b0c6;
+  --ink-muted: #6e7e98;
+
+  --silk-gold: #f2b249;
+  --silk-gold-strong: #ffca6b;
+  --silk-gold-soft: rgba(242, 178, 73, 0.14);
+
+  --silk-cyan: #38c6f4;
+  --silk-cyan-strong: #6fd9fa;
+  --silk-cyan-soft: rgba(56, 198, 244, 0.14);
+
+  --signal-green: #45d483;
+  --signal-rose: #f26d7d;
+
+  --line-subtle: rgba(162, 176, 198, 0.12);
+  --line-medium: rgba(162, 176, 198, 0.22);
+  --line-gold: rgba(242, 178, 73, 0.42);
+  --line-cyan: rgba(56, 198, 244, 0.42);
+
+  --font-display: 'Space Grotesk', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-body: 'Noto Sans SC', 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --container-max: 1240px;
+  --nav-height: 68px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

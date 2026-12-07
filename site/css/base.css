@@ -1,0 +1,332 @@
+/* 基础重置、排版层级、全局导航栏、按钮与页脚样式。 */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg-void);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(900px 520px at 84% -6%, rgba(56, 198, 244, 0.08), transparent 62%),
+    radial-gradient(760px 460px at 12% 4%, rgba(242, 178, 73, 0.07), transparent 58%),
+    var(--bg-void);
+  overflow-x: hidden;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button, select, input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--silk-cyan);
+  outline-offset: 2px;
+}
+
+.wrap {
+  width: min(var(--container-max), calc(100% - 48px));
+  margin-inline: auto;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 999;
+  padding: 8px 14px;
+  background: var(--silk-gold);
+  color: #11151f;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 16px;
+}
+
+/* 顶部工作室导航栏。 */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  height: var(--nav-height);
+  background: rgba(10, 14, 23, 0.84);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.nav-bar {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.08rem;
+  letter-spacing: -0.01em;
+}
+
+.brand-mark img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
+.brand-sub {
+  color: var(--ink-muted);
+  font-weight: 500;
+  font-size: 0.92rem;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.nav-links a {
+  font-size: 0.92rem;
+  color: var(--ink-secondary);
+  transition: color 0.18s var(--ease-out);
+}
+
+.nav-links a:hover {
+  color: var(--ink-primary);
+}
+
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lang-switch {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--bg-surface);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.lang-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s;
+}
+
+.lang-btn[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
+/* 统一动作按钮体系。 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 20px;
+  border-radius: var(--radius-sm);
+  font-size: 0.92rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.18s var(--ease-out), border-color 0.18s var(--ease-out), transform 0.16s var(--ease-out);
+  white-space: nowrap;
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn-primary {
+  background: var(--silk-gold);
+  color: #10141e;
+}
+
+.btn-primary:hover {
+  background: var(--silk-gold-strong);
+}
+
+.btn-secondary {
+  background: var(--bg-elevated);
+  border-color: var(--line-medium);
+  color: var(--ink-primary);
+}
+
+.btn-secondary:hover {
+  background: var(--bg-hover);
+  border-color: rgba(162, 176, 198, 0.36);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--line-subtle);
+  color: var(--ink-secondary);
+}
+
+.btn-ghost:hover {
+  color: var(--ink-primary);
+  border-color: var(--line-medium);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.btn-sm {
+  padding: 7px 13px;
+  font-size: 0.84rem;
+}
+
+.btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* 章节通用抬头，不堆砌装饰性眉标。 */
+.band {
+  padding-block: 96px;
+  border-top: 1px solid var(--line-subtle);
+  scroll-margin-top: calc(var(--nav-height) + 8px);
+}
+
+.band-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  margin-bottom: 44px;
+  flex-wrap: wrap;
+}
+
+.band-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  max-width: 24ch;
+  text-wrap: balance;
+}
+
+.band-desc {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 1rem;
+  max-width: 54ch;
+}
+
+/* 克制的滚动显现状态。 */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 0.55s var(--ease-out), transform 0.55s var(--ease-out);
+}
+
+[data-reveal].is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* 页脚。 */
+.site-footer {
+  border-top: 1px solid var(--line-subtle);
+  padding-block: 48px 56px;
+  background: #080b12;
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+}
+
+.footer-grid {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+
+.footer-brand p {
+  margin: 10px 0 0;
+  max-width: 46ch;
+  color: var(--ink-muted);
+}
+
+.footer-links {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.footer-links a:hover {
+  color: var(--ink-primary);
+}
+
+.footer-meta {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+}
+
+@media (max-width: 960px) {
+  .nav-links {
+    display: none;
+  }
+  .wrap {
+    width: min(var(--container-max), calc(100% - 32px));
+  }
+  .band {
+    padding-block: 68px;
+  }
+}
+
+@media (max-width: 560px) {
+  .brand-sub {
+    display: none;
+  }
+  .nav-actions .btn-github-nav {
+    display: none;
+  }
+}

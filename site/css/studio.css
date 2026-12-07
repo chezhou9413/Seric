@@ -1,0 +1,306 @@
+/* 交互式 WebAssembly 运行时演练场工作台样式。 */
+.lab-shell {
+  border: 1px solid var(--line-medium);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.lab-actors {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  background: #0d1320;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.actor-btn {
+  text-align: left;
+  padding: 13px 14px;
+  border: 0;
+  border-right: 1px solid var(--line-subtle);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.16s;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.actor-btn:last-child {
+  border-right: 0;
+}
+
+.actor-btn:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.actor-btn[aria-selected="true"] {
+  background: var(--bg-stage);
+  box-shadow: inset 0 -2px 0 var(--silk-gold);
+}
+
+.actor-btn-name {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--ink-primary);
+}
+
+.actor-btn-tag {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.lab-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) 360px;
+  min-height: 540px;
+}
+
+.lab-stage-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(242, 178, 73, 0.06), transparent 58%),
+    linear-gradient(rgba(162, 176, 198, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(162, 176, 198, 0.045) 1px, transparent 1px),
+    #0f1523;
+  background-size: auto, 28px 28px, 28px 28px, auto;
+  border-right: 1px solid var(--line-subtle);
+}
+
+.lab-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 450px;
+  cursor: grab;
+}
+
+.lab-canvas-wrap:active {
+  cursor: grabbing;
+}
+
+.lab-canvas-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.lab-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 15, 23, 0.7);
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+.lab-loading[hidden] {
+  display: none;
+}
+
+.lab-timeline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  background: #0d121f;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.lab-timeline input[type="range"] {
+  flex: 1;
+  accent-color: var(--silk-gold);
+}
+
+.lab-time-readout {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  min-width: 96px;
+  text-align: right;
+}
+
+/* 右侧检视器与实时控制栏。 */
+.lab-inspector {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: var(--bg-surface);
+  overflow-y: auto;
+  max-height: 580px;
+}
+
+.insp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.insp-group:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.insp-meta {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.anim-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 122px;
+  overflow-y: auto;
+}
+
+.chip-btn {
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.chip-btn:hover {
+  color: var(--ink-primary);
+  border-color: var(--line-medium);
+}
+
+.chip-btn[aria-pressed="true"] {
+  background: var(--silk-gold-soft);
+  border-color: var(--line-gold);
+  color: var(--silk-gold-strong);
+}
+
+.chip-btn.is-cyan[aria-pressed="true"] {
+  background: var(--silk-cyan-soft);
+  border-color: var(--line-cyan);
+  color: var(--silk-cyan-strong);
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--silk-cyan);
+}
+
+.slider-row output {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  text-align: right;
+  color: var(--ink-primary);
+}
+
+.toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pick-box {
+  padding: 10px 12px;
+  background: #0d1321;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.pick-box strong {
+  color: var(--silk-cyan-strong);
+  font-family: var(--font-mono);
+}
+
+.event-feed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 26px;
+}
+
+.event-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(69, 212, 131, 0.14);
+  border: 1px solid rgba(69, 212, 131, 0.35);
+  color: var(--signal-green);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.lab-footer-note {
+  padding: 12px 18px;
+  background: #0c111d;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.lab-footer-note a {
+  color: var(--ink-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 1040px) {
+  .lab-actors {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .actor-btn {
+    border-bottom: 1px solid var(--line-subtle);
+  }
+  .lab-workspace {
+    grid-template-columns: 1fr;
+  }
+  .lab-stage-col {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+  .lab-inspector {
+    max-height: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .lab-actors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lab-canvas-wrap {
+    min-height: 360px;
+  }
+}

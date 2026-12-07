@@ -1,0 +1,705 @@
+/* 首屏非对称主舞台、编辑器实景窗格、商业优势矩阵、引擎代码区与下载中心。 */
+.hero {
+  position: relative;
+  padding-block: 56px 76px;
+  overflow: clip;
+}
+
+.hero-ribbon-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.5;
+  z-index: 0;
+}
+
+.hero-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+  gap: 44px;
+  align-items: center;
+}
+
+.hero-copy h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.1rem, 3.7vw, 3.2rem);
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.hero-lead {
+  margin: 22px 0 0;
+  color: var(--ink-secondary);
+  font-size: 1.08rem;
+  max-width: 48ch;
+}
+
+.hero-actions {
+  margin-top: 30px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.hero-facts {
+  margin: 34px 0 0;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--line-subtle);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.hero-facts dt {
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.hero-facts dd {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+/* 首屏实时 WebAssembly 运行时视口。 */
+.hero-stage {
+  background: var(--bg-stage);
+  border: 1px solid var(--line-medium);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.stage-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--line-subtle);
+  flex-wrap: wrap;
+}
+
+.stage-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--silk-cyan);
+  box-shadow: 0 0 10px rgba(56, 198, 244, 0.85);
+}
+
+.hero-actor-tabs {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.stage-pill {
+  border: 1px solid var(--line-subtle);
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
+}
+
+.stage-pill:hover {
+  color: var(--ink-primary);
+  border-color: var(--line-medium);
+}
+
+.stage-pill[aria-pressed="true"] {
+  background: var(--silk-gold-soft);
+  border-color: var(--line-gold);
+  color: var(--silk-gold-strong);
+}
+
+.hero-viewport {
+  position: relative;
+  height: 450px;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(56, 198, 244, 0.08), transparent 60%),
+    linear-gradient(rgba(162, 176, 198, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(162, 176, 198, 0.05) 1px, transparent 1px),
+    #101624;
+  background-size: auto, 32px 32px, 32px 32px, auto;
+  cursor: grab;
+}
+
+.hero-viewport:active {
+  cursor: grabbing;
+}
+
+.hero-viewport canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.viewport-overlay {
+  pointer-events: none;
+}
+
+.stage-hint {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  padding: 5px 10px;
+  background: rgba(10, 14, 23, 0.78);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  pointer-events: none;
+  max-width: calc(100% - 28px);
+}
+
+.stage-hud-tools {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.hud-chip {
+  border: 1px solid var(--line-medium);
+  background: rgba(15, 21, 35, 0.84);
+  color: var(--ink-secondary);
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 0.16s, color 0.16s, background 0.16s;
+}
+
+.hud-chip:hover {
+  color: var(--ink-primary);
+  border-color: var(--line-cyan);
+}
+
+.hud-chip[aria-pressed="true"] {
+  background: var(--silk-cyan-soft);
+  border-color: var(--line-cyan);
+  color: var(--silk-cyan-strong);
+}
+
+.stage-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--line-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+  flex-wrap: wrap;
+}
+
+.telemetry-group {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.telemetry-group strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+/* 编辑器多工作区真实截图展示。 */
+.editor-showcase {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.editor-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editor-tab {
+  text-align: left;
+  padding: 15px 16px;
+  background: transparent;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+
+.editor-tab:hover {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: var(--line-medium);
+}
+
+.editor-tab[aria-selected="true"] {
+  background: var(--bg-surface);
+  border-color: var(--line-gold);
+}
+
+.editor-tab-title {
+  display: block;
+  font-weight: 600;
+  font-size: 0.96rem;
+  color: var(--ink-primary);
+}
+
+.editor-tab-desc {
+  display: block;
+  margin-top: 5px;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.editor-frame {
+  background: var(--bg-surface);
+  border: 1px solid var(--line-medium);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.editor-frame-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #0e1320;
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.window-dots {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.window-dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(162, 176, 198, 0.25);
+}
+
+.editor-shot-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: #141923;
+  cursor: zoom-in;
+  position: relative;
+}
+
+.editor-shot-btn img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1440 / 860;
+  object-fit: contain;
+  transition: opacity 0.22s var(--ease-out);
+}
+
+.editor-shot-caption {
+  padding: 14px 16px;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+/* 商业与技术优势：无卡片堆砌的建筑级网格 + 对比表。 */
+.pillars-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line-subtle);
+  border-left: 1px solid var(--line-subtle);
+}
+
+.pillar {
+  padding: 28px 26px;
+  border-right: 1px solid var(--line-subtle);
+  border-bottom: 1px solid var(--line-subtle);
+  background: rgba(17, 23, 37, 0.45);
+}
+
+.pillar-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pillar-mark {
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  background: var(--silk-gold);
+  flex-shrink: 0;
+}
+
+.pillar-mark.is-cyan {
+  background: var(--silk-cyan);
+}
+
+.pillar h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 600;
+}
+
+.pillar p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.92rem;
+}
+
+.pillar-metric {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--silk-cyan-strong);
+}
+
+.compare-wrap {
+  margin-top: 44px;
+  border: 1px solid var(--line-medium);
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+  background: var(--bg-surface);
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 660px;
+  font-size: 0.9rem;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 14px 18px;
+  text-align: left;
+  border-bottom: 1px solid var(--line-subtle);
+  vertical-align: top;
+}
+
+.compare-table thead th {
+  background: #0e1422;
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.compare-table td.col-seric {
+  color: var(--ink-primary);
+  background: rgba(242, 178, 73, 0.04);
+}
+
+.compare-table td.col-legacy {
+  color: var(--ink-muted);
+}
+
+/* 引擎生态与代码示例。 */
+.engine-panel {
+  border: 1px solid var(--line-medium);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.engine-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 8px;
+  background: #0d1220;
+  border-bottom: 1px solid var(--line-subtle);
+  overflow-x: auto;
+}
+
+.engine-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.engine-tab:hover {
+  color: var(--ink-primary);
+}
+
+.engine-tab[aria-selected="true"] {
+  background: var(--bg-elevated);
+  border-color: var(--line-cyan);
+  color: var(--silk-cyan-strong);
+}
+
+.engine-body {
+  display: grid;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.32fr);
+  gap: 0;
+}
+
+.engine-info {
+  padding: 28px;
+  border-right: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.engine-info h3 {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: 1.24rem;
+}
+
+.engine-info p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.93rem;
+}
+
+.engine-bullets {
+  margin: 16px 0 0;
+  padding-left: 18px;
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+}
+
+.engine-bullets li + li {
+  margin-top: 6px;
+}
+
+.engine-code-wrap {
+  position: relative;
+  background: #0b101c;
+  padding: 24px 26px;
+  overflow-x: auto;
+}
+
+.engine-code-wrap pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: #dbe5f5;
+}
+
+.copy-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+/* GitHub 下载中心。 */
+.release-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--line-medium);
+  border-radius: var(--radius-md);
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+
+.release-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
+.release-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--silk-gold-soft);
+  border: 1px solid var(--line-gold);
+  color: var(--silk-gold-strong);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.download-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.dl-item {
+  padding: 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.dl-item.is-featured {
+  border-color: var(--line-gold);
+  background: linear-gradient(180deg, rgba(242, 178, 73, 0.07), rgba(17, 23, 37, 0.96) 44%);
+}
+
+.dl-item h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.dl-item p {
+  margin: 8px 0 0;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+}
+
+.dl-file {
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  word-break: break-all;
+}
+
+.dl-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sha-link {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sha-link:hover {
+  color: var(--ink-primary);
+}
+
+/* 灯箱大图查看器。 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(6, 9, 15, 0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 14px;
+}
+
+.lightbox[hidden] {
+  display: none;
+}
+
+.lightbox img {
+  max-width: min(1440px, 94vw);
+  max-height: 82vh;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-medium);
+}
+
+.lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 1040px) {
+  .hero-grid {
+    grid-template-columns: 1fr;
+  }
+  .editor-showcase {
+    grid-template-columns: 1fr;
+  }
+  .editor-tabs {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .editor-tab {
+    min-width: 220px;
+  }
+  .pillars-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .engine-body {
+    grid-template-columns: 1fr;
+  }
+  .engine-info {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+  .download-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .hero-facts,
+  .pillars-grid,
+  .download-grid {
+    grid-template-columns: 1fr;
+  }
+  .hero-viewport {
+    height: 360px;
+  }
+}

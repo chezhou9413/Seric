@@ -2,7 +2,7 @@
 
 Seric 是一套 2D 骨骼动画工具。可以在编辑器中装配骨架、绘制权重、编辑曲线和多角色场景，也可以通过命令行转换工程，将运行时接入游戏或网页。
 
-桌面用户可下载 Windows x64 ZIP 或 Linux x86_64 压缩包。引擎开发者可下载跨平台 SDK、Unity 安装包、Web 运行时或 Cocos Creator 组件。每项下载都附有同名 SHA-256 校验文件。[下载正式版本](https://github.com/chezhou9413/Seric/releases/latest)
+桌面用户可下载 Windows x64 ZIP 或 Linux x86_64 压缩包。引擎开发者可下载跨平台 SDK、Unity 安装包、Web 运行时或 Cocos Creator 组件。每项下载都附有同名 SHA-256 校验文件。[在线官网与演示](https://chezhou9413.github.io/Seric/) · [下载正式版本](https://github.com/chezhou9413/Seric/releases/latest)
 
 在解压目录将 `seric` 加入 PATH，运行以下命令即可查看内置演示，并为引擎接入示例生成角色包。
 
