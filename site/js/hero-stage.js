@@ -1,4 +1,4 @@
-//首屏实时 Seric WebAssembly 舞台控制：默认展示闹吃与古振兴双人同台对唱，支持单人切换、骨骼与线框检视。
+// 首屏实时 WebAssembly 舞台控制：默认展示闹吃与古振兴双人同台对唱，支持单人切换与分页休眠恢复
 import { STAGE_PRESETS } from './demos-catalog.js';
 import { SericStageController } from './runtime-stage.js';
 
@@ -15,6 +15,7 @@ export function initHeroStage(getLocalePack, getLang) {
   let activeId = STAGE_PRESETS[0].id;
   let lastPick = null;
   let lastTel = null;
+  let loaded = false;
 
   const renderHint = () => {
     const t = getLocalePack().hero;
@@ -104,11 +105,24 @@ export function initHeroStage(getLocalePack, getLang) {
 
   renderTabs();
   renderHint();
-  stage.loadPreset(STAGE_PRESETS[0]).catch(err => {
-    hintEl.textContent = err.message;
-  });
+
+  const ensureLoaded = () => {
+    if (loaded) return;
+    loaded = true;
+    const preset = STAGE_PRESETS.find(p => p.id === activeId) || STAGE_PRESETS[0];
+    stage.loadPreset(preset).catch(err => {
+      loaded = false;
+      hintEl.textContent = err.message;
+    });
+  };
 
   return {
+    setVisible(visible) {
+      if (visible) {
+        ensureLoaded();
+      }
+      stage.setActive(visible);
+    },
     refreshLocale() {
       renderTabs();
       renderHint();

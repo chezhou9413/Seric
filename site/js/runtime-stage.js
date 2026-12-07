@@ -1,22 +1,6 @@
 //封装真实 seric-web（WebAssembly + WebGL 2）单角色与双人同台同步渲染、视角自适配、骨骼/线框叠加与像素级点图。
-import { loadSericPlayer } from '../vendor/seric-web/src/index.js';
+import { loadDemoActors } from './demo-player.js';
 import { WireframeGlRenderer } from './wireframe-gl.js';
-
-const WASM_URL = new URL('../vendor/seric-web/seric_ffi.wasm', import.meta.url);
-let wasmModulePromise = null;
-
-//全局只编译一次 seric_ffi.wasm，单双角色切换时瞬间复用。
-export function getSharedWasmModule() {
-  if (!wasmModulePromise) {
-    wasmModulePromise = (async () => {
-      const res = await fetch(WASM_URL);
-      if (!res.ok) throw new Error(`无法加载 WASM (${res.status})`);
-      const bytes = await res.arrayBuffer();
-      return WebAssembly.compile(bytes);
-    })();
-  }
-  return wasmModulePromise;
-}
 
 export class SericStageController {
   constructor(canvas, overlayCanvas, options = {}) {
@@ -62,21 +46,14 @@ export class SericStageController {
     const token = ++this.loadToken;
     this.options.onLoading?.(true);
     try {
-      const wasm = await getSharedWasmModule();
-      const loaded = await Promise.all(
-        preset.actors.map(async (meta) => ({
-          meta,
-          player: await loadSericPlayer(meta.url, { wasm }),
-          offsetX: 0,
-        })),
-      );
+      const players = await loadDemoActors(preset.actors);
       if (token !== this.loadToken) {
-        for (const item of loaded) item.player.dispose();
+        for (const player of players) player.dispose();
         return null;
       }
 
       this._releaseActors();
-      this.actors = loaded;
+      this.actors = players.map((player, index) => ({ player, meta: preset.actors[index], offsetX: 0 }));
       this.preset = preset;
 
       for (const item of this.actors) {
@@ -489,6 +466,26 @@ export class SericStageController {
     }, { passive: false });
   }
 
+  // 切换分页显隐时主动暂停或恢复渲染循环，并在重新显示后自适应新尺寸
+  setActive(visible) {
+    this.inView = Boolean(visible);
+    if (!this.inView) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (!this.inView) return;
+      if (this.actors.length) {
+        this.fitToStage(this.preset?.fitPadding ?? 0.80);
+      }
+      this.lastTime = performance.now();
+      this._ensureLoop();
+    });
+  }
+
   _bindObservers() {
     this.resizeObserver = new ResizeObserver(() => this.renderOnce());
     this.resizeObserver.observe(this.canvas);
@@ -511,6 +508,7 @@ export class SericStageController {
   }
 
   dispose() {
+    ++this.loadToken;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     this.resizeObserver?.disconnect();
     this.intersectionObserver?.disconnect();

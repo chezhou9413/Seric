@@ -1,8 +1,26 @@
-//官网主入口：双语状态管理、真实双语编辑器截图切换与灯箱、优势矩阵、引擎代码区与下载中心。
+// 丝线官网主控制器：五页路由分页、PC/移动端导航同步、双语切换、截图灯箱、七端示例与下载中心
 import { I18N, REPO_URL, RELEASES_URL } from './i18n-data.js';
 import { initHeroStage } from './hero-stage.js';
 import { initLabStudio } from './lab-studio.js';
 import { buildReleaseState, fetchLatestRelease } from './releases.js';
+
+const PAGE_ORDER = ['overview', 'editor', 'demo', 'runtimes', 'download'];
+
+const HASH_ALIASES = {
+  '': 'overview',
+  top: 'overview',
+  home: 'overview',
+  overview: 'overview',
+  editor: 'editor',
+  'editor-showcase': 'editor',
+  demo: 'demo',
+  'runtime-lab': 'demo',
+  playground: 'demo',
+  runtimes: 'runtimes',
+  engines: 'runtimes',
+  advantages: 'runtimes',
+  download: 'download',
+};
 
 function detectInitialLang() {
   const saved = localStorage.getItem('seric-lang');
@@ -10,7 +28,18 @@ function detectInitialLang() {
   return navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
+function resolvePageFromHash() {
+  const raw = (window.location.hash || '').replace(/^#\/?/, '').trim().toLowerCase();
+  return HASH_ALIASES[raw] || 'overview';
+}
+
+function isLinuxUserAgent() {
+  const ua = (navigator.userAgent || '').toLowerCase();
+  return ua.includes('linux') && !ua.includes('android');
+}
+
 let currentLang = detectInitialLang();
+let activePage = resolvePageFromHash();
 let activeEditorTab = 'animate';
 let activeEngineTab = 'web';
 let releaseState = buildReleaseState();
@@ -18,7 +47,6 @@ let releaseState = buildReleaseState();
 const getLang = () => currentLang;
 const getPack = () => I18N[currentLang];
 
-//按点路径读取文案表并更新所有声明式节点。
 function lookup(obj, path) {
   return path.split('.').reduce((acc, part) => acc?.[part], obj);
 }
@@ -40,14 +68,36 @@ function applyStaticI18n() {
   });
 }
 
-//渲染真实双语编辑器实景标签与当前主画面。
-function renderEditorShowcase() {
+// 渲染首页底部的三栏分页导览带
+function renderOverviewRoutes() {
+  const routes = getPack().hero.routes;
+  const container = document.getElementById('overview-routes');
+  container.innerHTML = '';
+  for (const item of routes) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'route-tile';
+    btn.innerHTML = `
+      <div>
+        <h2>${item.title}</h2>
+        <p>${item.desc}</p>
+      </div>
+      <span class="route-cta">${item.cta}</span>
+    `;
+    btn.addEventListener('click', () => navigateTo(item.page));
+    container.appendChild(btn);
+  }
+}
+
+// 渲染第 2 页：双语真实编辑器截图切换 + 两列工程特性
+function renderEditorPage() {
   const ed = getPack().editor;
   const tabsEl = document.getElementById('editor-tabs');
   const imgEl = document.getElementById('editor-shot-img');
   const titleBarEl = document.getElementById('editor-frame-title');
   const captionEl = document.getElementById('editor-caption');
   const zoomHintEl = document.getElementById('editor-zoom-hint');
+  const specsEl = document.getElementById('editor-specs');
 
   const current = ed.tabs.find(t => t.id === activeEditorTab) || ed.tabs[0];
   tabsEl.innerHTML = '';
@@ -64,7 +114,7 @@ function renderEditorShowcase() {
     `;
     btn.addEventListener('click', () => {
       activeEditorTab = item.id;
-      renderEditorShowcase();
+      renderEditorPage();
     });
     tabsEl.appendChild(btn);
   }
@@ -74,38 +124,20 @@ function renderEditorShowcase() {
   titleBarEl.textContent = `Seric Editor · ${current.title}`;
   captionEl.textContent = current.caption;
   zoomHintEl.textContent = ed.zoomHint;
-}
 
-//渲染商业与技术六大优势 + 对比表。
-function renderAdvantages() {
-  const adv = getPack().advantages;
-  const pillarsEl = document.getElementById('pillars-grid');
-  pillarsEl.innerHTML = adv.pillars.map(p => `
-    <article class="pillar">
-      <div class="pillar-head">
-        <span class="pillar-mark ${p.cyan ? 'is-cyan' : ''}" aria-hidden="true"></span>
-        <h3>${p.title}</h3>
-      </div>
-      <p>${p.body}</p>
-      <div class="pillar-metric">${p.metric}</div>
+  specsEl.innerHTML = ed.specs.map(spec => `
+    <article class="spec-block ${spec.draft ? 'is-draft' : ''}">
+      <h3>${spec.title}</h3>
+      <ul class="spec-list">
+        ${spec.items.map(line => `<li>${line}</li>`).join('')}
+      </ul>
     </article>
   `).join('');
-
-  const headEl = document.getElementById('compare-head');
-  const bodyEl = document.getElementById('compare-body');
-  headEl.innerHTML = `<tr>${adv.compareHead.map(h => `<th scope="col">${h}</th>`).join('')}</tr>`;
-  bodyEl.innerHTML = adv.compareRows.map(([dim, sericVal, legacyVal]) => `
-    <tr>
-      <th scope="row">${dim}</th>
-      <td class="col-seric">${sericVal}</td>
-      <td class="col-legacy">${legacyVal}</td>
-    </tr>
-  `).join('');
 }
 
-//渲染跨引擎接入标签与对应真实代码。
-function renderEngines() {
-  const eng = getPack().engines;
+// 渲染第 4 页：七端接入代码与规格对照表
+function renderRuntimesPage() {
+  const rt = getPack().runtimes;
   const tabsEl = document.getElementById('engine-tabs');
   const titleEl = document.getElementById('engine-title');
   const descEl = document.getElementById('engine-desc');
@@ -114,10 +146,10 @@ function renderEngines() {
   const codeEl = document.getElementById('engine-code');
   const copyBtn = document.getElementById('engine-copy');
 
-  const current = eng.items.find(item => item.id === activeEngineTab) || eng.items[0];
+  const current = rt.items.find(item => item.id === activeEngineTab) || rt.items[0];
   tabsEl.innerHTML = '';
 
-  for (const item of eng.items) {
+  for (const item of rt.items) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'engine-tab';
@@ -126,7 +158,7 @@ function renderEngines() {
     btn.textContent = item.label;
     btn.addEventListener('click', () => {
       activeEngineTab = item.id;
-      renderEngines();
+      renderRuntimesPage();
     });
     tabsEl.appendChild(btn);
   }
@@ -135,43 +167,72 @@ function renderEngines() {
   descEl.textContent = current.desc;
   bulletsEl.innerHTML = current.bullets.map(b => `<li>${b}</li>`).join('');
   docLinkEl.href = current.docUrl;
-  docLinkEl.textContent = eng.readDocs;
+  docLinkEl.textContent = rt.readDocs;
   codeEl.textContent = current.code;
-  copyBtn.textContent = eng.copy;
+  copyBtn.textContent = rt.copy;
+
+  const headEl = document.getElementById('compare-head');
+  const bodyEl = document.getElementById('compare-body');
+  headEl.innerHTML = `<tr>${rt.compareHead.map(h => `<th scope="col">${h}</th>`).join('')}</tr>`;
+  bodyEl.innerHTML = rt.compareRows.map(([dim, sericVal, legacyVal]) => `
+    <tr>
+      <th scope="row">${dim}</th>
+      <td class="col-seric">${sericVal}</td>
+      <td class="col-legacy">${legacyVal}</td>
+    </tr>
+  `).join('');
 }
 
-//渲染 GitHub Releases 下载矩阵。
-function renderDownloads() {
+// 渲染第 5 页：系统自动推荐下载横幅、桌面/运行时分栏与 CLI 速查
+function renderDownloadPage() {
   const dl = getPack().download;
   const tagEl = document.getElementById('release-version-pill');
   const allBtn = document.getElementById('release-all-link');
-  const gridEl = document.getElementById('download-grid');
+  const srcGuide = document.getElementById('source-guide-link');
   const navDlBtn = document.getElementById('nav-dl-btn');
 
   tagEl.textContent = releaseState.tag;
   allBtn.href = releaseState.htmlUrl;
-  const srcGuide = document.getElementById('source-guide-link');
   if (srcGuide) {
     srcGuide.href = currentLang === 'zh' ? `${REPO_URL}#源码构建` : `${REPO_URL}#readme`;
   }
-  navDlBtn.textContent = currentLang === 'zh' ? `获取 ${releaseState.tag}` : `Get ${releaseState.tag}`;
+  navDlBtn.textContent = currentLang === 'zh' ? `下载 ${releaseState.tag}` : `Get ${releaseState.tag}`;
 
-  gridEl.innerHTML = dl.cards.map(card => {
+  const linuxOs = isLinuxUserAgent();
+  const recCard = linuxOs ? dl.cardsDesktop[1] : dl.cardsDesktop[0];
+  const recAsset = releaseState.resolveAsset(recCard.asset);
+
+  document.getElementById('dl-rec-title').textContent = linuxOs ? dl.recLinuxTitle : dl.recWinTitle;
+  document.getElementById('dl-rec-desc').textContent = linuxOs ? dl.recLinuxDesc : dl.recWinDesc;
+  document.getElementById('dl-rec-file').textContent = recAsset.name;
+  const recBtn = document.getElementById('dl-rec-btn');
+  recBtn.textContent = linuxOs ? dl.recLinuxCta : dl.recWinCta;
+  recBtn.href = recAsset.url;
+  document.getElementById('dl-rec-sha').href = recAsset.shaUrl;
+
+  const renderCards = (cards) => cards.map(card => {
     const asset = releaseState.resolveAsset(card.asset);
+    const isRecommended = (linuxOs && card.key === 'linux') || (!linuxOs && card.key === 'win');
     return `
-      <article class="dl-item ${card.featured ? 'is-featured' : ''}">
+      <article class="dl-item ${isRecommended ? 'is-featured' : ''}">
         <div>
           <h3>${card.title}</h3>
           <p>${card.desc}</p>
           <div class="dl-file">${asset.name}</div>
         </div>
         <div class="dl-actions">
-          <a class="btn ${card.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" href="${asset.url}" target="_blank" rel="noopener noreferrer">${card.cta}</a>
+          <a class="btn ${isRecommended ? 'btn-primary' : 'btn-secondary'} btn-sm" href="${asset.url}" target="_blank" rel="noopener noreferrer">${card.cta}</a>
           <a class="sha-link" href="${asset.shaUrl}" target="_blank" rel="noopener noreferrer">${dl.shaLabel}</a>
         </div>
       </article>
     `;
   }).join('');
+
+  document.getElementById('download-desktop-grid').innerHTML = renderCards(dl.cardsDesktop);
+  document.getElementById('download-runtime-grid').innerHTML = renderCards(dl.cardsRuntimes);
+
+  document.getElementById('dl-cli-code').textContent = dl.cliSnippet;
+  document.getElementById('dl-cli-copy').textContent = dl.cliCopy;
 }
 
 function renderFooter() {
@@ -182,20 +243,121 @@ function renderFooter() {
     .join('');
 }
 
-//初始化灯箱、代码复制、语言切换与克制的滚动显现。
-function bindPageControls(onLocaleChanged) {
-  document.querySelectorAll('.lang-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const next = btn.dataset.lang;
-      if (next !== 'zh' && next !== 'en' || next === currentLang) return;
-      currentLang = next;
-      localStorage.setItem('seric-lang', next);
-      refreshAll();
-      onLocaleChanged();
+// 渲染底部上一页 / 指示点 / 下一页分页栏
+function renderPager() {
+  const pack = getPack();
+  const idx = PAGE_ORDER.indexOf(activePage);
+  const prevBtn = document.getElementById('pager-prev');
+  const nextBtn = document.getElementById('pager-next');
+  const dotsEl = document.getElementById('pager-dots');
+
+  if (idx > 0) {
+    const prevKey = PAGE_ORDER[idx - 1];
+    prevBtn.hidden = false;
+    prevBtn.textContent = `${pack.pager.prev}${pack.pages[prevKey]}`;
+    prevBtn.dataset.targetPage = prevKey;
+  } else {
+    prevBtn.hidden = true;
+    delete prevBtn.dataset.targetPage;
+  }
+
+  if (idx < PAGE_ORDER.length - 1) {
+    const nextKey = PAGE_ORDER[idx + 1];
+    nextBtn.hidden = false;
+    nextBtn.textContent = `${pack.pager.next}${pack.pages[nextKey]}`;
+    nextBtn.dataset.targetPage = nextKey;
+  } else {
+    nextBtn.hidden = true;
+    delete nextBtn.dataset.targetPage;
+  }
+
+  dotsEl.innerHTML = '';
+  for (const key of PAGE_ORDER) {
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'pager-dot';
+    dot.setAttribute('aria-label', pack.pages[key]);
+    if (key === activePage) dot.setAttribute('aria-current', 'page');
+    dot.addEventListener('click', () => navigateTo(key));
+    dotsEl.appendChild(dot);
+  }
+}
+
+let heroStage = null;
+let labStudio = null;
+
+// 切换当前分页：同步显隐、顶栏/底栏选中态、URL 锚点，并按需启停 WebGL 舞台
+function navigateTo(pageKey, { updateHash = true, scrollTop = true } = {}) {
+  const target = PAGE_ORDER.includes(pageKey) ? pageKey : 'overview';
+  activePage = target;
+
+  document.querySelectorAll('.page-view').forEach(section => {
+    section.hidden = section.dataset.page !== target;
+  });
+
+  document.querySelectorAll('[data-nav-page]').forEach(btn => {
+    if (btn.dataset.navPage === target) {
+      btn.setAttribute('aria-current', 'page');
+    } else {
+      btn.removeAttribute('aria-current');
+    }
+  });
+
+  if (updateHash) {
+    const nextHash = `#${target}`;
+    if (window.location.hash !== nextHash) {
+      history.pushState(null, '', nextHash);
+    }
+  }
+
+  if (scrollTop) {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  renderPager();
+  heroStage?.setVisible(target === 'overview');
+  labStudio?.setVisible(target === 'demo');
+}
+
+function bindPageControls() {
+  document.querySelectorAll('[data-nav-page]').forEach(btn => {
+    btn.addEventListener('click', () => navigateTo(btn.dataset.navPage));
+  });
+
+  document.querySelectorAll('[data-go-page]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      navigateTo(el.dataset.goPage);
     });
   });
 
-  //编辑器原图灯箱。
+  document.getElementById('pager-prev').addEventListener('click', (e) => {
+    const target = e.currentTarget.dataset.targetPage;
+    if (target) navigateTo(target);
+  });
+
+  document.getElementById('pager-next').addEventListener('click', (e) => {
+    const target = e.currentTarget.dataset.targetPage;
+    if (target) navigateTo(target);
+  });
+
+  window.addEventListener('hashchange', () => {
+    navigateTo(resolvePageFromHash(), { updateHash: false });
+  });
+
+  document.querySelectorAll('.lang-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.lang;
+      if ((next !== 'zh' && next !== 'en') || next === currentLang) return;
+      currentLang = next;
+      localStorage.setItem('seric-lang', next);
+      refreshAll();
+      heroStage?.refreshLocale();
+      labStudio?.refreshLocale();
+    });
+  });
+
+  // 编辑器原图灯箱
   const lightbox = document.getElementById('lightbox');
   const lightboxImg = document.getElementById('lightbox-img');
   const lightboxCaption = document.getElementById('lightbox-caption');
@@ -226,70 +388,63 @@ function bindPageControls(onLocaleChanged) {
     if (e.key === 'Escape' && !lightbox.hidden) closeLightbox();
   });
 
-  //代码一键复制。
+  // 引擎示例代码复制
   const copyBtn = document.getElementById('engine-copy');
   copyBtn.addEventListener('click', async () => {
     const code = document.getElementById('engine-code').textContent || '';
     try {
       await navigator.clipboard.writeText(code);
-      copyBtn.textContent = getPack().engines.copied;
-      setTimeout(() => {
-        copyBtn.textContent = getPack().engines.copy;
-      }, 1500);
+      copyBtn.textContent = getPack().runtimes.copied;
+      setTimeout(() => { copyBtn.textContent = getPack().runtimes.copy; }, 1400);
     } catch {
-      copyBtn.textContent = getPack().engines.copy;
+      copyBtn.textContent = getPack().runtimes.copy;
     }
   });
 
-  //轻量滚动显现（无跳动、尊重减少动态效果设置）。
-  const revealTargets = document.querySelectorAll('[data-reveal]');
-  if ('IntersectionObserver' in window) {
-    const io = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible');
-          io.unobserve(entry.target);
-        }
-      }
-    }, { threshold: 0.08 });
-    revealTargets.forEach(el => io.observe(el));
-  } else {
-    revealTargets.forEach(el => el.classList.add('is-visible'));
-  }
+  // 下载页 CLI 命令复制
+  const cliCopyBtn = document.getElementById('dl-cli-copy');
+  cliCopyBtn.addEventListener('click', async () => {
+    const code = document.getElementById('dl-cli-code').textContent || '';
+    try {
+      await navigator.clipboard.writeText(code);
+      cliCopyBtn.textContent = getPack().download.cliCopied;
+      setTimeout(() => { cliCopyBtn.textContent = getPack().download.cliCopy; }, 1400);
+    } catch {
+      cliCopyBtn.textContent = getPack().download.cliCopy;
+    }
+  });
 
-  //直达 GitHub 的固定入口兜底赋值。
   document.querySelectorAll('[data-repo-link]').forEach(a => { a.href = REPO_URL; });
   document.querySelectorAll('[data-releases-link]').forEach(a => { a.href = RELEASES_URL; });
 }
 
 function refreshAll() {
   applyStaticI18n();
-  renderEditorShowcase();
-  renderAdvantages();
-  renderEngines();
-  renderDownloads();
+  renderOverviewRoutes();
+  renderEditorPage();
+  renderRuntimesPage();
+  renderDownloadPage();
   renderFooter();
+  renderPager();
 }
 
 refreshAll();
 
-const heroStage = initHeroStage(getPack, getLang);
-const labStudio = initLabStudio(getPack, getLang);
+heroStage = initHeroStage(getPack, getLang);
+labStudio = initLabStudio(getPack, getLang);
 
-bindPageControls(() => {
-  heroStage.refreshLocale();
-  labStudio.refreshLocale();
-});
+bindPageControls();
+navigateTo(activePage, { updateHash: false, scrollTop: false });
 
-//后台静默拉取 GitHub Releases 最新版本；请求受限或离线时保持 v0.0.1 可用链接。
+// 后台同步 GitHub Releases 最新版本，离线或限流时保持静态基线链接可用
 fetchLatestRelease()
   .then(latest => {
     releaseState = latest;
-    renderDownloads();
+    renderDownloadPage();
   })
   .catch(() => {});
 
 window.addEventListener('pagehide', () => {
-  heroStage.dispose();
-  labStudio.dispose();
+  heroStage?.dispose();
+  labStudio?.dispose();
 }, { once: true });

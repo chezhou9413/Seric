@@ -1,4 +1,4 @@
-//交互式 WebAssembly 运行时演练场：聚焦闹吃与古振兴双角色独演及同台同步演示。
+// 在线演示页 WebAssembly 运行时演练场：首次进入该分页时懒加载角色包，离开时自动休眠省电
 import { STAGE_PRESETS, ANIM_LABELS } from './demos-catalog.js';
 import { SericStageController } from './runtime-stage.js';
 
@@ -31,6 +31,7 @@ export function initLabStudio(getLocalePack, getLang) {
   let lastPick = null;
   let lastTel = null;
   let scrubbing = false;
+  let loaded = false;
 
   const renderActors = () => {
     const lang = getLang();
@@ -50,6 +51,7 @@ export function initLabStudio(getLocalePack, getLang) {
         activePreset = preset;
         renderActors();
         renderMeta();
+        loaded = true;
         stage.loadPreset(preset).catch(err => {
           loadingEl.hidden = false;
           loadingEl.textContent = err.message;
@@ -89,7 +91,7 @@ export function initLabStudio(getLocalePack, getLang) {
   };
 
   const renderPickBox = () => {
-    const t = getLocalePack().lab;
+    const t = getLocalePack().demo;
     const lang = getLang();
     if (!lastPick?.name) {
       pickBox.textContent = t.pickEmpty;
@@ -124,7 +126,7 @@ export function initLabStudio(getLocalePack, getLang) {
   };
 
   const syncPlayButton = () => {
-    const t = getLocalePack().lab;
+    const t = getLocalePack().demo;
     playBtn.textContent = stage.playing ? t.pause : t.play;
   };
 
@@ -134,7 +136,7 @@ export function initLabStudio(getLocalePack, getLang) {
     showBounds: false,
     onLoading: (busy) => {
       loadingEl.hidden = !busy;
-      if (busy) loadingEl.textContent = getLocalePack().lab.loading;
+      if (busy) loadingEl.textContent = getLocalePack().demo.loading;
     },
     onLoaded: (actors) => {
       currentActors = actors;
@@ -193,12 +195,23 @@ export function initLabStudio(getLocalePack, getLang) {
   renderPickBox();
   syncPlayButton();
 
-  stage.loadPreset(activePreset).catch(err => {
-    loadingEl.hidden = false;
-    loadingEl.textContent = err.message;
-  });
+  const ensureLoaded = () => {
+    if (loaded) return;
+    loaded = true;
+    stage.loadPreset(activePreset).catch(err => {
+      loaded = false;
+      loadingEl.hidden = false;
+      loadingEl.textContent = err.message;
+    });
+  };
 
   return {
+    setVisible(visible) {
+      if (visible) {
+        ensureLoaded();
+      }
+      stage.setActive(visible);
+    },
     refreshLocale() {
       renderActors();
       renderMeta();

@@ -1,191 +1,187 @@
-//中英双语全站文案、编辑器双语截图映射与七端代码示例。
+// 丝线官网中英双语产品文案、实景截图配置、七端接入代码示例与发行包清单
 export const REPO_URL = 'https://github.com/chezhou9413/Seric';
 export const RELEASES_URL = `${REPO_URL}/releases/latest`;
 export const ISSUES_URL = `${REPO_URL}/issues`;
 
 export const I18N = {
   zh: {
-    metaTitle: '丝线 · Seric — Rust 原生 2D 骨骼动画编辑器与跨引擎运行时',
-    metaDesc: 'MIT 开源免费的商业级 2D 骨骼动画全链路方案：Rust 原生桌面编辑器、PSD/Live2D/Spine/DragonBones 素材互通、AI MCP 与七大游戏/网页统一运行时。',
-    skipLink: '跳至正文内容',
+    metaTitle: '丝线 Seric — 开源 2D 骨骼动画编辑器与跨引擎运行时',
+    metaDesc: 'MIT 开源的 2D 骨骼动画编辑器和跨引擎运行时：支持自由拆分停靠工作区、单文件 .seric 工程、PSD/Live2D/Spine/DragonBones 导入，以及 Web、Unity、Godot、UE5、Cocos、.NET 与 C99 统一运行。',
+    skipLink: '跳到正文',
     brandTitle: '丝线',
-    brandSub: 'Seric 2D',
-    nav: {
-      runtime: '实时演示',
+    brandSub: 'Seric',
+    pages: {
+      overview: '概览',
       editor: '编辑器',
-      advantages: '核心优势',
-      engines: '引擎接入',
+      demo: '在线演示',
+      runtimes: '引擎接入',
       download: '下载',
+    },
+    nav: {
       github: 'GitHub',
-      downloadBtn: '获取 v0.0.1',
+      downloadBtn: '下载',
+    },
+    pager: {
+      prev: '上一页：',
+      next: '下一页：',
     },
     hero: {
-      title: '一套 Rust 内核，打通 2D 骨骼创作与七端交付',
-      lead: '丝线（Seric）是 MIT 开源的 2D 骨骼动画编辑器与跨引擎运行时。原生导入 PSD、Live2D、DragonBones 与 Spine 素材，在 14 MB 桌面编辑器中完成绑定、网格权重与物理模拟，一键导出 .srb 角色包直跑网页与主流游戏引擎。',
-      ctaDownload: '前往 GitHub 下载',
-      ctaLab: '体验实时演练场',
-      ctaRepo: '浏览源码仓库',
-      fact1Val: 'MIT 零授权费',
-      fact1Sub: '无席位订阅，无运行时分成',
-      fact2Val: '~14 MB 原生包',
-      fact2Sub: '纯 Rust 构建，零臃肿运行库',
-      fact3Val: '7 大运行时一致',
-      fact3Sub: 'Web / Unity / Godot / UE5 / Cocos / .NET / C',
-      stageBadge: 'WebAssembly + WebGL 2 实时驱动',
-      stageHintDefault: '单击角色任意部位像素级拾取 · Alt 穿透重叠层 · 拖动平移 · 滚轮缩放',
-      stageHintPicked: '已拾取部件：',
-      stageHintLayers: '层（Alt 切换）',
-      btnBones: '骨骼叠加',
+      title: '给 2D 角色做骨骼动画，画完直接进引擎',
+      lead: '丝线（Seric）是一款 MIT 开源的 2D 骨骼动画编辑器与跨引擎运行时。读得进 PSD、Live2D、Spine 和 DragonBones，工程存成一个 .seric 单文件，导出 .srb 后直接跑在网页和七大游戏引擎里，不按席位收年费。',
+      ctaDownload: '免费下载',
+      ctaDemo: '打开在线演示',
+      ctaRhythm: '试玩节奏对决',
+      fact1Val: 'MIT 开源免费',
+      fact1Sub: '个人和商业项目都能用，没有席位费和抽成',
+      fact2Val: '单文件 .seric 工程',
+      fact2Sub: '贴图、音频和界面排版打包在一起，拷走就能打开',
+      fact3Val: '一套内核跑七端',
+      fact3Sub: 'Web、Unity、Godot、UE5、Cocos、.NET、C99 行为一致',
+      stageBadge: 'WebAssembly 实时渲染',
+      stageHintDefault: '点击角色部件可像素级拾取，按 Alt 穿透重叠层，拖拽平移，滚轮缩放',
+      stageHintPicked: '命中插槽：',
+      stageHintLayers: '层（按 Alt 切换）',
+      btnBones: '骨骼',
       btnWire: '网格线框',
-      btnRefit: '复位视角',
+      btnRefit: '复位',
       telBones: '骨骼',
-      telTris: '三角形',
+      telTris: '面数',
       telDraws: '批次',
       telSolve: '求解',
       telSrb: '体积',
-    },
-    lab: {
-      title: '直接运行真实导出的 .srb 角色包',
-      desc: '下方画面并非视频或 GIF，而是直接加载由丝线导出的闹吃与古振兴二进制 .srb 角色包，在当前浏览器通过 seric_ffi.wasm 实时求解、WebGL 2 绘制。支持双人同台同步播放、4 套节奏动作混合、口型与部件切换以及实时骨骼/线框检视。',
-      loading: '正在加载原生 .srb 骨架与图集…',
-      play: '播放',
-      pause: '暂停',
-      refit: '居中适配',
-      secAnim: '动作切换（平滑混合 0.2s）',
-      speedLabel: '播放倍速',
-      secOverlays: '运行时实时检视',
-      togBones: '骨骼层级',
-      togWire: '网格线框',
-      togBounds: '挂点与包围盒',
-      togLoop: '循环播放',
-      secPick: '像素级透明穿透点图',
-      pickEmpty: '单击画布上任一角色的任意部位即可高亮命中部件（按 Alt 逐层切换重叠插槽，点空白清除）。',
-      pickHitPrefix: '当前选中：',
-      pickStack: '穿透队列：',
-      footerLeft: '所有角色均直接通过 runtimes/seric-web 的 loadSericPlayer 加载原生 .srb 文件实时驱动。',
-      footerRight: '双人同台模式使用两个独立实例在共享时间轴上同步求解。',
+      routes: [
+        {
+          page: 'editor',
+          title: '桌面编辑器与自由排版',
+          desc: '层级树、属性、独立约束专板与时间轴都能自由拆合并，支持曲线精修和四语言脚本插件。',
+          cta: '查看编辑器实景',
+        },
+        {
+          page: 'demo',
+          title: '在线演练场与节奏对决',
+          desc: '直接在浏览器里试跑原生 .srb 角色包，或者打开手机/电脑都能玩的《闹吃大战骨振兴》。',
+          cta: '进入在线演示',
+        },
+        {
+          page: 'runtimes',
+          title: '七大引擎运行时与 CLI',
+          desc: '同一份 Rust 求解器编译到 Web、Unity、Godot 4.3、UE5、Cocos 3.8、.NET 和 C99，附完整示例。',
+          cta: '查看接入方式',
+        },
+      ],
     },
     editor: {
-      title: '原生桌面编辑器实景',
-      desc: '基于 Rust 与 GPU 加速即时界面打造的便携工作台，内置五套艺术主题、五国语言包、可拖拽多页工作区与交互式八章教程。点击任意截图可放大细看。',
-      zoomHint: '点击查看 1440×860 实拍原图',
-      closeLightbox: '关闭预览',
+      title: '桌面编辑器实景',
+      desc: '用 Rust 写的桌面工作台，解压打开就能用。下面 5 张图都是编辑器实际界面，点击可以放大看细节。',
+      zoomHint: '点击看 1440×860 原图',
+      closeLightbox: '关闭',
       tabs: [
         {
           id: 'animate',
-          title: '动画与口型时间轴工作区',
-          desc: '大纲层级、实时骨骼视口、部件口型切换与关键帧时间轴同屏联动，所见即所得。',
-          caption: '加载「闹吃」工程：17 根骨骼、口型附件切换与 143 秒节拍时间轴实时联动。',
+          title: '动画与摄影表时间轴',
+          desc: '骨骼视口、层级大纲与关键帧时间轴联动，支持选中关键帧改数值、曲线和 Alt+滚轮缩放时间线。',
+          caption: '「闹吃」角色动画工程：17 根骨骼、口型附件切换与 143 秒双人节拍时间轴。',
           img: './assets/screenshots/editor-animate-zh.webp',
         },
         {
           id: 'setup',
           title: '骨骼装配与权重绘制',
-          desc: 'Setup 模式下精准定位父子骨骼、绘制层级排序、网格顶点划分与多骨平滑权重笔刷。',
-          caption: '装配「古振兴」：高对比骨骼轮廓、关节位置与插槽绘制顺序同栏管理。',
+          desc: '装配模式改顶点自动同步 UV 不拉扯画面，支持多骨权重笔刷、绘制顺序和网格细分。',
+          caption: '「古振兴」角色装配视图：调整骨骼父子层级、关节位置与插槽绘制顺序。',
           img: './assets/screenshots/editor-setup-zh.webp',
         },
         {
           id: 'curve',
-          title: '多通道贝塞尔曲线编辑器',
-          desc: '独立浮窗支持平移/旋转/缩放通道曲线精修、切线模式切换与一键视图自动适配。',
-          caption: '精修「闹吃」动作曲线：可视化调节节奏加减速与关键帧切线张力。',
+          title: '贝塞尔曲线编辑器',
+          desc: '逐通道微调位置、旋转、缩放和约束曲线，支持自动平滑、镜像对齐与自由折角切线。',
+          caption: '曲线编辑器浮窗：直接拖拽关键帧手柄控制节奏起落和回弹幅度。',
           img: './assets/screenshots/editor-curve-zh.webp',
         },
         {
           id: 'plugins',
-          title: '四语言脚本与插件工作台',
-          desc: '编辑器内嵌零依赖 Lua 5.4，并原生支持 JS、Python 与 C ABI 插件热重载及 Ctrl+Z 撤销。',
-          caption: '深海星夜主题下的插件侧栏：在「古振兴」工程内一键调用 JS / Lua / Python 姿态工具。',
+          title: '脚本与原生插件栏',
+          desc: '内置零依赖 Lua 5.4，同时也支持 JavaScript、Python 和 C ABI 插件，改动全部接入撤销栈。',
+          caption: '脚本插件工作台：直接在工程里运行姿态翻转、弹性生成或骨架体检脚本。',
           img: './assets/screenshots/editor-plugins-zh.webp',
         },
         {
           id: 'export',
-          title: '多端一站式导出中心',
-          desc: '一键输出 .srb 引擎角色包（含透明点图遮罩）、Spine 4.3、单文件离线 HTML 及 GIF/MP4/WebM。',
-          caption: 'Export Studio：直接将「闹吃」打包为带相对图集与点图遮罩的跨引擎角色包。',
+          title: '多端导出中心',
+          desc: '一套工程按需导出 .srb 引擎角色包、单文件 .seric、Spine 4.3、单文件 HTML、GIF 或视频。',
+          caption: '导出中心：将角色打包成带图集与像素点图遮罩的跨引擎角色目录。',
           img: './assets/screenshots/editor-export-zh.webp',
         },
       ],
-    },
-    advantages: {
-      title: '专为商业项目与独立团队打造的核心优势',
-      desc: '不是玩具级工具，也不是昂贵的封闭黑盒。丝线把工业级动画能力建立在开源、轻量化与跨引擎一致性之上。',
-      pillars: [
+      specs: [
         {
-          title: 'MIT 彻底开源，商业零授权成本',
-          body: '编辑器、命令行与全部 7 套运行时统一采用 MIT 协议。无论独立工作室还是商业大作，均无需按年付费订阅，不受席位与营收条款约束。',
-          metric: 'License: MIT · 0 席位费 · 0 分成',
-          cyan: false,
+          title: '排版、装配与动画工作流',
+          draft: false,
+          items: [
+            '界面像 Blender 一样自由排布：层级大纲、属性栏、独立约束专板、时间轴和曲线编辑器都可以拖拽合并为标签页，或拆分到任意一侧。',
+            '单文件 .seric 工程会把主骨架、附加多角色场景、贴图、WAV 音轨和工作区布局打包在一起，直接发给同事就能打开。',
+            '装配期调网格顶点会自动同步 UV，画面保持原样不变形；切到动画模式再做 FFD 变形、控制钉和晶格动画，不再互相打架。',
+            '摄影表时间轴支持框选、右键菜单、选中关键帧直接编辑时间/数值/缓动，按住 Alt 加滚轮就能围绕鼠标位置缩放时间轴。',
+          ],
         },
         {
-          title: '全生态素材互通，彻底告别格式锁定',
-          body: '纯 Rust 原生解析 PSD 可见图层自动切图，直接导入 Live2D Cubism 3/4/5（.moc3/.model3.json）、DragonBones 5.x 与 Spine 3.8 / 4.x，并支持回导 Spine 4.3。',
-          metric: 'PSD / Live2D / Spine / DragonBones -> .srb',
-          cyan: true,
-        },
-        {
-          title: '一套 Rust 求解器，七端表现完全一致',
-          body: '骨骼约束、IK、网格变形、弹簧物理、多轨混合与双色染色全部沉淀在 seric-core。Web WASM、Unity、Godot、UE5、Cocos、.NET 与 C99 共享同一份数值结果。',
-          metric: '1 Core Solver -> 7 Native & Web Targets',
-          cyan: false,
-        },
-        {
-          title: '内置像素级透明穿透点图遮罩',
-          body: '导出引擎角色包时自动按 5% Alpha 门槛烘焙位图遮罩，运行时结合实时网格变形与裁剪顺序精准命中部件，省去手绘碰撞体的繁琐维护。',
-          metric: '5% Alpha Mask · Alt 多层穿透拾取',
-          cyan: true,
-        },
-        {
-          title: 'AI 原生 MCP 与四语言插件热重载',
-          body: '内置 seric mcp（stdio），让 AI 助手可直接查骨架、改绑定、跑体检与离线出图；编辑器内置 Lua 5.4 并支持 JS / Python / 原生 DLL 插件，每步支持撤销。',
-          metric: 'seric mcp + Lua 5.4 / JS / Python / C ABI',
-          cyan: false,
-        },
-        {
-          title: '极致轻量与自动化交付管线',
-          body: 'Windows 便携桌面包仅 ~14 MB，解压即用无需安装运行库。支持多角色场景 + WAV 音轨预览、单文件离线 HTML 交付，以及全套 CLI 接入 CI/CD。',
-          metric: '14 MB 便携包 · 单文件 HTML · CLI 批处理',
-          cyan: true,
+          title: '素材互通、约束与自动化',
+          draft: true,
+          items: [
+            '直接导入 PSD 可见图层、Live2D（.model3.json / .moc3 / .motion3.json）、DragonBones 5.x 以及 Spine 3.8 和 4.x，也支持导出 Spine 4.3。',
+            '内置 IK、物理弹簧、变换约束、贝塞尔路径约束、滑块驱动与多皮肤换装，多角色可以放在同一舞台对拍。',
+            '导出引擎角色包时自动烘焙像素级透明穿透遮罩，运行时可直接点选具体部位，不用手动给每个部件摆碰撞盒。',
+            '命令行 seric 覆盖格式转换、图集打包、编译 .srb 和离线渲染，并自带 stdio MCP 服务方便 AI 助手读写骨架。',
+          ],
         },
       ],
-      compareTitle: '生产管线对比一览',
-      compareHead: ['核心维度', '丝线 · Seric', '传统商业 2D 骨骼软件'],
-      compareRows: [
-        ['商业授权与成本', 'MIT 开源永久免费，编辑器与全端运行时零授权费', '按席位高额授权费或年付订阅，团队扩容成本陡增'],
-        ['存量资产迁移', '原生导入 PSD、Live2D (.moc3)、DragonBones 与 Spine 3.8/4.x，可导出 Spine 4.3', '通常仅限自家封闭格式或高版本不向后兼容，迁移成本高'],
-        ['多引擎行为一致性', '同一套 Rust 核心编译至原生库与 WASM，求解、物理与点图零偏差', '各引擎运行时由不同语言重复维护，版本与细节易分叉'],
-        ['AI 与脚本自动化', '原生内置 stdio MCP 服务 + 内置 Lua 5.4 / JS / Python / DLL 插件与 CLI', '缺乏标准 AI 协议与轻量化多语言热重载插件生态'],
-        ['网页与审阅交付', '一键导出单文件离线 HTML（内嵌 WASM + 图集），或 10 KB 级 .srb 直跑网页', '需单独搭建预览环境或输出体积庞大的序列帧 / 视频'],
-        ['编辑器体积与启动', '纯 Rust + GPU 渲染，桌面便携包约 14 MB，冷启动迅速', '依赖庞大 JVM / Electron 运行环境，内存占用偏高'],
-      ],
     },
-    engines: {
-      title: '一套角色包，无缝接入七大平台',
-      desc: '在编辑器选择「导出 → 引擎角色包」，所有平台沿用工程内原生的动作名、皮肤名、骨骼与插槽名称，无需重复配置。',
+    demo: {
+      title: '浏览器里直接跑真实 .srb 角色包',
+      desc: '这里放的不是预渲染视频，而是由编辑器导出的闹吃（90.6 KB）和古振兴（117.8 KB）两个二进制 .srb 文件，在当前网页用 seric_ffi.wasm 实时解算、WebGL 2 绘制。',
+      rhythmTitle: '《闹吃大战骨振兴》网页节奏对决',
+      rhythmDesc: '同一套 .srb 角色包做的双人音游试玩：实时节拍判定、口型与重拍动作切换，打开就能玩。',
+      rhythmCta: '开始试玩',
+      rhythmDevice: '支持手机触屏和电脑键盘',
+      loading: '正在加载 .srb 骨架和图集…',
+      play: '播放',
+      pause: '暂停',
+      refit: '居中',
+      secAnim: '动作切换（0.2s 混合）',
+      speedLabel: '倍速',
+      secOverlays: '叠加检视',
+      togBones: '骨骼层级',
+      togWire: '网格线框',
+      togBounds: '挂点与包围盒',
+      togLoop: '循环',
+      secPick: '像素级透明点图',
+      pickEmpty: '点击画布上的角色部位即可查看命中的插槽；按住 Alt 再点可以切到被遮挡的下层部件。',
+      pickHitPrefix: '当前命中：',
+      pickStack: '重叠列表：',
+    },
+    runtimes: {
+      title: '一套角色包，七个平台同一种表现',
+      desc: '编辑器导出的引擎角色包保留工程里的原始动作名、皮肤名、骨骼名和插槽名。所有平台共用同一套 Rust 求解器，避免换引擎后动作走样。',
       copy: '复制代码',
       copied: '已复制',
-      readDocs: '查看 GitHub 接入文档',
+      readDocs: '打开 GitHub 文档',
       items: [
         {
           id: 'web',
           label: 'Web (WASM)',
           title: '浏览器 WebAssembly + WebGL 2',
-          desc: '通过原生 ES 模块或 @seric/web-runtime 加载 .srb 与图集，完整支持多轨混合、换装、风力物理与点击选图，也可导出单文件离线 HTML。',
+          desc: '直接用原生 ES 模块或 @seric/web-runtime 加载 .srb 和图集，支持多轨混合、换装、弹簧物理与像素级点选；也能在编辑器里直接导出单个离线 HTML 给美术或策划审阅。',
           bullets: [
-            'seric_ffi.wasm 与桌面编辑器共享同一套 Rust 求解核心',
-            'bindSlotPicking 一行开启像素级透明穿透点选高亮',
-            '附带完整 TypeScript 类型声明（index.d.ts / player.d.ts）',
+            'seric_ffi.wasm 与桌面编辑器共用同一份 Rust 核心源码',
+            '一行 bindSlotPicking 启用透明穿透部件拾取',
+            '自带完整 TypeScript 类型声明文件',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-web/README.md`,
           code: `import { loadSericPlayer } from '@seric/web-runtime';
 
 const canvas = document.querySelector('#actor');
-const actor = await loadSericPlayer('/characters/Demo/Demo.srb');
+const actor = await loadSericPlayer('/characters/Fedora/Fedora.srb');
 
-actor.playAnimation('跃起挥斩', true, 0.2);
-actor.setSkinNames(['炽焰赤刃']);
-actor.setPhysics(true, 8.0, 1.0);
+actor.playAnimation('sing_phrase', true, 0.2);
 actor.bindSlotPicking(canvas, (slot, hits) => {
   console.log('命中部件:', slot, '重叠层数:', hits.length);
 });
@@ -202,47 +198,44 @@ requestAnimationFrame(loop);`,
         {
           id: 'unity',
           label: 'Unity',
-          title: 'Unity UPM 本地安装包',
-          desc: '通过 Package Manager 安装 com.seric.runtime.tgz，将 .srb 与图集拖入 Assets 即可在 Scene 预览、点图选部件并自动绑定材质。',
+          title: 'Unity 本地安装包（UPM）',
+          desc: '在 Package Manager 里从本地磁盘添加 com.seric.runtime.tgz，把角色包拖进 Assets 就能在 Scene 预览和点选部件，支持 URP 与 Built-in 管线。',
           bullets: [
-            '右键「Seric → 创建角色预制体」快速制作角色变体',
-            '支持 Scene 视图部件点选、重叠菜单与骨架浏览器',
-            '内置 SericBoneFollower 挂接武器、特效与骨骼层级',
+            '右键「Seric → 创建角色预制体」直接生成可复用变体',
+            'Scene 视图里可以直接点选插槽并查看层级',
+            '内置 SericBoneFollower，方便给手部或头部挂特效和武器',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-unity/README.md`,
-          code: `// 在 Unity 中驱动丝线角色动作、换装与挂点
-public class HeroController : MonoBehaviour
+          code: `public class HeroController : MonoBehaviour
 {
     public SericAnimation seric;
 
     void Start()
     {
-        seric.Play("待机呼吸", loop: true, mixDuration: 0.2f);
-        seric.TrySetSkins(new[] { "炽焰赤刃" });
+        seric.Play("idle", loop: true, mixDuration: 0.2f);
     }
 
-    public void TriggerSlash()
+    public void OnBeatAccent()
     {
-        seric.Play("跃起挥斩", loop: false, mixDuration: 0.15f);
+        seric.Play("accent", loop: false, mixDuration: 0.12f);
     }
 }`,
         },
         {
           id: 'godot',
           label: 'Godot 4.3',
-          title: 'Godot 4.3 原生 GDExtension',
-          desc: '将插件目录复制到 res://addons/seric/ 并启用，直接把 .srb 拖入 2D 场景即可播放。SDK 预置 Windows x64、Linux x64/ARM64 与 macOS 通用库。',
+          title: 'Godot 4.3 GDExtension 插件',
+          desc: '把插件复制到 res://addons/seric/ 并在项目设置里启用，直接把 .srb 拖进 2D 场景即可播放。SDK 里已经打包好 Windows、Linux（x64/ARM64）与 macOS 原生库。',
           bullets: [
-            '2D 编辑器内直接支持部件点选与透明穿透高亮',
-            '原生 C++ GDExtension 桥接 seric_ffi，零脚本性能瓶颈',
-            'GDScript 直接按原名调用动作、换装与骨骼挂点查询',
+            '原生 C++ GDExtension 调用 seric_ffi，没有脚本层求值开销',
+            '2D 视口支持部件点选和按需获取骨骼挂点',
+            'GDScript 直接按原始名称播放动作和切换皮肤',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-godot/README.md`,
           code: `extends SericCharacter
 
 func _ready() -> void:
-    play_animation("待机呼吸", true, 0.2)
-    set_skins(["炽焰赤刃"])
+    play_animation("idle", true, 0.2)
 
 func _input(event: InputEvent) -> void:
     if event is InputEventMouseButton and event.pressed:
@@ -252,44 +245,41 @@ func _input(event: InputEvent) -> void:
         {
           id: 'unreal',
           label: 'Unreal Engine 5',
-          title: 'Unreal Engine 5 插件（C++ & 蓝图）',
-          desc: '将 SericRuntime 放入工程 Plugins/ 编译后，在 Content Browser 直接导入角色包并拖入关卡，图集与混合材质自动绑定。',
+          title: 'Unreal Engine 5（C++ 与蓝图）',
+          desc: '把 SericRuntime 放到工程的 Plugins/ 目录后编译，在 Content Browser 直接导入角色包并拖进关卡，图集和混合材质自动关联。',
           bullets: [
-            '完整蓝图节点：Play Animation By Name、Set Skins By Name',
-            '支持关卡射线拾取部件（Pick Slots From Ray）与高亮',
-            '自动暴露 Bone.* 与 Slot.* Socket，方便挂接粒子与武器',
+            '提供完整的蓝图节点与 C++ 组件接口',
+            '支持关卡内射线点选部件（Pick Slots From Ray）',
+            '自动暴露 Bone.* 与 Slot.* Socket 供挂接粒子和道具',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-unreal/README.md`,
-          code: `// UE5 C++ 组件调用示例（同样提供完整蓝图节点）
-if (USericSkeletonComponent* Seric = FindComponentByClass<USericSkeletonComponent>())
+          code: `if (USericSkeletonComponent* Seric = FindComponentByClass<USericSkeletonComponent>())
 {
-    Seric->PlayAnimationByName(TEXT("跃起挥斩"), true, 0.2f);
-    Seric->SetSkinsByName({ TEXT("炽焰赤刃") });
-    FTransform Grip = Seric->GetSocketTransform(TEXT("Slot.剑柄"));
+    Seric->PlayAnimationByName(TEXT("sing_phrase"), true, 0.2f);
+    FTransform Hand = Seric->GetSocketTransform(TEXT("Slot.手部"));
 }`,
         },
         {
           id: 'cocos',
           label: 'Cocos Creator 3.8',
           title: 'Cocos Creator 3.8 动态网格组件',
-          desc: '基于引擎原生动态网格绘制的 Canvas 组件，原生支持轨道混合、动画事件、换装、挂点与 SericSlotPicker 点选交互。',
+          desc: '基于 Creator 3.8 原生动态网格渲染的 Canvas 组件，适合 H5、微信小游戏和跨端 2D 项目，支持轨道混合、动画事件、换装和部件命中查询。',
           bullets: [
-            '独立压缩包分发，内置编译优化后的运行时模块与 Shader 效果',
-            '支持编辑态部件预览与运行态像素透明穿透拾取',
-            '适合微信小游戏、H5 与跨端 2D 商业项目',
+            '独立压缩包分发，内置编译好的运行时模块与材质效果',
+            '支持编辑态预览和运行态像素透明穿透拾取',
+            'TypeScript API 与 Web 端保持一致，迁移成本低',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-cocos/README.md`,
           code: `import { _decorator, Component } from 'cc';
 import { SericSkeleton } from './seric/SericSkeleton';
 const { ccclass, property } = _decorator;
 
-@ccclass('HeroActor')
-export class HeroActor extends Component {
+@ccclass('StageActor')
+export class StageActor extends Component {
   @property(SericSkeleton) actor!: SericSkeleton;
 
   start() {
-    this.actor.playAnimation('待机呼吸', true, 0.2);
-    this.actor.setSkinNames(['炽焰赤刃']);
+    this.actor.playAnimation('idle', true, 0.2);
   }
 }`,
         },
@@ -297,62 +287,79 @@ export class HeroActor extends Component {
           id: 'native',
           label: '.NET 8 / C99',
           title: '跨平台 C99 ABI 与 .NET 8 封装',
-          desc: '通过 include/seric.h 与各平台原生动态库接入自研引擎、SDL/Raylib、MonoGame 或任意支持 C FFI 的语言。',
+          desc: '使用自研引擎、SDL、Raylib、MonoGame 或其他带 FFI 的语言时，直接对接 include/seric.h 和对应平台的动态库即可拿到平铺顶点与绘制批次。',
           bullets: [
-            '提供 Win64 DLL（含 MSVC/MinGW 导入库）、Linux x64/ARM64 .so 与 macOS 通用 .dylib',
-            '零 GC 压力的平铺顶点/索引/绘制批次缓冲输出',
-            '.NET 8 提供强类型 SericPlayer 与 TryPlay / PickSlots 接口',
+            '提供 Win64 DLL（含 MSVC/MinGW 导入库）、Linux x64/ARM64 .so 和 macOS 通用 .dylib',
+            '连续内存输出顶点、索引与批次，减少托管语言 GC 压力',
+            '.NET 8 封装开箱提供 SericSkeleton / SericPlayer 类型',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/C-API.md`,
-          code: `// .NET 8 托管接口示例
-using Seric.Runtime;
+          code: `using Seric.Runtime;
 
-using var skeleton = SericSkeleton.Load("characters/Demo/Demo.srb");
+using var skeleton = SericSkeleton.Load("characters/Fedora/Fedora.srb");
 using var player = new SericPlayer(skeleton);
-player.TryPlay("待机呼吸", loop: true, mixSeconds: 0.2f);
-player.TrySetSkins(new[] { "炽焰赤刃" });
+player.TryPlay("sing_phrase", loop: true, mixSeconds: 0.2f);
 player.Update(deltaTime);
 
 var hits = player.PickSlots(localX, localY);`,
         },
         {
           id: 'mcp',
-          label: 'CLI & AI MCP',
-          title: '命令行批处理与 AI MCP 协议',
-          desc: '内置 seric 命令行与 stdio MCP 服务器，把格式迁移、图集打包、拓扑审计与离线渲染全部融入自动化管线或 AI 工作流。',
+          label: 'CLI & MCP',
+          title: '命令行批处理与 AI MCP 接口',
+          desc: '无头命令行工具 seric 适合写进构建脚本或美术导出流程，同时内置 stdio MCP 服务，让 AI 编程助手能直接读骨架结构、做体检和改绑定。',
           bullets: [
-            'seric mcp 让支持 MCP 的 AI 客户端直接查看与操作骨骼工程',
-            '一条命令导入 PSD / Live2D / Spine / DragonBones 为工程包',
-            '支持离线渲染单帧 PNG、序列帧与 GIF，用于自动回归检查',
+            '直接读写单文件 .seric 与历史 .sericproj 目录',
+            '支持命令行导入 PSD / Live2D / Spine / DragonBones 并打包图集',
+            '内置 seric mcp，无需额外写桥接服务',
           ],
           docUrl: `${REPO_URL}/blob/main/docs/ai-mcp-guide.md`,
-          code: `# 一键生成演示工程并导出跨引擎角色包
+          code: `# 生成内置示例、查看骨架摘要并导出引擎角色包
 seric init-demo demo.seric
 seric inspect demo.seric
 seric export-character demo.seric characters/Demo
 
-# 纯 Rust 导入 Live2D 模型与图集打包
-seric import-live2d hero.model3.json out/hero.sericproj
-seric pack-atlas out/hero.sericproj out/packed
-
-# 启动标准 stdio MCP 服务供 AI 助手调用
+# 启动标准 stdio MCP 服务供 AI 助手接入
 seric mcp`,
         },
       ],
+      compareTitle: '工程特性对照',
+      compareHead: ['关注点', '丝线 Seric', '传统商业 2D 骨骼软件'],
+      compareRows: [
+        ['授权与成本', 'MIT 开源，编辑器和七端运行时均免费，无席位与营收限制', '按席位买断或年付订阅，团队扩人成本随人头增长'],
+        ['工程与资产迁移', '单文件 .seric 打包贴图和音轨；原生导入 PSD、Live2D、DragonBones 与 Spine 3.8/4.x，可导出 Spine 4.3', '多为封闭私有格式，跨工具或跨大版本迁移容易断兼容'],
+        ['跨引擎一致性', '同一套 Rust 核心同时编译成原生库与 WASM，求解、物理和点图结果一致', '不同引擎由不同语言各自实现，升级周期与边界行为容易分叉'],
+        ['界面与扩展性', 'Blender 式自由拆合并面板 + Lua 5.4 / JS / Python / DLL 插件 + stdio MCP', '界面排版受限，缺少轻量化多语言脚本与标准 AI 协议'],
+        ['审阅与网页交付', '直接导出单文件离线 HTML 或几十 KB 的 .srb 在浏览器实时跑', '常需输出大体积视频/序列帧，或单独维护网页预览工程'],
+      ],
     },
     download: {
-      title: '从 GitHub Releases 免费获取丝线',
-      desc: '所有正式发行包均由 GitHub Actions 自动构建并附带 SHA-256 校验文件，点击直达 GitHub 下载。',
-      latestLabel: '当前正式版本',
-      allReleases: '查看全部发行包与更新日志',
-      sourceGuide: '查看源码构建指南',
-      shaLabel: 'SHA-256 校验',
-      cards: [
+      title: '下载丝线',
+      desc: '所有正式发行包由 GitHub Actions 自动构建并附带 SHA-256 校验文件。解压即可运行，不写注册表，不依赖外部运行库。',
+      latestLabel: '当前版本',
+      allReleases: '发行说明与全部版本',
+      sourceGuide: '从源码构建',
+      shaLabel: 'SHA-256',
+      recWinTitle: 'Windows x64 桌面便携版',
+      recWinDesc: '解压整个 ZIP 到任意可写目录，双击 seric-editor.exe 即可使用，随包附带 seric 命令行、插件宿主与 Win64 运行时。',
+      recWinCta: '下载 Windows ZIP',
+      recLinuxTitle: 'Linux x86_64 桌面发行版',
+      recLinuxDesc: '在 Ubuntu 22.04 上构建，支持 X11 和 Wayland，包含桌面编辑器、seric 命令行与 Linux x64 原生库。',
+      recLinuxCta: '下载 Linux TAR.GZ',
+      groupDesktop: '桌面编辑器',
+      groupRuntimes: '游戏引擎与运行时包',
+      cliTitle: '下载后三条命令快速体验 CLI',
+      cliCopy: '复制命令',
+      cliCopied: '已复制',
+      cliSnippet: `seric init-demo demo.seric
+seric inspect demo.seric
+seric export-character demo.seric characters/Demo`,
+      cardsDesktop: [
         {
           key: 'win',
           featured: true,
           title: 'Windows x64 桌面便携版',
-          desc: '解压至可写目录双击 seric-editor.exe 即用。随包内置 CLI、插件宿主、C 头文件与 Win64 运行时。',
+          desc: '解压即用，保留同目录插件、语言包和示例教程，内含 seric CLI、C 头文件与 Win64 动态库。',
           asset: 'Seric-0.0.1-windows-x64.zip',
           cta: '下载 Windows ZIP',
         },
@@ -360,243 +367,236 @@ seric mcp`,
           key: 'linux',
           featured: false,
           title: 'Linux x86_64 桌面发行版',
-          desc: 'Ubuntu 22.04 构建，原生支持 X11 与 Wayland，内置编辑器、CLI 与 Linux x64 原生库。',
+          desc: '支持 X11 与 Wayland（需要系统已安装 OpenGL、ALSA 与中文字体），内含编辑器与 CLI。',
           asset: 'Seric-0.0.1-linux-x86_64.tar.gz',
           cta: '下载 Linux TAR.GZ',
         },
+      ],
+      cardsRuntimes: [
         {
           key: 'sdk',
-          featured: false,
           title: '跨引擎 Runtime SDK',
-          desc: '涵盖 Win64、Linux x64/ARM64 与 macOS 通用原生库，以及 C99、.NET 8、Godot 4.3 与 UE5 接入源码。',
+          desc: '含 Win64、Linux x64/ARM64 与 macOS 双架构原生库，以及 C99、.NET 8、Godot 4.3、UE5 接入源码。',
           asset: 'Seric-0.0.1-Runtime-SDK.zip',
           cta: '下载 Runtime SDK',
         },
         {
           key: 'unity',
-          featured: false,
-          title: 'Unity UPM 运行时包',
-          desc: 'Package Manager 本地安装，自带 URP/Built-in 材质、Scene 点图工具与骨骼跟随组件。',
+          title: 'Unity UPM 本地包',
+          desc: '通过 Package Manager 安装，带 URP/Built-in 材质、Scene 点图工具和骨骼跟随脚本。',
           asset: 'com.seric.runtime-0.0.1.tgz',
           cta: '下载 Unity 包',
         },
         {
           key: 'web',
-          featured: false,
           title: 'Web WASM 运行时',
-          desc: '包含 seric_ffi.wasm、原生 ES 模块与 TypeScript 声明，支持 npm 安装或静态站点直引。',
+          desc: '包含 seric_ffi.wasm、ES 模块与 TypeScript 声明，可直接 npm 安装或放进静态站点使用。',
           asset: 'seric-web-runtime-0.0.1.tgz',
           cta: '下载 Web 运行时',
         },
         {
           key: 'cocos',
-          featured: false,
           title: 'Cocos Creator 3.8 组件',
-          desc: 'Creator 3.8 Canvas 动态网格组件、Shader 与 SericSlotPicker 交互拾取脚本。',
+          desc: 'Creator 3.8 Canvas 动态网格播放组件、材质与 SericSlotPicker 点选脚本。',
           asset: 'Seric-0.0.1-Cocos-Creator-3.8.zip',
           cta: '下载 Cocos 组件',
         },
       ],
-      macNote: 'macOS（Apple Silicon / Intel）用户：Runtime SDK 已内置双架构通用动态库；完整 Seric.app 桌面编辑器可按 GitHub README 源码命令一键构建。',
+      macNote: 'macOS（Apple Silicon / Intel）用户：Runtime SDK 已附带双架构通用原生库；完整 Seric.app 桌面版可参照 GitHub README 运行 bash scripts/build-desktop.sh 构建。',
     },
     footer: {
-      blurb: '丝线（Seric）是一套 MIT 开源的 Rust 原生 2D 骨骼动画编辑器、命令行与七端统一运行时。',
+      license: 'MIT License · 开源免费',
+      note: '官网演示角色（闹吃 / 古振兴）直接由 seric_ffi.wasm 实时驱动',
       links: [
-        { label: 'GitHub 仓库', href: REPO_URL },
-        { label: '正式发行包', href: RELEASES_URL },
+        { label: 'GitHub', href: REPO_URL },
+        { label: 'Releases', href: RELEASES_URL },
         { label: '插件开发指南', href: `${REPO_URL}/blob/main/docs/plugin-dev-guide.md` },
         { label: 'AI / MCP 手册', href: `${REPO_URL}/blob/main/docs/ai-mcp-guide.md` },
-        { label: '问题反馈', href: ISSUES_URL },
+        { label: '提交问题', href: ISSUES_URL },
       ],
-      license: 'MIT License · 开源自由商用',
-      attribution: '官网实时动画与编辑器截图均基于丝线原生导出的双人角色包（闹吃 / 古振兴）实时渲染。',
     },
   },
 
   en: {
-    metaTitle: 'Seric — Native Rust 2D Skeletal Animation Editor & Cross-Engine Runtime',
-    metaDesc: 'MIT open-source 2D skeletal animation suite: ~14 MB native Rust desktop editor, PSD/Live2D/Spine/DragonBones interchange, AI MCP, and one unified solver across 7 engines.',
-    skipLink: 'Skip to main content',
+    metaTitle: 'Seric — Open-Source 2D Skeletal Animation Editor & Runtime',
+    metaDesc: 'MIT-licensed 2D skeletal animation editor and unified runtime with customizable docking UI, single-file .seric projects, PSD/Live2D/Spine/DragonBones import, and 7 engine targets.',
+    skipLink: 'Skip to content',
     brandTitle: 'Seric',
-    brandSub: '2D Animation Suite',
-    nav: {
-      runtime: 'Live Runtime',
+    brandSub: '2D Animation',
+    pages: {
+      overview: 'Overview',
       editor: 'Editor',
-      advantages: 'Why Seric',
-      engines: 'Runtimes',
+      demo: 'Live Demo',
+      runtimes: 'Runtimes',
       download: 'Download',
+    },
+    nav: {
       github: 'GitHub',
-      downloadBtn: 'Get v0.0.1',
+      downloadBtn: 'Download',
+    },
+    pager: {
+      prev: 'Previous: ',
+      next: 'Next: ',
     },
     hero: {
-      title: 'One Rust Core from 2D Rigging to Seven Runtimes',
-      lead: 'Seric is an MIT-licensed 2D skeletal animation editor and unified runtime. Import PSD, Live2D, DragonBones, and Spine assets natively, rig meshes and spring physics in a ~14 MB desktop app, and export compact .srb packages directly to Web and major game engines.',
-      ctaDownload: 'Download on GitHub',
-      ctaLab: 'Open Live Lab',
-      ctaRepo: 'View Source',
-      fact1Val: 'MIT · Zero Fees',
-      fact1Sub: 'No per-seat licenses, no runtime royalties',
-      fact2Val: '~14 MB Native',
-      fact2Sub: 'Pure Rust & GPU UI without Electron overhead',
-      fact3Val: '7 Unified Targets',
-      fact3Sub: 'Web / Unity / Godot / UE5 / Cocos / .NET / C',
-      stageBadge: 'Live WebAssembly + WebGL 2 Runtime',
-      stageHintDefault: 'Click any body part for pixel-accurate alpha picking · Alt cycles layers · Drag to pan · Scroll to zoom',
+      title: '2D skeletal animation, built to ship straight to your engine.',
+      lead: 'Seric is an MIT-licensed 2D rigging editor and cross-engine runtime written in Rust. Import PSD, Live2D, Spine, or DragonBones files, keep everything inside one portable .seric project, and export compact .srb rigs to the web and six native targets.',
+      ctaDownload: 'Download Free',
+      ctaDemo: 'Try Live Demo',
+      ctaRhythm: 'Play Rhythm Duel',
+      fact1Val: 'MIT Licensed',
+      fact1Sub: 'Free for indie and commercial teams with no seat fees',
+      fact2Val: 'Single-File .seric',
+      fact2Sub: 'Rigs, textures, audio, and layouts bundled in one file',
+      fact3Val: 'One Core, 7 Targets',
+      fact3Sub: 'Web, Unity, Godot, UE5, Cocos, .NET 8, and C99',
+      stageBadge: 'Live WebAssembly Stage',
+      stageHintDefault: 'Click any body part to pick by alpha · Alt cycles layers · Drag to pan · Scroll to zoom',
       stageHintPicked: 'Picked slot: ',
       stageHintLayers: 'layers (Alt cycles)',
       btnBones: 'Bones',
       btnWire: 'Wireframe',
-      btnRefit: 'Reset View',
+      btnRefit: 'Reset',
       telBones: 'Bones',
       telTris: 'Tris',
       telDraws: 'Draws',
       telSolve: 'Solve',
-      telSrb: 'SRB',
-    },
-    lab: {
-      title: 'Real Exported .srb Characters Running Live in WebAssembly',
-      desc: 'Nothing here is a pre-recorded video or GIF. This stage directly loads the Naochi and Gu Zhenxing .srb character packages exported by Seric and evaluates bones, lip-sync slot swaps, and deformed meshes live via seric_ffi.wasm and WebGL 2 — solo or side-by-side in lockstep sync.',
-      loading: 'Loading native .srb skeleton and atlas…',
-      play: 'Play',
-      pause: 'Pause',
-      refit: 'Fit View',
-      secAnim: 'Animations (0.2s Cross-Fade)',
-      speedLabel: 'Speed',
-      secOverlays: 'Runtime Geometry Inspector',
-      togBones: 'Skeleton Bones',
-      togWire: 'Mesh Wireframe',
-      togBounds: 'Mounts & Bounds',
-      togLoop: 'Loop',
-      secPick: 'Pixel-Accurate Alpha Picking',
-      pickEmpty: 'Click any visible part on either character to highlight it. Hold Alt to cycle overlapping layers; click empty space to clear.',
-      pickHitPrefix: 'Highlighted: ',
-      pickStack: 'Hit stack: ',
-      footerLeft: 'Both characters run directly on runtimes/seric-web via loadSericPlayer with native .srb binaries.',
-      footerRight: 'Duet Sync drives two independent runtime instances in frame-locked alignment.',
+      telSrb: 'Size',
+      routes: [
+        {
+          page: 'editor',
+          title: 'Customizable Desktop Editor',
+          desc: 'Split, merge, and dock Outliner, Properties, Constraints, Timeline, and Curve Editor like Blender.',
+          cta: 'Explore the Editor',
+        },
+        {
+          page: 'demo',
+          title: 'Live WASM Lab & Rhythm Duel',
+          desc: 'Inspect real exported .srb characters in WebGL 2 or play the touch-friendly rhythm duel demo.',
+          cta: 'Open Live Demo',
+        },
+        {
+          page: 'runtimes',
+          title: 'Seven Unified Runtimes & CLI',
+          desc: 'Drop the same .srb character folder into Web, Unity, Godot 4.3, UE5, Cocos 3.8, .NET, or C99.',
+          cta: 'Read Integration Code',
+        },
+      ],
     },
     editor: {
-      title: 'Inside the Native Desktop Editor',
-      desc: 'Built in Rust with GPU-accelerated immediate-mode panels, five curated studio themes, five built-in locales, draggable workspace tabs, and an 8-chapter interactive tutorial system. Click any screenshot to inspect at full resolution.',
-      zoomHint: 'Click to inspect full 1440×860 capture',
-      closeLightbox: 'Close preview',
+      title: 'Inside the Desktop Editor',
+      desc: 'A portable Rust desktop workbench with GPU-accelerated UI. Click any 1440×860 screenshot below to inspect it at full resolution.',
+      zoomHint: 'Click to inspect 1440×860',
+      closeLightbox: 'Close',
       tabs: [
         {
           id: 'animate',
-          title: 'Animate & Lip-Sync Timeline Workspace',
-          desc: 'Hierarchy outliner, bone viewport, mouth/hand attachment switches, and dopesheet timeline working in sync.',
-          caption: 'Naochi rig in Animate mode: 17 bones, lip-sync slot keys, and full 143s timeline evaluated live.',
+          title: 'Animation & Dopesheet',
+          desc: 'Outliner, live viewport, attachment swaps, keyframe inspector, and Alt+Wheel zoomable timeline.',
+          caption: 'Naochi project: 17 bones, lip-sync attachment swaps, and a 143-second beat-synced timeline.',
           img: './assets/screenshots/editor-animate-en.webp',
         },
         {
           id: 'setup',
-          title: 'Setup Rigging & Weight Tools',
-          desc: 'Bind skeletons, arrange draw order, edit mesh vertices, and paint smooth multi-bone weights with high-contrast overlays.',
-          caption: 'Gu Zhenxing rig in Setup mode with crisp bone silhouettes, joint coordinates, and draw-order inspector.',
+          title: 'Rigging & Skin Weights',
+          desc: 'Setup mesh edits stay UV-locked without stretching art; switch to Animate for FFD deformation and pins.',
+          caption: 'Gu Zhenxing setup workspace: bone hierarchy, joint placement, and slot draw order.',
           img: './assets/screenshots/editor-setup-en.webp',
         },
         {
           id: 'curve',
-          title: 'Multi-Channel Bezier Curve Editor',
-          desc: 'Dedicated floating graph editor with translate/rotate/scale channels, tangent handles, and instant auto-fit framing.',
-          caption: 'Refining motion curves on Naochi with visual easing handles and keyframe inspection.',
+          title: 'Bezier Curve Editor',
+          desc: 'Tune translate, rotate, scale, and constraint easing curves with aligned, auto-smooth, or broken tangents.',
+          caption: 'Curve editor window: visual easing control over rhythm anticipation and follow-through.',
           img: './assets/screenshots/editor-curve-en.webp',
         },
         {
           id: 'plugins',
-          title: 'Four-Runtime Plugin Workbench',
-          desc: 'Ships with zero-dependency embedded Lua 5.4 plus hot-reloading JavaScript, Python, and native C ABI plugins with full Ctrl+Z undo.',
-          caption: 'Plugin dock in Midnight Indigo theme running live JS, Lua, and Python rig tools on Gu Zhenxing.',
+          title: 'Scripting & Native Plugins',
+          desc: 'Ships with embedded Lua 5.4 and supports JS, Python, and C ABI plugins, all wired into undo history.',
+          caption: 'Plugin dock: run pose mirroring, bounce generators, or rig audits directly on the active skeleton.',
           img: './assets/screenshots/editor-plugins-en.webp',
         },
         {
           id: 'export',
-          title: 'Unified Export Studio',
-          desc: 'Package .srb characters with baked alpha hit masks, export Spine 4.3 JSON, standalone offline HTML, or GIF/MP4/WebM.',
-          caption: 'Export Studio packaging Naochi into a portable engine character bundle with relative atlas.',
+          title: 'Export Studio',
+          desc: 'Export .srb engine packages, single-file .seric projects, Spine 4.3, offline HTML, GIF, or video.',
+          caption: 'Export Studio: package rigs with packed atlases and baked alpha hit-test masks.',
           img: './assets/screenshots/editor-export-en.webp',
         },
       ],
-    },
-    advantages: {
-      title: 'Why Studios and Indie Teams Choose Seric',
-      desc: 'Production rigging power without seat taxes, closed runtimes, or brittle format walls.',
-      pillars: [
+      specs: [
         {
-          title: 'MIT Open Source, Zero Seat Tax',
-          body: 'Both the desktop editor and all seven engine runtimes ship under the MIT License. Scale your animation team freely without recurring seat fees or runtime revenue clauses.',
-          metric: 'License: MIT · $0 Seats · $0 Royalties',
-          cyan: false,
+          title: 'Layout, Rigging & Animation',
+          draft: false,
+          items: [
+            'Blender-style docking tree: drag tabs to merge or split Outliner, Properties, standalone Constraints, Timeline, and Curve Editor per workspace page.',
+            'Single-file .seric projects bundle primary and secondary skeletons, textures, WAV audio, and workspace layout into one portable file.',
+            'Strict Setup/Animate separation: moving mesh vertices in Setup syncs UVs without distorting art; FFD deformation, pins, and lattices live in Animate.',
+            'Dopesheet supports box-select, right-click actions, inline keyframe time/value/curve editing, and Alt+Wheel zooming around the cursor.',
+          ],
         },
         {
-          title: 'Universal Format Bridge, Zero Lock-In',
-          body: 'Pure-Rust native importers slice PSD layers automatically and convert Live2D Cubism 3/4/5 (.moc3/.model3.json), DragonBones 5.x, and Spine 3.8/4.x — plus export back to Spine 4.3.',
-          metric: 'PSD / Live2D / Spine / DragonBones -> .srb',
-          cyan: true,
-        },
-        {
-          title: 'One Deterministic Rust Solver Everywhere',
-          body: 'IK, mesh skinning, spring physics, multi-track mixing, and two-color tinting all live in seric-core. Web WASM, Unity, Godot, UE5, Cocos, .NET, and C99 share identical math.',
-          metric: '1 Core Solver -> 7 Native & Web Targets',
-          cyan: false,
-        },
-        {
-          title: 'Baked Pixel-Accurate Alpha Slot Picking',
-          body: 'Exporting a character package automatically bakes 5%-alpha hit masks. Runtimes evaluate deformed mesh triangles, clipping, and draw order for exact click-through selection.',
-          metric: '5% Alpha Mask · Depth-Ordered Hit Stack',
-          cyan: true,
-        },
-        {
-          title: 'AI-Native MCP & Four Plugin Runtimes',
-          body: 'Run seric mcp over stdio so AI agents can inspect rigs, audit topology, and render preview frames. Extend the editor with embedded Lua 5.4, JS, Python, or native C ABI plugins.',
-          metric: 'seric mcp + Lua 5.4 / JS / Python / C ABI',
-          cyan: false,
-        },
-        {
-          title: '14 MB Footprint & CI-Ready CLI Pipeline',
-          body: 'Portable Windows build weighs ~14 MB and launches instantly with zero runtime installer. Includes multi-actor WAV timeline preview, single-file offline HTML export, and full CLI.',
-          metric: '14 MB Portable · Single-File HTML · CLI',
-          cyan: true,
+          title: 'Interchange, Constraints & Automation',
+          draft: true,
+          items: [
+            'Native import for PSD layers, Live2D (.model3.json / .moc3 / .motion3.json), DragonBones 5.x, and Spine 3.8 / 4.x, plus Spine 4.3 export.',
+            'Built-in IK, spring physics, transform, Bezier path, and slider constraints, multi-skin swapping, and multi-character stage alignment.',
+            'Automatic alpha hit-test masks baked on export enable pixel-accurate slot picking at runtime without hand-authored colliders.',
+            'Headless seric CLI handles conversions, atlas packing, .srb builds, and offline rendering, plus a built-in stdio MCP server.',
+          ],
         },
       ],
-      compareTitle: 'Pipeline Comparison',
-      compareHead: ['Capability', 'Seric', 'Legacy Commercial 2D Suites'],
-      compareRows: [
-        ['Licensing & Commercial Cost', 'MIT open source — free editor and all 7 runtimes with zero royalties', 'Expensive per-seat licenses or recurring subscriptions tied to runtime terms'],
-        ['Existing Asset Migration', 'Native import for PSD, Live2D (.moc3), DragonBones, and Spine 3.8/4.x; exports Spine 4.3', 'Closed proprietary formats and strict version mismatches lock teams in'],
-        ['Cross-Engine Parity', 'One Rust core compiled to native libs & WASM guarantees identical poses and physics', 'Separate runtime rewrites in C#/C++/JS frequently diverge in behavior'],
-        ['AI & Script Automation', 'Built-in stdio MCP server, zero-dep Lua 5.4, JS/Python/DLL plugins, and full CLI', 'Limited scripting workflows and no native AI MCP inspection protocol'],
-        ['Web & Client Review', 'One-click self-contained offline HTML (WASM + atlas) or 10 KB .srb web playback', 'Requires custom viewer hosting or heavy video/frame-sequence exports'],
-        ['Footprint & Startup', 'Pure Rust + GPU UI in a ~14 MB portable zip with instant cold start', 'Heavy JVM / Electron bundles with higher idle memory usage'],
-      ],
     },
-    engines: {
-      title: 'One Character Package, Seven Production Targets',
-      desc: 'Export once via Export -> Engine Character Package. Animations, skins, bones, and slots retain their exact author names across every engine.',
+    demo: {
+      title: 'Live .srb Characters in Your Browser',
+      desc: 'Not a pre-rendered video. These are the actual exported Naochi (90.6 KB) and Gu Zhenxing (117.8 KB) binary .srb packages solved live via seric_ffi.wasm and rendered with WebGL 2.',
+      rhythmTitle: 'Play the Rhythm Duel Demo',
+      rhythmDesc: 'A full playable 2-character rhythm battle built on the exact same .srb character packages, with beat-synced lip-sync and hit accents.',
+      rhythmCta: 'Play Now',
+      rhythmDevice: 'Touchscreen & keyboard supported',
+      loading: 'Loading .srb skeleton and atlas…',
+      play: 'Play',
+      pause: 'Pause',
+      refit: 'Fit',
+      secAnim: 'Animations (0.2s mix)',
+      speedLabel: 'Speed',
+      secOverlays: 'Inspect Overlays',
+      togBones: 'Bones',
+      togWire: 'Wireframe',
+      togBounds: 'Bounds & Sockets',
+      togLoop: 'Loop',
+      secPick: 'Pixel Alpha Slot Picking',
+      pickEmpty: 'Click any character part on the stage to highlight its slot. Hold Alt while clicking to cycle overlapping layers.',
+      pickHitPrefix: 'Selected: ',
+      pickStack: 'Overlap stack: ',
+    },
+    runtimes: {
+      title: 'One Character Package, Seven Targets',
+      desc: 'Exported packages keep your original animation, skin, bone, and slot names intact. Every engine shares the same Rust solver so motion stays identical everywhere.',
       copy: 'Copy',
       copied: 'Copied',
-      readDocs: 'Read Engine Docs on GitHub',
+      readDocs: 'Read Docs on GitHub',
       items: [
         {
           id: 'web',
           label: 'Web (WASM)',
-          title: 'Browser WebAssembly + WebGL 2',
-          desc: 'Load .srb character packages via ES modules or @seric/web-runtime with multi-track mixing, skins, real-time physics, and slot picking — or export single-file offline HTML.',
+          title: 'WebAssembly + WebGL 2',
+          desc: 'Load .srb files and atlases from ES modules or @seric/web-runtime with track mixing, skins, physics, and slot picking — or export standalone single-file HTML reviews.',
           bullets: [
-            'seric_ffi.wasm compiles the exact same Rust core used by the desktop editor',
-            'bindSlotPicking enables pixel-accurate click highlighting in one call',
-            'Ships with full TypeScript declarations (index.d.ts / player.d.ts)',
+            'seric_ffi.wasm compiles from the exact same Rust core as the editor',
+            'One-line bindSlotPicking for alpha-aware interactive hit testing',
+            'Ships with TypeScript definitions out of the box',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-web/README.md`,
           code: `import { loadSericPlayer } from '@seric/web-runtime';
 
 const canvas = document.querySelector('#actor');
-const actor = await loadSericPlayer('/characters/Demo/Demo.srb');
+const actor = await loadSericPlayer('/characters/Fedora/Fedora.srb');
 
-actor.playAnimation('跃起挥斩', true, 0.2);
-actor.setSkinNames(['炽焰赤刃']);
-actor.setPhysics(true, 8.0, 1.0);
+actor.playAnimation('sing_phrase', true, 0.2);
 actor.bindSlotPicking(canvas, (slot, hits) => {
-  console.log('Picked slot:', slot, 'Stack depth:', hits.length);
+  console.log('Hit slot:', slot, 'Stack:', hits.length);
 });
 
 let last = performance.now();
@@ -611,47 +611,44 @@ requestAnimationFrame(loop);`,
         {
           id: 'unity',
           label: 'Unity',
-          title: 'Unity UPM Package',
-          desc: 'Install com.seric.runtime.tgz via Package Manager, drop .srb + textures into Assets, and drag characters straight into your scene.',
+          title: 'Unity Local UPM Package',
+          desc: 'Install com.seric.runtime.tgz via Package Manager, drop your exported folder into Assets, and preview or pick slots right inside the Scene view.',
           bullets: [
-            'Create reusable character prefabs via Seric context menu',
-            'Scene-view slot picking, overlap menu, and live skeleton browser',
-            'SericBoneFollower attaches weapons, VFX, and gameplay sockets cleanly',
+            'Create reusable character prefabs straight from the context menu',
+            'Scene-view slot picker and inspector browser included',
+            'SericBoneFollower attaches VFX and props to animated bones',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-unity/README.md`,
-          code: `// Drive animations, skins, and attachments in Unity C#
-public class HeroController : MonoBehaviour
+          code: `public class HeroController : MonoBehaviour
 {
     public SericAnimation seric;
 
     void Start()
     {
-        seric.Play("待机呼吸", loop: true, mixDuration: 0.2f);
-        seric.TrySetSkins(new[] { "炽焰赤刃" });
+        seric.Play("idle", loop: true, mixDuration: 0.2f);
     }
 
-    public void TriggerSlash()
+    public void OnBeatAccent()
     {
-        seric.Play("跃起挥斩", loop: false, mixDuration: 0.15f);
+        seric.Play("accent", loop: false, mixDuration: 0.12f);
     }
 }`,
         },
         {
           id: 'godot',
           label: 'Godot 4.3',
-          title: 'Godot 4.3 Native GDExtension',
-          desc: 'Copy into res://addons/seric/ and enable the plugin. Prebuilt binaries cover Windows x64, Linux x64/ARM64, and universal macOS.',
+          title: 'Godot 4.3 GDExtension',
+          desc: 'Copy into res://addons/seric/ and enable the plugin. Prebuilt native libraries for Windows, Linux (x64/ARM64), and universal macOS are included in the Runtime SDK.',
           bullets: [
-            '2D viewport part picking and highlight directly inside the Godot editor',
-            'Native C++ GDExtension backed by seric_ffi for full frame budgets',
-            'Clean GDScript API for animation tracks, skins, and bone sockets',
+            'Native C++ GDExtension over seric_ffi with zero GDScript solver cost',
+            'Editor slot picking and socket queries built in',
+            'Call animations and skins by their authored names in GDScript',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-godot/README.md`,
           code: `extends SericCharacter
 
 func _ready() -> void:
-    play_animation("待机呼吸", true, 0.2)
-    set_skins(["炽焰赤刃"])
+    play_animation("idle", true, 0.2)
 
 func _input(event: InputEvent) -> void:
     if event is InputEventMouseButton and event.pressed:
@@ -661,164 +658,175 @@ func _input(event: InputEvent) -> void:
         {
           id: 'unreal',
           label: 'Unreal Engine 5',
-          title: 'Unreal Engine 5 Plugin (C++ & Blueprints)',
-          desc: 'Drop SericRuntime into Plugins/, compile your C++ project, and import characters directly in Content Browser with bound blend materials.',
+          title: 'Unreal Engine 5 (C++ & Blueprints)',
+          desc: 'Place SericRuntime into Plugins/ and build. Import .srb character packages through Content Browser with automatic atlas and blend-mode material setup.',
           bullets: [
-            'Full Blueprint support: Play Animation By Name & Set Skins By Name',
-            'Level ray picking (Pick Slots From Ray) and part highlight',
-            'Automatic Bone.* and Slot.* sockets for weapons and Niagara VFX',
+            'Full Blueprint nodes alongside C++ component methods',
+            'Pick Slots From Ray for interactive 2D/2.5D hit testing',
+            'Exposes Bone.* and Slot.* sockets for VFX and attachments',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-unreal/README.md`,
-          code: `// UE5 C++ runtime component (full Blueprint nodes also included)
-if (USericSkeletonComponent* Seric = FindComponentByClass<USericSkeletonComponent>())
+          code: `if (USericSkeletonComponent* Seric = FindComponentByClass<USericSkeletonComponent>())
 {
-    Seric->PlayAnimationByName(TEXT("跃起挥斩"), true, 0.2f);
-    Seric->SetSkinsByName({ TEXT("炽焰赤刃") });
-    FTransform Grip = Seric->GetSocketTransform(TEXT("Slot.剑柄"));
+    Seric->PlayAnimationByName(TEXT("sing_phrase"), true, 0.2f);
+    FTransform Hand = Seric->GetSocketTransform(TEXT("Slot.Hand"));
 }`,
         },
         {
           id: 'cocos',
           label: 'Cocos Creator 3.8',
-          title: 'Cocos Creator 3.8 Dynamic Mesh Component',
-          desc: 'Canvas playback component powered by native dynamic meshes with multi-track mixing, events, skin compositing, and SericSlotPicker.',
+          title: 'Cocos Creator 3.8 Dynamic Mesh',
+          desc: 'Canvas component rendered via Cocos dynamic mesh APIs, built for web, mini-games, and cross-platform 2D titles with track mixing, events, skins, and slot picking.',
           bullets: [
-            'Standalone package with pre-optimized runtime bundle and custom effect',
-            'Supports editor part preview and runtime alpha-masked hit queries',
-            'Ready for H5, mini-games, and cross-platform 2D titles',
+            'Self-contained archive with prebuilt runtime module and shader effects',
+            'Editor preview and runtime alpha-mask picking via SericSlotPicker',
+            'Mirrors the Web TypeScript API for straightforward sharing',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/seric-cocos/README.md`,
           code: `import { _decorator, Component } from 'cc';
 import { SericSkeleton } from './seric/SericSkeleton';
 const { ccclass, property } = _decorator;
 
-@ccclass('HeroActor')
-export class HeroActor extends Component {
+@ccclass('StageActor')
+export class StageActor extends Component {
   @property(SericSkeleton) actor!: SericSkeleton;
 
   start() {
-    this.actor.playAnimation('待机呼吸', true, 0.2);
-    this.actor.setSkinNames(['炽焰赤刃']);
+    this.actor.playAnimation('idle', true, 0.2);
   }
 }`,
         },
         {
           id: 'native',
           label: '.NET 8 / C99',
-          title: 'Cross-Platform C99 ABI & .NET 8 SDK',
-          desc: 'Integrate with custom engines, SDL, Raylib, MonoGame, or any FFI-capable language via include/seric.h and prebuilt native libraries.',
+          title: 'C99 ABI & .NET 8 Bindings',
+          desc: 'Integrate with custom engines, SDL, Raylib, or MonoGame through include/seric.h and native shared libraries returning flat vertex, index, and batch buffers.',
           bullets: [
-            'Win64 DLL (with MSVC/MinGW import libs), Linux x64/ARM64 .so, universal macOS .dylib',
-            'Flat zero-allocation vertex, index, and draw command buffers per frame',
-            'Strongly-typed .NET 8 SericPlayer wrapper with TryPlay and PickSlots',
+            'Win64 DLL (+ MSVC/MinGW import libs), Linux x64/ARM64 .so, universal macOS .dylib',
+            'Flat unmanaged buffers keep managed GC overhead near zero',
+            'Strongly typed .NET 8 SericSkeleton and SericPlayer wrappers',
           ],
           docUrl: `${REPO_URL}/blob/main/runtimes/C-API.md`,
-          code: `// Managed .NET 8 API example
-using Seric.Runtime;
+          code: `using Seric.Runtime;
 
-using var skeleton = SericSkeleton.Load("characters/Demo/Demo.srb");
+using var skeleton = SericSkeleton.Load("characters/Fedora/Fedora.srb");
 using var player = new SericPlayer(skeleton);
-player.TryPlay("待机呼吸", loop: true, mixSeconds: 0.2f);
-player.TrySetSkins(new[] { "炽焰赤刃" });
+player.TryPlay("sing_phrase", loop: true, mixSeconds: 0.2f);
 player.Update(deltaTime);
 
 var hits = player.PickSlots(localX, localY);`,
         },
         {
           id: 'mcp',
-          label: 'CLI & AI MCP',
-          title: 'Batch CLI & AI MCP Server',
-          desc: 'Automate asset conversion, atlas packing, structural audits, and headless rendering via CLI — or connect AI assistants over stdio MCP.',
+          label: 'CLI & MCP',
+          title: 'Headless CLI & AI MCP Server',
+          desc: 'Automate asset conversion, atlas packing, .srb compilation, and frame rendering in CI, or connect AI coding tools directly through the built-in stdio MCP server.',
           bullets: [
-            'seric mcp exposes rig inspection, editing, and frame rendering to AI tools',
-            'Convert PSD, Live2D, Spine, and DragonBones into .sericproj in one command',
-            'Headless PNG frame and GIF export for automated visual regression checks',
+            'Reads and edits both single-file .seric and legacy .sericproj directories',
+            'Convert PSD, Live2D, Spine, or DragonBones rigs from the shell',
+            'Run seric mcp to expose skeleton inspection and edits over stdio',
           ],
           docUrl: `${REPO_URL}/blob/main/docs/ai-mcp-guide.md`,
-          code: `# Generate built-in demo and export cross-engine character package
+          code: `# Generate a sample project, inspect it, and export an engine package
 seric init-demo demo.seric
 seric inspect demo.seric
 seric export-character demo.seric characters/Demo
 
-# Import Live2D model in pure Rust and pack single atlas
-seric import-live2d hero.model3.json out/hero.sericproj
-seric pack-atlas out/hero.sericproj out/packed
-
-# Start stdio MCP server for AI clients
+# Start the built-in stdio MCP server for AI clients
 seric mcp`,
         },
       ],
+      compareTitle: 'How Seric Compares',
+      compareHead: ['Area', 'Seric', 'Proprietary 2D Rigging Tools'],
+      compareRows: [
+        ['Licensing', 'MIT open-source for editor and all 7 runtimes; zero seat or revenue fees', 'Per-seat commercial licenses or annual subscriptions that scale with team size'],
+        ['Files & Interchange', 'Portable single-file .seric projects; native PSD, Live2D, DragonBones & Spine 3.8/4.x import, Spine 4.3 export', 'Closed project formats with tight version lock-in across upgrades'],
+        ['Cross-Engine Parity', 'One Rust solver compiled to native libraries and WASM keeps physics and picking identical', 'Separate runtime rewrites per engine often drift on edge cases and versions'],
+        ['Workspace & Scripting', 'Blender-style split/merge docking, Lua 5.4 / JS / Python / DLL plugins, and stdio MCP', 'Fixed panel chrome and limited scripting or automation standards'],
+        ['Web & Client Review', 'One-click offline single-file HTML or compact .srb files running live in WebGL 2', 'Usually requires exporting heavy videos, image sequences, or custom preview apps'],
+      ],
     },
     download: {
-      title: 'Download Free from GitHub Releases',
-      desc: 'Every release artifact is built transparently by GitHub Actions and paired with a matching SHA-256 checksum file.',
-      latestLabel: 'Latest Release',
-      allReleases: 'All Releases & Changelog',
-      sourceGuide: 'Build from Source Guide',
+      title: 'Download Seric',
+      desc: 'Release archives are built automatically via GitHub Actions and ship with matching SHA-256 checksums. Extract and run — no installer or external runtime required.',
+      latestLabel: 'Current Release',
+      allReleases: 'Release Notes & All Assets',
+      sourceGuide: 'Build from Source',
       shaLabel: 'SHA-256',
-      cards: [
+      recWinTitle: 'Windows x64 Portable',
+      recWinDesc: 'Extract the ZIP into a writable folder and run seric-editor.exe. Includes the seric CLI, plugin host, C headers, and Win64 runtime.',
+      recWinCta: 'Download Windows ZIP',
+      recLinuxTitle: 'Linux x86_64 Archive',
+      recLinuxDesc: 'Built on Ubuntu 22.04 with X11 and Wayland support. Includes the desktop editor, seric CLI, and Linux x64 native library.',
+      recLinuxCta: 'Download Linux TAR.GZ',
+      groupDesktop: 'Desktop Editor',
+      groupRuntimes: 'Engine Runtimes & SDK',
+      cliTitle: 'Try the CLI in three commands',
+      cliCopy: 'Copy',
+      cliCopied: 'Copied',
+      cliSnippet: `seric init-demo demo.seric
+seric inspect demo.seric
+seric export-character demo.seric characters/Demo`,
+      cardsDesktop: [
         {
           key: 'win',
           featured: true,
-          title: 'Windows x64 Portable Desktop',
-          desc: 'Extract anywhere and launch seric-editor.exe. Includes CLI, plugin host, C headers, and Win64 runtime libraries.',
+          title: 'Windows x64 Portable',
+          desc: 'Extract and launch seric-editor.exe. Bundles plugins, locales, tutorials, CLI, C headers, and Win64 DLL.',
           asset: 'Seric-0.0.1-windows-x64.zip',
           cta: 'Download Windows ZIP',
         },
         {
           key: 'linux',
           featured: false,
-          title: 'Linux x86_64 Desktop',
-          desc: 'Built on Ubuntu 22.04 with X11 & Wayland support, bundling editor, CLI, and Linux x64 native runtime.',
+          title: 'Linux x86_64 Archive',
+          desc: 'Runs on X11 and Wayland (requires OpenGL, ALSA, and CJK fonts for Chinese UI). Includes editor and CLI.',
           asset: 'Seric-0.0.1-linux-x86_64.tar.gz',
           cta: 'Download Linux TAR.GZ',
         },
+      ],
+      cardsRuntimes: [
         {
           key: 'sdk',
-          featured: false,
           title: 'Cross-Engine Runtime SDK',
-          desc: 'Prebuilt libraries for Win64, Linux x64/ARM64, and universal macOS alongside C99, .NET 8, Godot 4.3, and UE5 integrations.',
+          desc: 'Native libraries for Win64, Linux x64/ARM64, and universal macOS, plus C99, .NET 8, Godot 4.3, and UE5 sources.',
           asset: 'Seric-0.0.1-Runtime-SDK.zip',
           cta: 'Download Runtime SDK',
         },
         {
           key: 'unity',
-          featured: false,
-          title: 'Unity UPM Runtime',
-          desc: 'Local Package Manager archive with shaders, URP/Built-in materials, Scene picking, and bone followers.',
+          title: 'Unity UPM Package',
+          desc: 'Install locally via Package Manager with URP/Built-in shaders, Scene slot picking, and bone followers.',
           asset: 'com.seric.runtime-0.0.1.tgz',
           cta: 'Download Unity Package',
         },
         {
           key: 'web',
-          featured: false,
           title: 'Web WASM Runtime',
-          desc: 'Bundles seric_ffi.wasm, ES modules, and TypeScript types for npm bundlers or static websites.',
+          desc: 'Contains seric_ffi.wasm, ES modules, and TypeScript definitions for npm or static websites.',
           asset: 'seric-web-runtime-0.0.1.tgz',
           cta: 'Download Web Runtime',
         },
         {
           key: 'cocos',
-          featured: false,
-          title: 'Cocos Creator 3.8 Extension',
-          desc: 'Dynamic mesh Canvas component, effect shader, and SericSlotPicker interaction helper.',
+          title: 'Cocos Creator 3.8 Component',
+          desc: 'Dynamic mesh Canvas component, shader effects, and SericSlotPicker script for Creator 3.8.',
           asset: 'Seric-0.0.1-Cocos-Creator-3.8.zip',
           cta: 'Download Cocos Package',
         },
       ],
-      macNote: 'macOS (Apple Silicon & Intel): Universal native libraries are bundled in Runtime SDK; build Seric.app locally from source in one command via the GitHub README.',
+      macNote: 'macOS (Apple Silicon & Intel): universal native libraries are included in the Runtime SDK; build the full Seric.app desktop bundle from source via bash scripts/build-desktop.sh.',
     },
     footer: {
-      blurb: 'Seric is an MIT open-source native Rust 2D skeletal animation editor, CLI pipeline, and unified seven-engine runtime.',
+      license: 'MIT License · Free & Open Source',
+      note: 'Live site demos (Naochi / Gu Zhenxing) run directly on seric_ffi.wasm',
       links: [
-        { label: 'GitHub Repo', href: REPO_URL },
+        { label: 'GitHub', href: REPO_URL },
         { label: 'Releases', href: RELEASES_URL },
         { label: 'Plugin Guide', href: `${REPO_URL}/blob/main/docs/plugin-dev-guide.md` },
         { label: 'AI / MCP Guide', href: `${REPO_URL}/blob/main/docs/ai-mcp-guide.md` },
         { label: 'Issues', href: ISSUES_URL },
       ],
-      license: 'MIT License · Free for Commercial & Indie Use',
-      attribution: 'Live runtime previews and desktop editor screenshots are powered directly by the Naochi & Gu Zhenxing character packages.',
     },
   },
 };

@@ -1,4 +1,5 @@
-import {loadSericPlayer} from './seric/src/index.js';
+import {loadDemoActors} from '../../js/demo-player.js';
+import {DEMO_ACTORS} from '../../js/demos-catalog.js';
 import {Judge} from './judge.mjs';
 import {arrows} from './unity-highway.mjs';
 import {view} from './unity-view.mjs';
@@ -27,7 +28,6 @@ const flash=new Float64Array(4), physicalKeys=new Set();
 let calibration=null, calPending=0, calProposal=null;
 let rival=[],rivalIndex=0;const rivalFlash=new Float64Array(4);
 const playerPose=new PlayerPoseGate(),actorPose=[null,null];
-const wasm=new URL('./seric/seric_ffi.wasm',import.meta.url);
 
 async function fetchOk(path){const res=await fetch(path);if(!res.ok)throw Error(path+' · HTTP '+res.status);return res;}
 function setMode(mode){
@@ -293,7 +293,7 @@ setMode('loading');
     rawAssets=Promise.all(['Duel','Hit','Accent','Drop'].map(async x=>(await fetchOk('assets/Music/'+x+'.wav')).arrayBuffer()));
     [chart,actors]=await Promise.all([
       fetchOk('assets/Charts/DuelChart.json').then(r=>r.json()),
-      Promise.all(['Fedora','Goatee'].map(n=>loadSericPlayer('assets/Characters/'+n+'/'+n+'.srb',{wasm})))
+      loadDemoActors([DEMO_ACTORS.fedora,DEMO_ACTORS.goatee])
     ]);
     await rawAssets;
     if(chart.charts.length!==6||!actors.every(a=>a.skeleton.textures.length>0))throw Error('原版谱面或丝线图集不完整');

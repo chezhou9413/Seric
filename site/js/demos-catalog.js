@@ -2,7 +2,7 @@
 export const DEMO_ACTORS = {
   fedora: {
     id: 'fedora',
-    url: './assets/demos/fedora/Fedora.srb',
+    url: new URL('../assets/demos/fedora/Fedora.srb', import.meta.url).href,
     srbSize: '90.6 KB',
     atlasSize: '2048×2048',
     defaultAnim: 'sing_phrase',
@@ -21,7 +21,7 @@ export const DEMO_ACTORS = {
   },
   goatee: {
     id: 'goatee',
-    url: './assets/demos/goatee/Goatee.srb',
+    url: new URL('../assets/demos/goatee/Goatee.srb', import.meta.url).href,
     srbSize: '117.8 KB',
     atlasSize: '2048×2048',
     defaultAnim: 'sing_phrase',

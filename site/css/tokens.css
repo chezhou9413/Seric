@@ -1,42 +1,42 @@
-/* 丝线官网设计令牌：取自品牌图标与编辑器曜石/深海双调色板。 */
+/* 丝线官网设计令牌：中性炭灰工作台基调 + 暖琥珀主色 + 制图蓝技术辅助色 */
 :root {
-  --bg-void: #0a0e17;
-  --bg-surface: #111725;
-  --bg-stage: #151d2e;
-  --bg-elevated: #1b2438;
-  --bg-hover: #232e46;
+  --canvas: #0f1115;
+  --surface: #161920;
+  --surface-alt: #1d212b;
+  --surface-hover: #252a37;
+  --stage-bg: #11141a;
 
-  --ink-primary: #f2f5fa;
-  --ink-secondary: #a2b0c6;
-  --ink-muted: #6e7e98;
+  --ink: #f2f4f7;
+  --ink-soft: #a3abb8;
+  --ink-dim: #6f7785;
 
-  --silk-gold: #f2b249;
-  --silk-gold-strong: #ffca6b;
-  --silk-gold-soft: rgba(242, 178, 73, 0.14);
+  --accent: #e8a43b;
+  --accent-strong: #f5b956;
+  --accent-ink: #14110b;
+  --accent-wash: rgba(232, 164, 59, 0.14);
 
-  --silk-cyan: #38c6f4;
-  --silk-cyan-strong: #6fd9fa;
-  --silk-cyan-soft: rgba(56, 198, 244, 0.14);
+  --draft: #4db8e8;
+  --draft-wash: rgba(77, 184, 232, 0.14);
 
-  --signal-green: #45d483;
-  --signal-rose: #f26d7d;
+  --ok: #3fcf8e;
+  --line: rgba(255, 255, 255, 0.085);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --line-accent: rgba(232, 164, 59, 0.45);
+  --line-draft: rgba(77, 184, 232, 0.45);
 
-  --line-subtle: rgba(162, 176, 198, 0.12);
-  --line-medium: rgba(162, 176, 198, 0.22);
-  --line-gold: rgba(242, 178, 73, 0.42);
-  --line-cyan: rgba(56, 198, 244, 0.42);
-
-  --font-display: 'Space Grotesk', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-body: 'Noto Sans SC', 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-body: 'Noto Sans SC', 'Plus Jakarta Sans', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
 
-  --container-max: 1240px;
-  --nav-height: 68px;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --container: 1260px;
+  --nav-h: 60px;
+  --mobile-tab-h: 62px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

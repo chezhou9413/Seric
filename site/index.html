@@ -2,40 +2,39 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>丝线 · Seric — Rust 原生 2D 骨骼动画编辑器与跨引擎运行时</title>
-  <meta name="description" content="MIT 开源免费的商业级 2D 骨骼动画全链路方案：Rust 原生桌面编辑器、PSD/Live2D/Spine/DragonBones 素材互通、AI MCP 与七大游戏/网页统一运行时。" />
-  <meta property="og:title" content="丝线 · Seric — 2D Skeletal Animation Editor & Cross-Engine Runtime" />
-  <meta property="og:description" content="MIT open-source native Rust 2D skeletal animation editor, universal PSD/Live2D/Spine/DragonBones interchange, and unified WASM + game engine runtime." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>丝线 Seric — 开源 2D 骨骼动画编辑器与跨引擎运行时</title>
+  <meta name="description" content="MIT 开源的 2D 骨骼动画编辑器和跨引擎运行时：支持自由拆分停靠工作区、单文件 .seric 工程、PSD/Live2D/Spine/DragonBones 导入，以及七端统一运行。" />
+  <meta property="og:title" content="丝线 Seric — Open-Source 2D Skeletal Animation Editor & Runtime" />
+  <meta property="og:description" content="MIT-licensed 2D skeletal animation editor with customizable docking UI, single-file .seric projects, and unified WASM + native game engine runtimes." />
   <meta property="og:image" content="./assets/screenshots/editor-animate-zh.webp" />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="./assets/brand/seric_icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/tokens.css" />
   <link rel="stylesheet" href="./css/base.css" />
   <link rel="stylesheet" href="./css/sections.css" />
   <link rel="stylesheet" href="./css/studio.css" />
-<link rel="stylesheet" href="./css/rhythm-preview.css">
 </head>
 <body>
-  <a class="skip-link" href="#main-content" data-i18n="skipLink">跳至正文内容</a>
+  <a class="skip-link" href="#main-content" data-i18n="skipLink">跳到正文</a>
 
   <header class="site-header">
     <div class="wrap nav-bar">
-      <a class="brand-mark" href="#top" aria-label="Seric Home">
-        <img src="./assets/brand/seric_icon.png" alt="Seric icon" width="34" height="34" />
+      <a class="brand-mark" href="#overview" data-go-page="overview" aria-label="Seric Home">
+        <img src="./assets/brand/seric_icon.png" alt="Seric icon" width="28" height="28" />
         <span data-i18n="brandTitle">丝线</span>
-        <span class="brand-sub" data-i18n="brandSub">Seric 2D</span>
+        <span class="brand-sub" data-i18n="brandSub">Seric</span>
       </a>
 
-      <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#runtime-lab" data-i18n="nav.runtime">实时演示</a>
-        <a href="#editor-showcase" data-i18n="nav.editor">编辑器</a>
-        <a href="#advantages" data-i18n="nav.advantages">核心优势</a>
-        <a href="#engines" data-i18n="nav.engines">引擎接入</a>
-        <a href="#download" data-i18n="nav.download">下载</a>
+      <nav class="page-nav" aria-label="Primary pages">
+        <button type="button" class="page-nav-btn" data-nav-page="overview" aria-current="page" data-i18n="pages.overview">概览</button>
+        <button type="button" class="page-nav-btn" data-nav-page="editor" data-i18n="pages.editor">编辑器</button>
+        <button type="button" class="page-nav-btn" data-nav-page="demo" data-i18n="pages.demo">在线演示</button>
+        <button type="button" class="page-nav-btn" data-nav-page="runtimes" data-i18n="pages.runtimes">引擎接入</button>
+        <button type="button" class="page-nav-btn" data-nav-page="download" data-i18n="pages.download">下载</button>
       </nav>
 
       <div class="nav-actions">
@@ -47,96 +46,126 @@
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.13-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.07.78 2.16 0 1.56-.01 2.82-.01 3.2 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
           <span data-i18n="nav.github">GitHub</span>
         </a>
-        <a id="nav-dl-btn" class="btn btn-primary btn-sm" href="#download" data-i18n="nav.downloadBtn">获取 v0.0.1</a>
+        <button id="nav-dl-btn" type="button" class="btn btn-primary btn-sm" data-go-page="download" data-i18n="nav.downloadBtn">下载</button>
       </div>
     </div>
   </header>
 
-  <main id="main-content">
-    <section id="top" class="hero">
-      <svg class="hero-ribbon-bg" viewBox="0 0 1440 720" fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <defs>
-          <linearGradient id="sericBezier" x1="120" y1="620" x2="1320" y2="80" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#f2b249" stop-opacity="0.34" />
-            <stop offset="50%" stop-color="#38c6f4" stop-opacity="0.22" />
-            <stop offset="100%" stop-color="#38c6f4" stop-opacity="0.02" />
-          </linearGradient>
-        </defs>
-        <path d="M-60 580 C 260 520, 420 140, 780 260 C 1060 350, 1210 170, 1500 80" stroke="url(#sericBezier)" stroke-width="1.5" />
-        <path d="M-40 640 C 340 560, 490 210, 840 310 C 1110 390, 1240 240, 1500 150" stroke="url(#sericBezier)" stroke-width="1" stroke-dasharray="5 8" />
-        <line x1="650" y1="220" x2="910" y2="300" stroke="rgba(242,178,73,0.28)" stroke-width="1" />
-        <rect x="774" y="254" width="12" height="12" transform="rotate(45 780 260)" fill="#f2b249" fill-opacity="0.45" />
-        <circle cx="650" cy="220" r="3.5" fill="#f2b249" fill-opacity="0.55" />
-        <circle cx="910" cy="300" r="3.5" fill="#38c6f4" fill-opacity="0.6" />
-      </svg>
+  <main id="main-content" class="site-main">
+    <!-- 第 1 页：概览 -->
+    <section id="page-overview" class="page-view" data-page="overview" aria-label="Overview">
+      <div class="wrap overview-hero">
+        <div class="hero-split">
+          <div class="hero-copy">
+            <h1 data-i18n="hero.title">给 2D 角色做骨骼动画，画完直接进引擎</h1>
+            <p class="hero-lead" data-i18n="hero.lead">丝线（Seric）是一款 MIT 开源的 2D 骨骼动画编辑器与跨引擎运行时。读得进 PSD、Live2D、Spine 和 DragonBones，工程存成一个 .seric 单文件，导出 .srb 后直接跑在网页和七大游戏引擎里，不按席位收年费。</p>
 
-      <div class="wrap hero-grid">
-        <div class="hero-copy">
-          <h1 data-i18n="hero.title">一套 Rust 内核，打通 2D 骨骼创作与七端交付</h1>
-          <p class="hero-lead" data-i18n="hero.lead">丝线（Seric）是 MIT 开源的 2D 骨骼动画编辑器与跨引擎运行时。原生导入 PSD、Live2D、DragonBones 与 Spine 素材，在 14 MB 桌面编辑器中完成绑定、网格权重与物理模拟，一键导出 .srb 角色包直跑网页与主流游戏引擎。</p>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-primary" data-go-page="download">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+                <span data-i18n="hero.ctaDownload">免费下载</span>
+              </button>
+              <button type="button" class="btn btn-secondary" data-go-page="demo" data-i18n="hero.ctaDemo">打开在线演示</button>
+              <a class="btn btn-ghost" href="./demo/rhythm/" data-i18n="hero.ctaRhythm">试玩节奏对决</a>
+            </div>
 
-          <div class="hero-actions">
-            <a class="btn btn-primary" data-releases-link href="https://github.com/chezhou9413/Seric/releases/latest" target="_blank" rel="noopener noreferrer">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
-              <span data-i18n="hero.ctaDownload">前往 GitHub 下载</span>
-            </a>
-            <a class="btn btn-secondary" href="#runtime-lab" data-i18n="hero.ctaLab">体验实时演练场</a>
-            <a class="btn btn-ghost" data-repo-link href="https://github.com/chezhou9413/Seric" target="_blank" rel="noopener noreferrer" data-i18n="hero.ctaRepo">浏览源码仓库</a>
+            <dl class="hero-meta-strip">
+              <div>
+                <dt data-i18n="hero.fact1Val">MIT 开源免费</dt>
+                <dd data-i18n="hero.fact1Sub">个人和商业项目都能用，没有席位费和抽成</dd>
+              </div>
+              <div>
+                <dt data-i18n="hero.fact2Val">单文件 .seric 工程</dt>
+                <dd data-i18n="hero.fact2Sub">贴图、音频和界面排版打包在一起，拷走就能打开</dd>
+              </div>
+              <div>
+                <dt data-i18n="hero.fact3Val">一套内核跑七端</dt>
+                <dd data-i18n="hero.fact3Sub">Web、Unity、Godot、UE5、Cocos、.NET、C99 行为一致</dd>
+              </div>
+            </dl>
           </div>
 
-          <dl class="hero-facts">
-            <div>
-              <dt data-i18n="hero.fact1Val">MIT 零授权费</dt>
-              <dd data-i18n="hero.fact1Sub">无按席位订阅，无运行时分成</dd>
+          <div class="hero-stage" aria-label="Live WebAssembly Stage">
+            <div class="stage-top">
+              <span class="stage-live-label">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span data-i18n="hero.stageBadge">WebAssembly 实时渲染</span>
+              </span>
+              <div id="hero-actor-tabs" class="stage-actor-tabs"></div>
             </div>
-            <div>
-              <dt data-i18n="hero.fact2Val">~14 MB 原生包</dt>
-              <dd data-i18n="hero.fact2Sub">纯 Rust 构建，告别臃肿壳层</dd>
+
+            <div class="hero-viewport">
+              <canvas id="hero-canvas"></canvas>
+              <canvas id="hero-overlay" class="viewport-overlay" aria-hidden="true"></canvas>
+
+              <div class="stage-hud-tools">
+                <button id="hero-btn-bones" type="button" class="hud-chip" aria-pressed="false" data-i18n="hero.btnBones">骨骼</button>
+                <button id="hero-btn-wire" type="button" class="hud-chip" aria-pressed="false" data-i18n="hero.btnWire">网格线框</button>
+                <button id="hero-btn-refit" type="button" class="hud-chip" data-i18n="hero.btnRefit">复位</button>
+              </div>
+
+              <div id="hero-hint" class="stage-hint" role="status"></div>
             </div>
-            <div>
-              <dt data-i18n="hero.fact3Val">7 大运行时一致</dt>
-              <dd data-i18n="hero.fact3Sub">Web / Unity / Godot / UE5 / Cocos / .NET / C</dd>
-            </div>
-          </dl>
+
+            <div id="hero-telemetry" class="stage-telemetry"></div>
+          </div>
         </div>
 
-        <div class="hero-stage" aria-label="Live Seric WebAssembly runtime showcase">
-          <div class="stage-chrome">
-            <span class="stage-live-badge">
-              <span class="live-dot" aria-hidden="true"></span>
-              <span data-i18n="hero.stageBadge">WebAssembly + WebGL 2 实时驱动</span>
-            </span>
-            <div id="hero-actor-tabs" class="hero-actor-tabs"></div>
-          </div>
-
-          <div class="hero-viewport">
-            <canvas id="hero-canvas"></canvas>
-            <canvas id="hero-overlay" class="viewport-overlay" aria-hidden="true"></canvas>
-
-            <div class="stage-hud-tools">
-              <button id="hero-btn-bones" type="button" class="hud-chip" aria-pressed="false" data-i18n="hero.btnBones">骨骼叠加</button>
-              <button id="hero-btn-wire" type="button" class="hud-chip" aria-pressed="false" data-i18n="hero.btnWire">网格线框</button>
-              <button id="hero-btn-refit" type="button" class="hud-chip" data-i18n="hero.btnRefit">复位视角</button>
-            </div>
-
-            <div id="hero-hint" class="stage-hint" role="status"></div>
-          </div>
-
-          <div id="hero-telemetry" class="stage-telemetry"></div>
-        </div>
+        <div id="overview-routes" class="overview-routes" aria-label="Explore sections"></div>
       </div>
     </section>
 
-    <section id="runtime-lab" class="band">
+    <!-- 第 2 页：桌面编辑器 -->
+    <section id="page-editor" class="page-view" data-page="editor" hidden aria-label="Editor">
       <div class="wrap">
-        <div class="band-head" data-reveal>
-          <h2 class="band-title" data-i18n="lab.title">直接运行真实导出的 .srb 角色包</h2>
-          <p class="band-desc" data-i18n="lab.desc">下方画面并非视频或 GIF，而是由 seric export-character 导出的原生二进制 .srb 文件，在当前浏览器通过 seric_ffi.wasm 实时求解、WebGL 2 绘制。</p>
+        <div class="page-head">
+          <h1 class="page-title" data-i18n="editor.title">桌面编辑器实景</h1>
+          <p class="page-desc" data-i18n="editor.desc">用 Rust 写的桌面工作台，解压打开就能用。下面 5 张图都是编辑器实际界面，点击可以放大看细节。</p>
         </div>
 
-<p class="rhythm-preview-entry"><a id="rhythm-demo-link" class="btn btn-secondary" href="./demo/rhythm/"><span lang="zh-CN">试玩《闹吃大战骨振兴》</span><span lang="en">Play the rhythm duel</span></a><small><span lang="zh-CN">支持手机触屏和电脑键盘</span><span lang="en">Touch and keyboard supported</span></small></p>
-        <div class="lab-shell" data-reveal>
-          <div id="lab-actors" class="lab-actors" role="tablist" aria-label="Exported Seric character packages"></div>
+        <div class="editor-layout">
+          <div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Editor views"></div>
+
+          <div class="editor-frame">
+            <div class="editor-frame-bar">
+              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span id="editor-frame-title">Seric Editor</span>
+              <span id="editor-zoom-hint"></span>
+            </div>
+            <button id="editor-shot-btn" type="button" class="editor-shot-btn" aria-label="Zoom screenshot">
+              <img id="editor-shot-img" src="./assets/screenshots/editor-animate-zh.webp" alt="Seric Editor screenshot" width="1440" height="860" loading="lazy" />
+            </button>
+            <div class="editor-shot-caption">
+              <span id="editor-caption"></span>
+            </div>
+          </div>
+        </div>
+
+        <div id="editor-specs" class="editor-specs"></div>
+      </div>
+    </section>
+
+    <!-- 第 3 页：在线演示与演练场 -->
+    <section id="page-demo" class="page-view" data-page="demo" hidden aria-label="Live Demo">
+      <div class="wrap">
+        <div class="page-head">
+          <h1 class="page-title" data-i18n="demo.title">浏览器里直接跑真实 .srb 角色包</h1>
+          <p class="page-desc" data-i18n="demo.desc">这里放的不是预渲染视频，而是由编辑器导出的闹吃（90.6 KB）和古振兴（117.8 KB）两个二进制 .srb 文件，在当前网页用 seric_ffi.wasm 实时解算、WebGL 2 绘制。</p>
+        </div>
+
+        <div class="rhythm-banner">
+          <div class="rhythm-banner-copy">
+            <h2 data-i18n="demo.rhythmTitle">《闹吃大战骨振兴》网页节奏对决</h2>
+            <p data-i18n="demo.rhythmDesc">同一套 .srb 角色包做的双人音游试玩：实时节拍判定、口型与重拍动作切换，打开就能玩。</p>
+          </div>
+          <div class="rhythm-banner-actions">
+            <a id="rhythm-demo-link" class="btn btn-primary" href="./demo/rhythm/" data-i18n="demo.rhythmCta">开始试玩</a>
+            <span class="rhythm-device-note" data-i18n="demo.rhythmDevice">支持手机触屏和电脑键盘</span>
+          </div>
+        </div>
+
+        <div class="lab-shell">
+          <div id="lab-actors" class="lab-actors" role="tablist" aria-label="Character presets"></div>
 
           <div class="lab-workspace">
             <div class="lab-stage-col">
@@ -148,28 +177,28 @@
 
               <div class="lab-timeline">
                 <button id="lab-play" type="button" class="btn btn-secondary btn-sm"></button>
-                <input id="lab-scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Animation timeline scrub" />
+                <input id="lab-scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Timeline scrub" />
                 <span id="lab-time" class="lab-time-readout">0.00s / 0.00s</span>
-                <button id="lab-refit" type="button" class="btn btn-ghost btn-sm" data-i18n="lab.refit">居中适配</button>
+                <button id="lab-refit" type="button" class="btn btn-ghost btn-sm" data-i18n="demo.refit">居中</button>
               </div>
 
               <div id="lab-telemetry" class="stage-telemetry"></div>
             </div>
 
-            <aside class="lab-inspector" aria-label="Runtime controls">
+            <aside class="lab-inspector" aria-label="Runtime inspector">
               <div class="insp-group">
-                <p id="lab-summary" style="margin:0;font-size:0.86rem;color:var(--ink-secondary);"></p>
+                <p id="lab-summary" class="insp-summary"></p>
                 <div id="lab-source" class="insp-meta"></div>
               </div>
 
               <div class="insp-group">
                 <div class="insp-head">
-                  <span data-i18n="lab.secAnim">动作列表（平滑混合 0.2s）</span>
+                  <span data-i18n="demo.secAnim">动作切换（0.2s 混合）</span>
                   <span id="lab-anim-count" class="insp-meta">0</span>
                 </div>
                 <div id="lab-anims" class="anim-chips"></div>
                 <label class="slider-row">
-                  <span data-i18n="lab.speedLabel">播放倍速</span>
+                  <span data-i18n="demo.speedLabel">倍速</span>
                   <input id="lab-speed" type="range" min="0.25" max="2" step="0.05" value="1" />
                   <output id="lab-speed-out">1.00x</output>
                 </label>
@@ -177,87 +206,38 @@
 
               <div class="insp-group">
                 <div class="insp-head">
-                  <span data-i18n="lab.secOverlays">运行时实时检视</span>
+                  <span data-i18n="demo.secOverlays">叠加检视</span>
                 </div>
                 <div class="toggle-grid">
-                  <button id="lab-tog-bones" type="button" class="chip-btn" aria-pressed="false" data-i18n="lab.togBones">骨骼层级</button>
-                  <button id="lab-tog-wire" type="button" class="chip-btn is-cyan" aria-pressed="false" data-i18n="lab.togWire">网格线框</button>
-                  <button id="lab-tog-bounds" type="button" class="chip-btn" aria-pressed="false" data-i18n="lab.togBounds">挂点与包围盒</button>
-                  <button id="lab-tog-loop" type="button" class="chip-btn" aria-pressed="true" data-i18n="lab.togLoop">循环播放</button>
+                  <button id="lab-tog-bones" type="button" class="chip-btn" aria-pressed="false" data-i18n="demo.togBones">骨骼层级</button>
+                  <button id="lab-tog-wire" type="button" class="chip-btn is-draft" aria-pressed="false" data-i18n="demo.togWire">网格线框</button>
+                  <button id="lab-tog-bounds" type="button" class="chip-btn" aria-pressed="false" data-i18n="demo.togBounds">挂点与包围盒</button>
+                  <button id="lab-tog-loop" type="button" class="chip-btn" aria-pressed="true" data-i18n="demo.togLoop">循环</button>
                 </div>
               </div>
 
               <div class="insp-group">
                 <div class="insp-head">
-                  <span data-i18n="lab.secPick">像素级透明穿透点图</span>
+                  <span data-i18n="demo.secPick">像素级透明点图</span>
                 </div>
                 <div id="lab-pick-box" class="pick-box"></div>
               </div>
             </aside>
           </div>
-
-          <div class="lab-footer-note">
-            <span data-i18n="lab.footerLeft">所有角色均直接通过 runtimes/seric-web 的 loadSericPlayer 加载原生 .srb 文件实时驱动。</span>
-            <span data-i18n="lab.footerRight">双人同台模式使用两个独立实例在共享时间轴上同步求解。</span>
-          </div>
         </div>
       </div>
     </section>
 
-    <section id="editor-showcase" class="band">
+    <!-- 第 4 页：引擎接入与规格对照 -->
+    <section id="page-runtimes" class="page-view" data-page="runtimes" hidden aria-label="Runtimes">
       <div class="wrap">
-        <div class="band-head" data-reveal>
-          <h2 class="band-title" data-i18n="editor.title">原生桌面编辑器实景</h2>
-          <p class="band-desc" data-i18n="editor.desc">基于 Rust 与 GPU 加速即时界面打造的便携工作台，内置五套艺术主题、五国语言包、可拖拽多页工作区与交互式八章教程。</p>
+        <div class="page-head">
+          <h1 class="page-title" data-i18n="runtimes.title">一套角色包，七个平台同一种表现</h1>
+          <p class="page-desc" data-i18n="runtimes.desc">编辑器导出的引擎角色包保留工程里的原始动作名、皮肤名、骨骼名和插槽名。所有平台共用同一套 Rust 求解器，避免换引擎后动作走样。</p>
         </div>
 
-        <div class="editor-showcase" data-reveal>
-          <div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Seric Editor workspaces"></div>
-
-          <div class="editor-frame">
-            <div class="editor-frame-bar">
-              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <span id="editor-frame-title">Seric Editor</span>
-              <span id="editor-zoom-hint"></span>
-            </div>
-            <button id="editor-shot-btn" type="button" class="editor-shot-btn" aria-label="Zoom editor screenshot">
-              <img id="editor-shot-img" src="./assets/screenshots/editor-animate-zh.webp" alt="Seric Editor screenshot" width="1440" height="860" loading="lazy" />
-            </button>
-            <div class="editor-shot-caption">
-              <span id="editor-caption"></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="advantages" class="band">
-      <div class="wrap">
-        <div class="band-head" data-reveal>
-          <h2 class="band-title" data-i18n="advantages.title">专为商业项目与独立团队打造的核心优势</h2>
-          <p class="band-desc" data-i18n="advantages.desc">不是玩具级工具，也不是昂贵的封闭黑盒。丝线把工业级动画能力建立在开源、轻量化与跨引擎一致性之上。</p>
-        </div>
-
-        <div id="pillars-grid" class="pillars-grid" data-reveal></div>
-
-        <div class="compare-wrap" data-reveal>
-          <table class="compare-table" aria-label="Seric comparison matrix">
-            <thead id="compare-head"></thead>
-            <tbody id="compare-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="engines" class="band">
-      <div class="wrap">
-        <div class="band-head" data-reveal>
-          <h2 class="band-title" data-i18n="engines.title">一套角色包，无缝接入七大平台</h2>
-          <p class="band-desc" data-i18n="engines.desc">在编辑器选择「导出 → 引擎角色包」，所有平台沿用工程内原生的动作名、皮肤名、骨骼与插槽名称，无需重复配置。</p>
-        </div>
-
-        <div class="engine-panel" data-reveal>
-          <div id="engine-tabs" class="engine-tabs" role="tablist" aria-label="Target runtimes"></div>
+        <div class="engine-panel">
+          <div id="engine-tabs" class="engine-tabs" role="tablist" aria-label="Target platforms"></div>
           <div class="engine-body">
             <div class="engine-info">
               <div>
@@ -275,60 +255,122 @@
             </div>
           </div>
         </div>
+
+        <div class="compare-section">
+          <h2 class="compare-heading" data-i18n="runtimes.compareTitle">工程特性对照</h2>
+          <div class="compare-wrap">
+            <table class="compare-table" aria-label="Feature comparison">
+              <thead id="compare-head"></thead>
+              <tbody id="compare-body"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
 
-    <section id="download" class="band">
+    <!-- 第 5 页：下载中心 -->
+    <section id="page-download" class="page-view" data-page="download" hidden aria-label="Download">
       <div class="wrap">
-        <div class="band-head" data-reveal>
-          <h2 class="band-title" data-i18n="download.title">从 GitHub Releases 免费获取丝线</h2>
-          <p class="band-desc" data-i18n="download.desc">所有正式发行包均由 GitHub Actions 自动构建并附带 SHA-256 校验文件，点击直达 GitHub 下载。</p>
-        </div>
-
-        <div class="release-bar" data-reveal>
-          <div class="release-tag">
-            <span data-i18n="download.latestLabel">当前正式版本</span>
-            <span id="release-version-pill" class="release-pill">v0.0.1</span>
-          </div>
-          <div class="dl-actions">
-            <a id="release-all-link" class="btn btn-secondary btn-sm" href="https://github.com/chezhou9413/Seric/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="download.allReleases">查看全部发行包与更新日志</a>
-            <a id="source-guide-link" class="btn btn-ghost btn-sm" href="https://github.com/chezhou9413/Seric#源码构建" target="_blank" rel="noopener noreferrer" data-i18n="download.sourceGuide">查看源码构建指南</a>
+        <div class="page-head">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title" data-i18n="download.title">下载丝线</h1>
+              <p class="page-desc" data-i18n="download.desc">所有正式发行包由 GitHub Actions 自动构建并附带 SHA-256 校验文件。解压即可运行，不写注册表，不依赖外部运行库。</p>
+            </div>
+            <div class="dl-actions">
+              <a id="release-all-link" class="btn btn-secondary btn-sm" href="https://github.com/chezhou9413/Seric/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="download.allReleases">发行说明与全部版本</a>
+              <a id="source-guide-link" class="btn btn-ghost btn-sm" href="https://github.com/chezhou9413/Seric#源码构建" target="_blank" rel="noopener noreferrer" data-i18n="download.sourceGuide">从源码构建</a>
+            </div>
           </div>
         </div>
 
-        <div id="download-grid" class="download-grid" data-reveal></div>
+        <div id="dl-hero-banner" class="dl-hero-banner">
+          <div class="dl-hero-meta">
+            <div class="dl-version-row">
+              <span data-i18n="download.latestLabel">当前版本</span>
+              <span id="release-version-pill" class="release-pill">v0.0.1</span>
+              <span id="dl-rec-file" class="dl-file" style="margin:0;"></span>
+            </div>
+            <h2 id="dl-rec-title"></h2>
+            <p id="dl-rec-desc"></p>
+          </div>
+          <div class="dl-hero-actions">
+            <a id="dl-rec-btn" class="btn btn-primary" href="https://github.com/chezhou9413/Seric/releases/latest" target="_blank" rel="noopener noreferrer"></a>
+            <a id="dl-rec-sha" class="sha-link" href="https://github.com/chezhou9413/Seric/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="download.shaLabel">SHA-256</a>
+          </div>
+        </div>
 
-        <p style="margin:20px 0 0;font-size:0.86rem;color:var(--ink-muted);" data-i18n="download.macNote"></p>
+        <div class="dl-group">
+          <h3 class="dl-group-title" data-i18n="download.groupDesktop">桌面编辑器</h3>
+          <div id="download-desktop-grid" class="dl-grid"></div>
+        </div>
+
+        <div class="dl-group">
+          <h3 class="dl-group-title" data-i18n="download.groupRuntimes">游戏引擎与运行时包</h3>
+          <div id="download-runtime-grid" class="dl-grid is-runtimes"></div>
+        </div>
+
+        <div class="cli-quick-box">
+          <div>
+            <strong style="font-size:0.88rem;" data-i18n="download.cliTitle">下载后三条命令快速体验 CLI</strong>
+            <pre><code id="dl-cli-code"></code></pre>
+          </div>
+          <button id="dl-cli-copy" type="button" class="btn btn-secondary btn-sm"></button>
+        </div>
+
+        <p class="dl-note" data-i18n="download.macNote"></p>
       </div>
     </section>
+
+    <!-- 统一分页切换栏 -->
+    <div class="wrap">
+      <nav class="pager-bar" aria-label="Page pagination">
+        <button id="pager-prev" type="button" class="pager-btn"></button>
+        <div id="pager-dots" class="pager-dots" role="tablist" aria-label="Pages"></div>
+        <button id="pager-next" type="button" class="pager-btn"></button>
+      </nav>
+    </div>
   </main>
 
   <footer class="site-footer">
-    <div class="wrap">
-      <div class="footer-grid">
-        <div class="footer-brand">
-          <a class="brand-mark" href="#top">
-            <img src="./assets/brand/seric_icon.png" alt="Seric icon" width="30" height="30" />
-            <span data-i18n="brandTitle">丝线</span>
-            <span class="brand-sub" data-i18n="brandSub">Seric 2D</span>
-          </a>
-          <p data-i18n="footer.blurb"></p>
-        </div>
-        <div id="footer-links" class="footer-links"></div>
+    <div class="wrap footer-row">
+      <div class="footer-left">
+        <span data-i18n="footer.license">MIT License · 开源免费</span>
+        <span data-i18n="footer.note">官网演示角色（闹吃 / 古振兴）直接由 seric_ffi.wasm 实时驱动</span>
       </div>
-
-      <div class="footer-meta">
-        <span data-i18n="footer.license"></span>
-        <span data-i18n="footer.attribution"></span>
-      </div>
+      <div id="footer-links" class="footer-links"></div>
     </div>
   </footer>
 
-  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Editor screenshot preview">
+  <!-- 移动端底部固定分页导航栏 -->
+  <nav class="mobile-tabbar" aria-label="Mobile page navigation">
+    <button type="button" class="mobile-tab" data-nav-page="overview" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z"/></svg>
+      <span data-i18n="pages.overview">概览</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav-page="editor">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+      <span data-i18n="pages.editor">编辑器</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav-page="demo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
+      <span data-i18n="pages.demo">在线演示</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav-page="runtimes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6M14 4l-4 16"/></svg>
+      <span data-i18n="pages.runtimes">引擎接入</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav-page="download">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+      <span data-i18n="pages.download">下载</span>
+    </button>
+  </nav>
+
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
     <img id="lightbox-img" alt="" />
     <div class="lightbox-bar">
       <span id="lightbox-caption"></span>
-      <button id="lightbox-close" type="button" class="btn btn-secondary btn-sm" data-i18n="editor.closeLightbox">关闭预览</button>
+      <button id="lightbox-close" type="button" class="btn btn-secondary btn-sm" data-i18n="editor.closeLightbox">关闭</button>
     </div>
   </div>
 
