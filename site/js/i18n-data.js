@@ -16,6 +16,7 @@ export const I18N = {
       editor: '编辑器',
       demo: '在线演示',
       runtimes: '引擎接入',
+      projects: '项目接入',
       download: '下载',
     },
     nav: {
@@ -297,9 +298,10 @@ export class StageActor extends Component {
           docUrl: `${REPO_URL}/blob/main/runtimes/C-API.md`,
           code: `using Seric.Runtime;
 
-using var skeleton = SericSkeleton.Load("characters/Fedora/Fedora.srb");
+var bytes = System.IO.File.ReadAllBytes("characters/Fedora/Fedora.srb");
+using var skeleton = SericSkeleton.LoadSrb(bytes);
 using var player = new SericPlayer(skeleton);
-player.TryPlay("sing_phrase", loop: true, mixSeconds: 0.2f);
+player.TryPlay("sing_phrase", looping: true, mixDuration: 0.2f);
 player.Update(deltaTime);
 
 var hits = player.PickSlots(localX, localY);`,
@@ -333,6 +335,25 @@ seric mcp`,
         ['界面与扩展性', 'Blender 式自由拆合并面板 + Lua 5.4 / JS / Python / DLL 插件 + stdio MCP', '界面排版受限，缺少轻量化多语言脚本与标准 AI 协议'],
         ['审阅与网页交付', '直接导出单文件离线 HTML 或几十 KB 的 .srb 在浏览器实时跑', '常需输出大体积视频/序列帧，或单独维护网页预览工程'],
       ],
+    },
+    projects: {
+      title: '项目接入',
+      intro: '下载完整示例，查看宿主项目怎样加载丝线动画、驱动已有贴图。',
+      api: '.NET 运行时 API',
+      openCase: '查看 RimWorld 案例',
+      caseTitle: 'RimWorld 1.7 模组案例',
+      summary: '用丝线 .NET 8 运行时让原版智人随呼吸起伏，让防尘大衣的下摆随脚步摆动。同一个案例还演示了哈士奇摇尾和挂在头部的独立飘带动画。',
+      download: '下载 RimWorld 示例 ZIP',
+      checksum: 'SHA-256 校验文件',
+      plate: '源工程中的绑定参考图',
+      body: '躯干正面',
+      hem: '衣摆正面',
+      husky: '哈士奇侧面',
+      grid: '每张图使用 17 × 17 个格点定位形变。游戏中保留角色和衣物原有的贴图与颜色。',
+      installTitle: '在游戏中查看',
+      install: '解压后，将含有 About 的 SericRimWorldExample 文件夹复制到 RimWorld 的 Mods 目录。先启用 Harmony，再启用示例模组，然后载入有原版智人或哈士奇的地图。',
+      editTitle: '编辑动画与源码',
+      edit: 'Art/Seric 内有三份可编辑的 .seric 工程。模组 C# 源码位于内层 1.7/Source，使用 .NET 10 SDK 编译。根目录的 README.md 说明了动画导出、编译和部署步骤。',
     },
     download: {
       title: '下载丝线',
@@ -436,6 +457,7 @@ seric export-character demo.seric characters/Demo`,
       editor: 'Editor',
       demo: 'Live Demo',
       runtimes: 'Runtimes',
+      projects: 'Projects',
       download: 'Download',
     },
     nav: {
@@ -717,9 +739,10 @@ export class StageActor extends Component {
           docUrl: `${REPO_URL}/blob/main/runtimes/C-API.md`,
           code: `using Seric.Runtime;
 
-using var skeleton = SericSkeleton.Load("characters/Fedora/Fedora.srb");
+var bytes = System.IO.File.ReadAllBytes("characters/Fedora/Fedora.srb");
+using var skeleton = SericSkeleton.LoadSrb(bytes);
 using var player = new SericPlayer(skeleton);
-player.TryPlay("sing_phrase", loop: true, mixSeconds: 0.2f);
+player.TryPlay("sing_phrase", looping: true, mixDuration: 0.2f);
 player.Update(deltaTime);
 
 var hits = player.PickSlots(localX, localY);`,
@@ -753,6 +776,25 @@ seric mcp`,
         ['Workspace & Scripting', 'Blender-style split/merge docking, Lua 5.4 / JS / Python / DLL plugins, and stdio MCP', 'Fixed panel chrome and limited scripting or automation standards'],
         ['Web & Client Review', 'One-click offline single-file HTML or compact .srb files running live in WebGL 2', 'Usually requires exporting heavy videos, image sequences, or custom preview apps'],
       ],
+    },
+    projects: {
+      title: 'Project integrations',
+      intro: 'Download a working project to see how a host loads Seric animations and deforms existing artwork.',
+      api: '.NET runtime API',
+      openCase: 'View the RimWorld example',
+      caseTitle: 'RimWorld 1.7 mod example',
+      summary: 'The Seric .NET 8 runtime makes a pawn breathe and a duster hem sway as the pawn walks. The same mod animates a husky’s tail and attaches a ribbon with its own animation to the head.',
+      download: 'Download the RimWorld ZIP',
+      checksum: 'SHA-256 checksum',
+      plate: 'Binding references from the source rigs',
+      body: 'Torso, front',
+      hem: 'Duster hem, front',
+      husky: 'Husky, side',
+      grid: 'Each reference uses a 17 × 17 control grid. In game, the pawns and their clothing keep their original textures and colors.',
+      installTitle: 'See it in game',
+      install: 'Extract the ZIP and copy the SericRimWorldExample folder that contains About into RimWorld’s Mods directory. Enable Harmony first, then the example mod. Load a map with a vanilla human or husky.',
+      editTitle: 'Edit the rigs and code',
+      edit: 'Art/Seric contains three editable .seric projects. The mod’s C# source is in the inner 1.7/Source folder and builds with the .NET 10 SDK. The included Chinese README.md covers export, build, and deployment.',
     },
     download: {
       title: 'Download Seric',

@@ -159,6 +159,8 @@
 !/site/downloads/
 !/site/downloads/Seric-DotNet-dev.zip
 !/site/downloads/Seric-DotNet-dev.zip.sha256
+!/site/downloads/Seric-RimWorld-1.7-Example.zip
+!/site/downloads/Seric-RimWorld-1.7-Example.zip.sha256
 !/site/css/
 !/site/css/*.css
 !/site/js/
@@ -172,6 +174,9 @@
 !/site/assets/
 !/site/assets/brand/
 !/site/assets/brand/*.png
+!/site/assets/projects/
+!/site/assets/projects/rimworld/
+!/site/assets/projects/rimworld/*.png
 !/site/assets/screenshots/
 !/site/assets/screenshots/*.webp
 !/site/assets/demos/

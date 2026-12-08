@@ -1,10 +1,10 @@
-// 丝线官网主控制器：五页路由分页、PC/移动端导航同步、双语切换、截图灯箱、七端示例与下载中心
+//管理官网分页、双语导航、运行时示例、项目案例与下载。
 import { I18N, REPO_URL, RELEASES_URL } from './i18n-data.js';
 import { initHeroStage } from './hero-stage.js';
 import { initLabStudio } from './lab-studio.js';
 import { buildReleaseState, fetchLatestRelease } from './releases.js';
 
-const PAGE_ORDER = ['overview', 'editor', 'demo', 'runtimes', 'download'];
+const PAGE_ORDER = ['overview', 'editor', 'demo', 'runtimes', 'projects', 'download'];
 
 const HASH_ALIASES = {
   '': 'overview',
@@ -19,6 +19,8 @@ const HASH_ALIASES = {
   runtimes: 'runtimes',
   engines: 'runtimes',
   advantages: 'runtimes',
+  projects: 'projects',
+  'projects/dotnet': 'projects',
   download: 'download',
 };
 
@@ -168,6 +170,7 @@ function renderRuntimesPage() {
   bulletsEl.innerHTML = current.bullets.map(b => `<li>${b}</li>`).join('');
   docLinkEl.href = current.docUrl;
   docLinkEl.textContent = rt.readDocs;
+  document.getElementById('engine-project-link').hidden = current.id !== 'native';
   codeEl.textContent = current.code;
   copyBtn.textContent = rt.copy;
 
@@ -183,7 +186,7 @@ function renderRuntimesPage() {
   `).join('');
 }
 
-// 渲染第 5 页：系统自动推荐下载横幅、桌面/运行时分栏与 CLI 速查
+//渲染桌面和运行时下载，以及 .NET 开发包对应的项目案例入口。
 function renderDownloadPage() {
   const dl = getPack().download;
   const tagEl = document.getElementById('release-version-pill');
@@ -226,6 +229,7 @@ function renderDownloadPage() {
         <div class="dl-actions">
           <a class="btn ${isRecommended ? 'btn-primary' : 'btn-secondary'} btn-sm" href="${asset.url}" target="_blank" rel="noopener noreferrer">${card.cta}</a>
           <a class="sha-link" href="${asset.shaUrl}" target="_blank" rel="noopener noreferrer">${dl.shaLabel}</a>
+          ${card.key === 'dotnet-dev' ? `<a class="btn btn-ghost btn-sm" href="#projects/dotnet">${getPack().projects.openCase}</a>` : ''}
         </div>
       </article>
     `;
@@ -313,7 +317,9 @@ function navigateTo(pageKey, { updateHash = true, scrollTop = true } = {}) {
     }
   }
 
-  if (scrollTop) {
+  if (target === 'projects' && window.location.hash === '#projects/dotnet') {
+    document.getElementById('projects/dotnet').scrollIntoView({ block: 'start', behavior: 'instant' });
+  } else if (scrollTop) {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 

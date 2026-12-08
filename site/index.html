@@ -34,6 +34,7 @@
         <button type="button" class="page-nav-btn" data-nav-page="editor" data-i18n="pages.editor">编辑器</button>
         <button type="button" class="page-nav-btn" data-nav-page="demo" data-i18n="pages.demo">在线演示</button>
         <button type="button" class="page-nav-btn" data-nav-page="runtimes" data-i18n="pages.runtimes">引擎接入</button>
+        <button type="button" class="page-nav-btn" data-nav-page="projects" data-i18n="pages.projects">项目接入</button>
         <button type="button" class="page-nav-btn" data-nav-page="download" data-i18n="pages.download">下载</button>
       </nav>
 
@@ -247,6 +248,7 @@
               </div>
               <div>
                 <a id="engine-doc-link" class="btn btn-secondary btn-sm" href="https://github.com/chezhou9413/Seric" target="_blank" rel="noopener noreferrer"></a>
+                <span id="engine-project-link" hidden><a class="btn btn-ghost btn-sm" href="#projects/dotnet" data-i18n="projects.openCase">查看 RimWorld 案例</a></span>
               </div>
             </div>
             <div class="engine-code-wrap">
@@ -268,7 +270,58 @@
       </div>
     </section>
 
-    <!-- 第 5 页：下载中心 -->
+    <!-- 项目接入 -->
+    <section id="page-projects" class="page-view" data-page="projects" hidden aria-labelledby="projects-title">
+      <div class="wrap">
+        <header class="page-head">
+          <h1 id="projects-title" class="page-title" data-i18n="projects.title">项目接入</h1>
+          <p class="page-desc" data-i18n="projects.intro">下载完整示例，查看宿主项目怎样加载丝线动画、驱动已有贴图。</p>
+        </header>
+
+        <section id="projects/dotnet" class="project-family" aria-labelledby="dotnet-heading">
+          <div class="project-family-head">
+            <h2 id="dotnet-heading"><a href="#projects/dotnet">.NET</a></h2>
+            <a class="sha-link" href="https://github.com/chezhou9413/Seric/blob/main/runtimes/seric-dotnet/README.md" data-i18n="projects.api">.NET 运行时 API</a>
+          </div>
+
+          <article aria-labelledby="rimworld-case-title">
+            <div class="project-feature">
+              <div class="case-intro">
+                <h3 id="rimworld-case-title" data-i18n="projects.caseTitle">RimWorld 1.7 模组案例</h3>
+                <p data-i18n="projects.summary">用丝线 .NET 8 运行时让原版智人随呼吸起伏，让防尘大衣的下摆随脚步摆动。同一个案例还演示了哈士奇摇尾和挂在头部的独立飘带动画。</p>
+                <div class="dl-actions">
+                  <a class="btn btn-primary" href="./downloads/Seric-RimWorld-1.7-Example.zip" download data-i18n="projects.download">下载 RimWorld 示例 ZIP</a>
+                  <a class="sha-link" href="./downloads/Seric-RimWorld-1.7-Example.zip.sha256" download data-i18n="projects.checksum">SHA-256 校验文件</a>
+                </div>
+              </div>
+
+              <figure class="binding-plate">
+                <figcaption><span data-i18n="projects.plate">源工程中的绑定参考图</span><span>128 × 128 px</span></figcaption>
+                <ul class="binding-views">
+                  <li><img src="./assets/projects/rimworld/torso-front.png" width="128" height="128" loading="lazy" alt="" /><span data-i18n="projects.body">躯干正面</span></li>
+                  <li><img src="./assets/projects/rimworld/duster-front.png" width="128" height="128" loading="lazy" alt="" /><span data-i18n="projects.hem">衣摆正面</span></li>
+                  <li><img src="./assets/projects/rimworld/husky-side.png" width="128" height="128" loading="lazy" alt="" /><span data-i18n="projects.husky">哈士奇侧面</span></li>
+                </ul>
+                <p data-i18n="projects.grid">每张图使用 17 × 17 个格点定位形变。游戏中保留角色和衣物原有的贴图与颜色。</p>
+              </figure>
+            </div>
+
+            <div class="case-guide">
+              <section>
+                <h4 data-i18n="projects.installTitle">在游戏中查看</h4>
+                <p data-i18n="projects.install">解压后，将含有 About 的 SericRimWorldExample 文件夹复制到 RimWorld 的 Mods 目录。先启用 Harmony，再启用示例模组，然后载入有原版智人或哈士奇的地图。</p>
+              </section>
+              <section>
+                <h4 data-i18n="projects.editTitle">编辑动画与源码</h4>
+                <p data-i18n="projects.edit">Art/Seric 内有三份可编辑的 .seric 工程。模组 C# 源码位于内层 1.7/Source，使用 .NET 10 SDK 编译。根目录的 README.md 说明了动画导出、编译和部署步骤。</p>
+              </section>
+            </div>
+          </article>
+        </section>
+      </div>
+    </section>
+
+    <!-- 下载中心 -->
     <section id="page-download" class="page-view" data-page="download" hidden aria-label="Download">
       <div class="wrap">
         <div class="page-head">
@@ -359,6 +412,10 @@
     <button type="button" class="mobile-tab" data-nav-page="runtimes">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6M14 4l-4 16"/></svg>
       <span data-i18n="pages.runtimes">引擎接入</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav-page="projects">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+      <span data-i18n="pages.projects">项目接入</span>
     </button>
     <button type="button" class="mobile-tab" data-nav-page="download">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
