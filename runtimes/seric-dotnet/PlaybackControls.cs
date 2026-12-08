@@ -43,7 +43,7 @@ public sealed partial class SericPlayer
     {
         if (!NativeMethods.seric_instance_sample_track(_instance, _skeleton.Handle, track, animation, seconds, alpha))
             throw new ArgumentException(Marshal.PtrToStringUTF8(NativeMethods.seric_last_error()));
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
     }
 
     //读取当前条目，空轨返回 null。
@@ -79,7 +79,7 @@ public sealed partial class SericPlayer
     public SericPackedAtlas PackAtlas(uint page,SericAtlasPart[] parts,ReadOnlySpan<byte> rgba,int maxSize=2048,int padding=1)
     {
         var info=Command(new {op="packAtlas",page,parts,maxSize,padding},rgba,out var bytes);
-        NativeMethods.seric_instance_build_render(_instance,_skeleton.Handle);
+        BuildRender();
         return new(page,info.GetProperty("width").GetInt32(),info.GetProperty("height").GetInt32(),info.GetProperty("regions"),bytes);
     }
 
@@ -87,7 +87,7 @@ public sealed partial class SericPlayer
     private void Apply(object request)
     {
         Command(request);
-        NativeMethods.seric_instance_build_render(_instance,_skeleton.Handle);
+        BuildRender();
     }
 
     //传递不含像素的请求。

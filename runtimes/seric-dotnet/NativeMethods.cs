@@ -127,6 +127,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void seric_instance_build_render(nint instance, nint skeleton);
+    //在同一次几何生成中取得每个插槽的索引起点和数量。
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void seric_instance_render_slot_ranges(nint instance, nint skeleton, uint* ranges, uint slotCount);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern uint seric_instance_event_count(nint instance);

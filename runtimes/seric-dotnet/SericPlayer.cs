@@ -48,7 +48,7 @@ public sealed partial class SericPlayer : IDisposable
     private void RefreshSkin()
     {
         NativeMethods.seric_instance_refresh(_instance, _skeleton.Handle);
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
     }
 
     //按编号设置动作、轨道和混合权重。
@@ -59,7 +59,7 @@ public sealed partial class SericPlayer : IDisposable
     public unsafe void Update(float dt)
     {
         NativeMethods.seric_instance_update(_instance, _skeleton.Handle, dt);
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
         uint evCount = NativeMethods.seric_instance_event_count(_instance);
         var listener = PlaybackEvent;
         var records = listener != null && NativeMethods.seric_playback_event_count(_instance) != 0 ? GetPlaybackEvents() : null;
@@ -108,7 +108,7 @@ public sealed partial class SericPlayer : IDisposable
     {
         ResetPhysics();
         NativeMethods.seric_instance_evaluate(_instance, _skeleton.Handle, seconds);
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
     }
 
     //调整风力偏移和重力倍数。
@@ -140,7 +140,7 @@ public sealed partial class SericPlayer : IDisposable
         int id = name is null ? -1 : _skeleton.FindSlot(name);
         if ((name is not null && id < 0) || !NativeMethods.seric_instance_highlight_slot(_instance, id)) return false;
         HighlightedSlot = name;
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
         return true;
     }
 
@@ -164,7 +164,7 @@ public sealed partial class SericPlayer : IDisposable
     public bool SetSlotMaterial(uint slotIndex, uint materialId)
     {
         if (_instance == 0 || !NativeMethods.seric_instance_set_slot_material(_instance, slotIndex, materialId)) return false;
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
         return true;
     }
 
@@ -180,7 +180,7 @@ public sealed partial class SericPlayer : IDisposable
     {
         if (_instance == 0) return;
         NativeMethods.seric_instance_clear_slot_materials(_instance);
-        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        BuildRender();
     }
 
     //读取指定绘制批次对应的自定义材质 ID（0 为默认材质）。

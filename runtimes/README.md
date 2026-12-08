@@ -35,7 +35,7 @@ Unity 的 GameObject、Godot 的 Node2D、UE5 的 Actor 和 Cocos Creator 的角
 在丝线导出页选择**引擎角色包**，或执行 `seric export-character 角色.sericproj 导出目录/角色名`。将生成的 `角色名.srb` 和相邻的 `textures/` 一起交付。图集通过相对路径与固定 ID 引用，名称、骨骼父子关系、插槽和动作来自同一份 SRB。
 
 - **C/C++** 使用 include/seric.h 和当前平台的动态库。接口提供名称和层级、图集页、动画、皮肤、事件、碰撞与部件拾取。[C99 接入](C-API.md)
-- **.NET 8** 引用 seric-dotnet/bin/Release/net8.0/Seric.Runtime.dll，把匹配架构的原生库放入应用输出目录。通过 SericSkeleton.LoadSrb 和 SericPlayer 播放。[.NET 接入](seric-dotnet/README.md)
+- **.NET 8** 引用 seric-dotnet/bin/Release/net8.0/Seric.Runtime.dll，把匹配架构的原生库放入应用输出目录。通过 SericSkeleton.LoadSrb 和 SericPlayer 播放。开发版支持四角网格细分、按插槽绑定控制网以及叠加多个形变场。[.NET 接入示例](seric-dotnet/README.md) · [开发包下载](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip)
 - **Unity** 在 Package Manager 选择 `runtimes/seric-unity/package.json`。导入 `.srb` 和图集后可将角色拖入场景，或生成带骨骼和插槽层级的可编辑预制体。组件提供动作、轨道、皮肤、骨骼矩阵、事件、碰撞与物理接口。[Unity 接入与 API](seric-unity/README.md)
 - **Godot 4.3** 启用导入插件后把 SRB 作为二维场景实例化，使用骨骼和插槽节点挂接装备。[Godot 接入](seric-godot/README.md)
 - **Unreal Engine 5** 在 Content Browser 导入 SRB，把角色资产拖入关卡或赋给组件，在蓝图中按名播放或挂接。[UE5 接入](seric-unreal/README.md)
