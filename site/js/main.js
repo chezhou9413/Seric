@@ -211,7 +211,10 @@ function renderDownloadPage() {
   document.getElementById('dl-rec-sha').href = recAsset.shaUrl;
 
   const renderCards = (cards) => cards.map(card => {
-    const asset = releaseState.resolveAsset(card.asset);
+    const name = card.siteAsset;
+    const asset = name
+      ? { name, url: `./downloads/${name}`, shaUrl: `./downloads/${name}.sha256` }
+      : releaseState.resolveAsset(card.asset);
     const isRecommended = (linuxOs && card.key === 'linux') || (!linuxOs && card.key === 'win');
     return `
       <article class="dl-item ${isRecommended ? 'is-featured' : ''}">

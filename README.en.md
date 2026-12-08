@@ -87,6 +87,8 @@
 
 Prebuilt releases with SHA-256 checksums are published automatically via GitHub Actions on [GitHub Releases](https://github.com/chezhou9413/Seric/releases/latest).
 
+The .NET 8 development build adds slot-driven deformation for existing meshes, additive deformation fields, and quad subdivision. It includes C# source, the managed DLL, and native libraries for Windows x64, Linux x64/ARM64, and universal macOS. [Download the development build](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip) · [SHA-256](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip.sha256) · [Integration examples](runtimes/seric-dotnet/README.md)
+
 | Platform | How to Launch | Config & User Data |
 | --- | --- | --- |
 | **Windows x64** | Extract the ZIP into any writable folder and run `seric-editor.exe` | Portable next to the executable |

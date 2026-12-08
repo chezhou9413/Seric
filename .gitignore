@@ -156,6 +156,9 @@
 !/site/
 !/site/.nojekyll
 !/site/index.html
+!/site/downloads/
+!/site/downloads/Seric-DotNet-dev.zip
+!/site/downloads/Seric-DotNet-dev.zip.sha256
 !/site/css/
 !/site/css/*.css
 !/site/js/

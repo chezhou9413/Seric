@@ -99,6 +99,8 @@
 
 所有正式发行包均由 GitHub Actions 自动构建并附带同名 `.sha256` 校验文件，前往 [GitHub Releases](https://github.com/chezhou9413/Seric/releases/latest) 免费下载。
 
+.NET 8 运行时另提供开发包，支持按插槽驱动外部网格、叠加形变和细分四角贴图。包内含托管 DLL、C# 源码及四个平台的原生库。[下载开发包](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip) · [SHA-256](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip.sha256) · [接入示例](runtimes/seric-dotnet/README.md)
+
 | 平台 | 启动方式 | 配置与用户数据目录 |
 | --- | --- | --- |
 | **Windows x64** | 解压 ZIP 到任意可写目录，双击 `seric-editor.exe` | 便携目录内保留配置、插件与教程 |

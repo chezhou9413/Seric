@@ -2,6 +2,7 @@
 export const REPO_URL = 'https://github.com/chezhou9413/Seric';
 export const RELEASES_URL = `${REPO_URL}/releases/latest`;
 export const ISSUES_URL = `${REPO_URL}/issues`;
+const DOTNET_DEV_ARCHIVE = 'Seric-DotNet-dev.zip';
 
 export const I18N = {
   zh: {
@@ -379,6 +380,13 @@ seric export-character demo.seric characters/Demo`,
           desc: '含 Win64、Linux x64/ARM64 与 macOS 双架构原生库，以及 C99、.NET 8、Godot 4.3、UE5 接入源码。',
           asset: 'Seric-{version}-Runtime-SDK.zip',
           cta: '下载 Runtime SDK',
+        },
+        {
+          key: 'dotnet-dev',
+          title: '.NET 8 运行时（开发版）',
+          desc: '按插槽驱动已有网格、叠加形变并细分四角贴图。含 C# 源码、托管 DLL 和 0.0.3 的 Windows、Linux、macOS 原生库。',
+          siteAsset: DOTNET_DEV_ARCHIVE,
+          cta: '下载 .NET 开发包',
         },
         {
           key: 'unity',
@@ -792,6 +800,13 @@ seric export-character demo.seric characters/Demo`,
           desc: 'Native libraries for Win64, Linux x64/ARM64, and universal macOS, plus C99, .NET 8, Godot 4.3, and UE5 sources.',
           asset: 'Seric-{version}-Runtime-SDK.zip',
           cta: 'Download Runtime SDK',
+        },
+        {
+          key: 'dotnet-dev',
+          title: '.NET 8 Runtime (Development Build)',
+          desc: 'Drive existing meshes from animation slots, combine deformations, and subdivide quads. Includes C# source, the managed DLL, and 0.0.3 native libraries for Windows, Linux, and macOS.',
+          siteAsset: DOTNET_DEV_ARCHIVE,
+          cta: 'Download .NET Dev Build',
         },
         {
           key: 'unity',
