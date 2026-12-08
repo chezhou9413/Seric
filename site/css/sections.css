@@ -614,7 +614,7 @@
   color: var(--ink-dim);
 }
 
-/* 项目案例与源工程参考图 */
+/* 项目接入案例 */
 .project-family {
   scroll-margin-top: calc(var(--nav-h) + 12px);
 }
@@ -634,16 +634,8 @@
   font: 600 1.05rem var(--font-mono);
 }
 
-.project-feature, .case-guide {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: clamp(24px, 5vw, 72px);
-}
-
-.project-feature {
-  align-items: center;
+.case-intro {
   padding-block: clamp(24px, 3.6vw, 46px);
-  row-gap: 24px;
 }
 
 .case-intro h3 {
@@ -652,72 +644,21 @@
   letter-spacing: -0.025em;
 }
 
-.case-intro p, .case-guide p, .binding-plate p {
+.case-intro p, .case-guide p {
   color: var(--ink-soft);
   line-height: 1.7;
 }
 
-.case-intro p { margin: 12px 0 22px; }
+.case-intro p { max-width: 72ch; margin: 12px 0 22px; }
 .project-family .sha-link { color: var(--ink-soft); }
 .project-family .sha-link:hover { color: var(--ink); }
 
-.binding-plate {
-  margin: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
-  overflow: hidden;
-  background: var(--stage-bg);
-}
-
-.binding-plate figcaption {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 9px 16px;
-  background: var(--surface-alt);
-  border-bottom: 1px solid var(--line);
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-
-.binding-plate figcaption span:last-child {
-  color: var(--ink-soft);
-  font: 400 0.75rem var(--font-mono);
-}
-
-.binding-views {
-  margin: 0;
-  padding: 16px 16px 0;
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  text-align: center;
-  font-size: 0.8rem;
-}
-
-.binding-views img {
-  width: 100%;
-  height: auto;
-  margin-bottom: 5px;
-  border: 1px solid var(--line);
-  background-color: var(--surface);
-  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px),
-                    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
-  background-size: 6.25% 6.25%;
-}
-
-.binding-plate p {
-  margin: 12px 16px 14px;
-  font-size: 0.8rem;
-}
-
 .case-guide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px clamp(24px, 5vw, 72px);
   border-top: 1px solid var(--line);
   padding-top: 20px;
-  row-gap: 16px;
 }
 
 .case-guide h4 { margin: 0; font: 600 1rem var(--font-display); }
@@ -994,7 +935,6 @@
   }
 
   .editor-specs,
-  .project-feature,
   .case-guide,
   .dl-grid,
   .dl-grid.is-runtimes {

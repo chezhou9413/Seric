@@ -174,9 +174,6 @@
 !/site/assets/
 !/site/assets/brand/
 !/site/assets/brand/*.png
-!/site/assets/projects/
-!/site/assets/projects/rimworld/
-!/site/assets/projects/rimworld/*.png
 !/site/assets/screenshots/
 !/site/assets/screenshots/*.webp
 !/site/assets/demos/
