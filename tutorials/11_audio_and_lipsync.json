@@ -1,0 +1,87 @@
+{
+  "pack_id": "seric.official.11_audio_and_lipsync",
+  "name": "音频波形与自动口型",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch11_audio_timeline_and_lipsync",
+      "category": "十一、音频波形与自动口型",
+      "difficulty": "advanced",
+      "order": 110,
+      "icon": "animate",
+      "title": "第 11 课：音频波形、节拍对拍与自动口型",
+      "summary": "使用内置 AIUEO 示范语音体验音频波形、BPM 节拍对齐，并亲手生成自动口型关键帧与角色动作同步播放。",
+      "sandbox": "demo_full",
+      "complete_cheer": "音频对拍与自动口型已掌握！以后导入任意 WAV 配音几秒即可自动生成口型关键帧。",
+      "steps": [
+        {
+          "id": "s1_switch_animate",
+          "title": "第一步：切换到「动画」模式",
+          "instruction": "点顶栏右侧的「动画」按钮，或按 {ToggleMode} 进入动画模式，准备在底部时间轴使用音频与口型工具。",
+          "hint": "时间轴载入 WAV 音频后会实时绘制波形，并可一键开启「节拍线」和「对拍」吸附。",
+          "shortcut": "Tab",
+          "highlight_target": "mode_animate",
+          "demo": "click_target",
+          "goal": { "type": "switch_work_mode", "mode": "animate" },
+          "cheer": "已切到动画模式。"
+        },
+        {
+          "id": "s2_open_lipsync",
+          "title": "第二步：打开「自动口型」工作台",
+          "instruction": "点击底部时间轴工具栏里的「自动口型」按钮（也可在时间轴「工具 → 音频自动口型...」打开）。",
+          "hint": "没有现成配音也没关系，工作台内置了可直接试听和分析的 AIUEO 测试语音。",
+          "shortcut": "点击时间轴「自动口型」",
+          "highlight_target": "btn_lipsync",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "lipsync" },
+          "cheer": "自动口型工作台已打开。"
+        },
+        {
+          "id": "s3_load_demo_audio",
+          "title": "第三步：载入内置测试音频（或导入 WAV）",
+          "instruction": "在自动口型窗口顶部点击「载入内置测试音频」（也可点「+ 导入 WAV 音频」导入你自己的配音）。载入后下方预览条会立刻标出 A / I / U / E / O 五种识别口型。",
+          "hint": "内置测试音频包含清晰的 AIUEO 五元音节奏（约 2.6 秒，120 BPM），同时会在时间轴自动画出波形与节拍线。",
+          "shortcut": "点击「载入内置测试音频」",
+          "highlight_target": "btn_lipsync_demo_audio",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "audio_loaded" },
+          "cheer": "内置 AIUEO 测试音频已载入，时间轴波形与预览条已就绪！"
+        },
+        {
+          "id": "s4_generate_lipsync",
+          "title": "第四步：一键生成自动口型关键帧",
+          "instruction": "核对驱动方式（默认已为你选中「骨骼/控制骨驱动」并绑定头部骨骼；在自己的多嘴型立绘上可切「插槽附件切换」自动匹配 AIUEO 附件），点击底部绿色按钮「生成口型关键帧」。",
+          "hint": "勾选「清空区间旧口型帧」后，可反复微调静音阈值、灵敏度与最短保持时间重新生成，直到节奏贴合语音。",
+          "shortcut": "点击「生成口型关键帧」",
+          "highlight_target": "btn_lipsync_generate",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "lipsync_generated" },
+          "cheer": "自动口型关键帧已写入时间轴！"
+        },
+        {
+          "id": "s5_play_audio_sync",
+          "title": "第五步：试听语音并观察同步动作",
+          "instruction": "点自动口型窗口底部的「▶ 试听播放」（或关闭窗口后点时间轴播放按钮 / 按 {PlayPause}），听一听内置 AIUEO 语音并看角色同步动作；想停止随时再点「⏹ 停止试听」、按 {PlayPause} 或点「关闭」。",
+          "hint": "按钮在播放中会自动变成红色的「⏹ 停止试听」，关闭口型窗口也会自动静音停止，不会在后台继续响。",
+          "shortcut": "▶ 试听播放 / ⏹ 停止试听",
+          "highlight_target": "btn_lipsync_play",
+          "demo": "play_anim",
+          "goal": { "type": "toggle_playback" },
+          "cheer": "语音和关键帧已经同步动起来了！"
+        },
+        {
+          "id": "s6_observe_audio_beats",
+          "title": "第六步：停止试听并认识节拍线与对拍",
+          "instruction": "听完后点「⏹ 停止试听」或「关闭」退出自动口型窗口，看看时间轴上的波形与 120 BPM 节拍线。可点击时间轴的「节拍线」和「对拍」开关体验半拍卡点吸附。看完点卡片「知道了，下一步」完成本课。",
+          "hint": "自己做多嘴型角色时，在插槽里通过「+ 添加」挂上嘴型备选图，点「自动匹配」即可全自动写出插槽切换帧。",
+          "shortcut": "点击下一步",
+          "highlight_target": "timeline_bar",
+          "demo": "pan_zoom",
+          "goal": { "type": "click_next" },
+          "cheer": "音频波形、节拍对拍与自动口型练习完成。"
+        }
+      ]
+    }
+  ]
+}

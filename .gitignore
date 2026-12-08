@@ -56,7 +56,7 @@
 !/locales/??-??.json
 !/tutorials/
 !/tutorials/README.md
-!/tutorials/0[1-8]_*.json
+!/tutorials/[0-9][0-9]_*.json
 !/plugins/
 !/plugins/js_bounce_anim/
 !/plugins/lua_pose_tools/
