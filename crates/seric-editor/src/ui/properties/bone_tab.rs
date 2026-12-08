@@ -1,6 +1,6 @@
 // 骨骼基础信息、多选/IK 角色提示与分通道关键帧变换属性页
 
-use crate::app::{EditorMode, KeyChannels, PropertyTab, SericApp};
+use crate::app::{EditorMode, FlipAxis, KeyChannels, PropertyTab, SericApp};
 use crate::config::i18n::Language;
 use crate::ui::shared_widgets::{is_direct_edit, record_drag_or_edit_undo, record_text_edit_undo};
 use crate::ui::theme;
@@ -321,6 +321,96 @@ pub(super) fn show_bone_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             });
         }
     });
+
+    // 内置骨骼操作区：镜像复制（水平/垂直）、原地翻转（水平/垂直）与骨骼复制粘贴
+    theme::sub_panel(
+        ui,
+        lang.text("镜像、翻转与复制粘贴", "Mirror, Flip & Copy/Paste"),
+        true,
+        |ui| {
+            let can_mirror = app.selection.selected_bones.iter().any(|&b| b > 0);
+            let clip_cnt = app.document.bone_clipboard.nodes.len();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button(lang.text("复制骨骼", "Copy Bones"))
+                    .on_hover_text(lang.text(
+                        "复制当前选中骨骼及其子链（Setup 模式下也可用 Ctrl+C）",
+                        "Copy selected bone(s) and subtree (Ctrl+C in Setup mode)",
+                    ))
+                    .clicked()
+                {
+                    app.copy_selected_bones();
+                }
+                let paste_lbl = if clip_cnt > 0 {
+                    format!("{} ({clip_cnt})", lang.text("粘贴骨骼", "Paste Bones"))
+                } else {
+                    lang.text("粘贴骨骼", "Paste Bones").to_string()
+                };
+                if ui
+                    .add_enabled(clip_cnt > 0, egui::Button::new(paste_lbl).small())
+                    .on_hover_text(lang.text(
+                        "粘贴到当前骨骼下；停留在原骨骼直接粘贴则生成同级副本（Setup 模式下也可用 Ctrl+V）",
+                        "Paste under selected bone, or as sibling when staying on source bone (Ctrl+V in Setup)",
+                    ))
+                    .clicked()
+                {
+                    app.paste_copied_bones();
+                }
+            });
+            ui.add_space(3.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        can_mirror,
+                        egui::Button::new(lang.text("水平镜像复制", "Mirror H")).small(),
+                    )
+                    .on_hover_text(lang.text(
+                        "按根骨中线水平镜像复制选中骨骼及整条子链，自动互换左右命名（需选中非根骨）",
+                        "Mirror-clone selected non-root bone(s) and subtree horizontally across root X",
+                    ))
+                    .clicked()
+                {
+                    app.mirror_selected_bones(FlipAxis::Horizontal);
+                }
+                if ui
+                    .add_enabled(
+                        can_mirror,
+                        egui::Button::new(lang.text("垂直镜像复制", "Mirror V")).small(),
+                    )
+                    .on_hover_text(lang.text(
+                        "按根骨水平线垂直镜像复制选中骨骼及整条子链，自动互换上下命名（需选中非根骨）",
+                        "Mirror-clone selected non-root bone(s) and subtree vertically across root Y",
+                    ))
+                    .clicked()
+                {
+                    app.mirror_selected_bones(FlipAxis::Vertical);
+                }
+            });
+            ui.add_space(3.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button(lang.text("水平翻转", "Flip H"))
+                    .on_hover_text(lang.text(
+                        "围绕当前骨骼枢轴按世界水平方向翻转（支持任意角度父骨及 Setup / Animate 双模式）",
+                        "Flip selected bone(s) horizontally in world space around pivot",
+                    ))
+                    .clicked()
+                {
+                    app.flip_selected_bones(FlipAxis::Horizontal);
+                }
+                if ui
+                    .small_button(lang.text("垂直翻转", "Flip V"))
+                    .on_hover_text(lang.text(
+                        "围绕当前骨骼枢轴按世界垂直方向翻转（支持任意角度父骨及 Setup / Animate 双模式）",
+                        "Flip selected bone(s) vertically in world space around pivot",
+                    ))
+                    .clicked()
+                {
+                    app.flip_selected_bones(FlipAxis::Vertical);
+                }
+            });
+        },
+    );
 
     super::control_bone_panel::show_control_bone_panel(app, ui, idx);
 }

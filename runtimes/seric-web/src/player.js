@@ -252,6 +252,29 @@ export class SericPose {
     return new Float32Array(a.memory.buffer, p, 3);
   }
 
+  //按插槽原名或编号绑定自定义材质 ID（0 恢复默认材质），非零值在下次构建批次时自动拆批。
+  setSlotMaterial(slot, materialId = 0) {
+    const index = typeof slot === 'string' ? this.findSlot(slot) : slot;
+    if (!Number.isInteger(index) || index < 0) return false;
+    if (!Number.isInteger(materialId) || materialId < 0 || materialId > 0xffffffff) {
+      throw new RangeError('自定义材质编号无效');
+    }
+    if (!this.api.seric_instance_set_slot_material(this.instance, index, materialId)) return false;
+    this.frameDirty = true;
+    return true;
+  }
+
+  //清除全部插槽的自定义材质覆盖并恢复默认合批。
+  clearSlotMaterials() {
+    this.api.seric_instance_clear_slot_materials(this.instance);
+    this.frameDirty = true;
+  }
+
+  //按运行时批次下标读取自定义材质 ID（0 表示默认材质）。
+  commandMaterial(index) {
+    return this.api.seric_instance_command_material(this.instance, index) >>> 0;
+  }
+
   //复制本次推进触发的动画事件，保留完整的 UTF-8 名称。
   events() {
     const a = this.api, names = [];
@@ -327,6 +350,9 @@ export class SericWebPlayer extends SericPose {
   images = new Map();
   views = new WeakMap();
   pickListeners = new Set();
+  slotShaders = new Map();
+  slotShaderIds = new Map();
+  nextSlotShaderId = 1;
 
   //骨架可以是原生 JSON 对象，也可以是导出的 SRB 字节。
   static async create(skeleton, moduleOrBytes) {
@@ -341,6 +367,30 @@ export class SericWebPlayer extends SericPose {
 
   //将图集绑定到骨架中的纹理 ID。
   setTextureImage(id, image) { this.images.set(id, image); }
+
+  //为指定插槽绑定自定义 WebGL 着色器（传 null 恢复默认材质，同一对象复用于相邻插槽时自动合批）。
+  setSlotShader(slot, shader) {
+    if (shader == null) return this.setSlotMaterial(slot, 0);
+    if (typeof shader !== 'object' || (!shader.fragmentSource && !shader.program)) {
+      throw new TypeError('自定义插槽着色器需要提供 fragmentSource 或 program');
+    }
+    let id = this.slotShaderIds.get(shader);
+    if (!id) {
+      id = this.nextSlotShaderId++;
+      this.slotShaderIds.set(shader, id);
+      this.slotShaders.set(id, shader);
+    }
+    return this.setSlotMaterial(slot, id);
+  }
+
+  //清除全部插槽的自定义着色器覆盖并恢复默认合批。
+  clearSlotShaders() {
+    this.slotShaders.clear();
+    this.slotShaderIds.clear();
+    this.nextSlotShaderId = 1;
+    this.renderer?.clearCustomPrograms();
+    this.clearSlotMaterials();
+  }
 
   //网页播放器把合图直接交给 WebGL，当帧即可使用。
   packAtlas(page,parts,rgba,maxSize=2048,padding=1) {
@@ -408,9 +458,52 @@ export class SericWebPlayer extends SericPose {
     for (const detach of this.pickListeners ?? []) detach();
     this.renderer?.dispose();
     this.images?.clear();
+    this.slotShaders?.clear();
+    this.slotShaderIds?.clear();
     this.renderer = this.surface = null;
     super.dispose();
   }
+}
+
+const DEFAULT_VERT_SHADER = `#version 300 es
+  layout(location=0) in vec2 position; layout(location=1) in vec2 uv; layout(location=2) in vec4 color;
+  uniform vec2 size; uniform vec3 camera; out vec2 texUV; out vec4 light;
+  void main(){ vec2 p=camera.xy+position*vec2(camera.z,-camera.z); gl_Position=vec4(p/size*vec2(2,-2)+vec2(-1,1),0,1); texUV=uv; light=color; }`;
+const DEFAULT_FRAG_SHADER = `#version 300 es
+  precision highp float; in vec2 texUV; in vec4 light; out vec4 rgba;
+  uniform sampler2D tex; uniform vec3 dark;
+  void main(){ vec4 t=texture(tex,texUV); rgba=vec4((t.rgb*light.rgb+(t.a-t.rgb)*dark)*light.a,t.a*light.a); }`;
+
+// 编译 WebGL2 顶点与片元着色器并返回常用统一变量位置。
+function compileShaderProgram(gl, vertSrc, fragSrc) {
+  const program = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vertSrc], [gl.FRAGMENT_SHADER, fragSrc]]) {
+    const shader = gl.createShader(type); gl.shaderSource(shader, src); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const msg = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      gl.deleteProgram(program);
+      throw new Error(msg);
+    }
+    gl.attachShader(program, shader); gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const msg = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw new Error(msg);
+  }
+  return { program, uniforms: readProgramUniforms(gl, program), owned: true };
+}
+
+function readProgramUniforms(gl, program) {
+  return {
+    size: gl.getUniformLocation(program, 'size'),
+    camera: gl.getUniformLocation(program, 'camera'),
+    dark: gl.getUniformLocation(program, 'dark'),
+    tex: gl.getUniformLocation(program, 'tex'),
+    time: gl.getUniformLocation(program, 'u_time') ?? gl.getUniformLocation(program, 'time'),
+  };
 }
 
 //每个预览画布拥有自己的纹理和缓冲，绘制顺序由原生运行时给出。
@@ -421,23 +514,10 @@ class SericWebRenderer {
     this.canvas = canvas;
     this.gl = gl;
     this.textures = new Map();
-    const vert = `#version 300 es
-      layout(location=0) in vec2 position; layout(location=1) in vec2 uv; layout(location=2) in vec4 color;
-      uniform vec2 size; uniform vec3 camera; out vec2 texUV; out vec4 light;
-      void main(){ vec2 p=camera.xy+position*vec2(camera.z,-camera.z); gl_Position=vec4(p/size*vec2(2,-2)+vec2(-1,1),0,1); texUV=uv; light=color; }`;
-    const frag = `#version 300 es
-      precision highp float; in vec2 texUV; in vec4 light; out vec4 rgba;
-      uniform sampler2D tex; uniform vec3 dark;
-      void main(){ vec4 t=texture(tex,texUV); rgba=vec4((t.rgb*light.rgb+(t.a-t.rgb)*dark)*light.a,t.a*light.a); }`;
-    this.program = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
-      const shader = gl.createShader(type); gl.shaderSource(shader, src); gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-      gl.attachShader(this.program, shader); gl.deleteShader(shader);
-    }
-    gl.linkProgram(this.program);
-    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.program));
-    this.uniforms = Object.fromEntries(['size','camera','dark','tex'].map(k => [k, gl.getUniformLocation(this.program,k)]));
+    this.customPrograms = new Map();
+    this.defaultProgram = compileShaderProgram(gl, DEFAULT_VERT_SHADER, DEFAULT_FRAG_SHADER);
+    this.program = this.defaultProgram.program;
+    this.uniforms = this.defaultProgram.uniforms;
     //纯色的附件也使用完整的纹理单元，与有贴图的批次共用采样器。
     this.white = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.white);
@@ -453,17 +533,38 @@ class SericWebRenderer {
     gl.bindVertexArray(null);
   }
 
+  // 解析或按需编译插槽自定义着色器程序并缓存。
+  resolveCustomProgram(spec) {
+    const cached = this.customPrograms.get(spec);
+    if (cached) return cached;
+    const entry = spec.program
+      ? { program: spec.program, uniforms: readProgramUniforms(this.gl, spec.program), owned: false }
+      : compileShaderProgram(this.gl, spec.vertexSource ?? DEFAULT_VERT_SHADER, spec.fragmentSource);
+    this.customPrograms.set(spec, entry);
+    return entry;
+  }
+
+  // 释放由渲染器编译持有的自定义着色器程序。
+  clearCustomPrograms() {
+    const gl = this.gl;
+    for (const entry of this.customPrograms.values()) {
+      if (entry.owned) gl.deleteProgram(entry.program);
+    }
+    this.customPrograms.clear();
+  }
+
   draw(player, x, y, zoom) {
-    const gl = this.gl, canvas = this.canvas, u = this.uniforms;
+    const gl = this.gl, canvas = this.canvas;
     const frame = player.frame();
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.program); gl.bindVertexArray(this.vao);
+    gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, frame.vertices, gl.DYNAMIC_DRAW);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, frame.indices, gl.DYNAMIC_DRAW);
     gl.enable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(u.tex, 0); gl.uniform2f(u.size, canvas.width, canvas.height); gl.uniform3f(u.camera, x, y, zoom);
+    let activeProgram = null;
     for (let at=0; at<frame.commands.length; at+=4) {
+      const cmdIndex = at / 4;
       const [id, blend, offset, count] = frame.commands.subarray(at,at+4);
       const image = player.images.get(id);
       let entry = this.textures.get(id);
@@ -478,18 +579,38 @@ class SericWebRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         entry = {image,texture}; this.textures.set(id,entry);
       }
+      const matId = player.commandMaterial(cmdIndex);
+      const customSpec = matId ? player.slotShaders.get(matId) : null;
+      const shaderEntry = customSpec ? this.resolveCustomProgram(customSpec) : this.defaultProgram;
+      const u = shaderEntry.uniforms;
+      if (activeProgram !== shaderEntry.program) {
+        activeProgram = shaderEntry.program;
+        gl.useProgram(activeProgram);
+        if (u.tex !== null) gl.uniform1i(u.tex, 0);
+        if (u.size !== null) gl.uniform2f(u.size, canvas.width, canvas.height);
+        if (u.camera !== null) gl.uniform3f(u.camera, x, y, zoom);
+        if (u.time !== null) gl.uniform1f(u.time, player.time);
+      }
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, entry?.texture ?? this.white);
-      gl.uniform3fv(u.dark, player.commandDarkColor(at/4));
-      gl.blendFuncSeparate(blend === 2 ? gl.DST_COLOR : gl.ONE,
-        blend === 1 ? gl.ONE : blend === 3 ? gl.ONE_MINUS_SRC_COLOR : gl.ONE_MINUS_SRC_ALPHA,
-        blend ? gl.ZERO : gl.ONE_MINUS_DST_ALPHA, gl.ONE);
+      const dark = player.commandDarkColor(cmdIndex);
+      if (u.dark !== null) gl.uniform3fv(u.dark, dark);
+      const effBlend = customSpec?.blend ?? blend;
+      gl.blendFuncSeparate(effBlend === 2 ? gl.DST_COLOR : gl.ONE,
+        effBlend === 1 ? gl.ONE : effBlend === 3 ? gl.ONE_MINUS_SRC_COLOR : gl.ONE_MINUS_SRC_ALPHA,
+        effBlend ? gl.ZERO : gl.ONE_MINUS_DST_ALPHA, gl.ONE);
+      if (customSpec?.bind) {
+        customSpec.bind(gl, activeProgram, { time: player.time, blend: effBlend, textureId: id, dark, canvas, camera: [x, y, zoom], player });
+      }
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, offset*4);
+      if (customSpec?.bind) gl.activeTexture(gl.TEXTURE0);
     }
     gl.bindVertexArray(null);
   }
 
   dispose() {
     const gl=this.gl;
+    this.clearCustomPrograms();
     for (const {texture} of this.textures.values()) gl.deleteTexture(texture);
     gl.deleteTexture(this.white);
     gl.deleteBuffer(this.vbo); gl.deleteBuffer(this.ebo); gl.deleteVertexArray(this.vao); gl.deleteProgram(this.program);

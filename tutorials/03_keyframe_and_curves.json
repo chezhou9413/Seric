@@ -18,8 +18,8 @@
         {
           "id": "s1_anim_mode",
           "title": "第一步：切换到「动画」模式",
-          "instruction": "点顶栏右侧的「动画」，或者按 Tab 键切入动画模式，准备在时间轴上做动作。",
-          "hint": "在动画模式里怎么摆动作，都不会改坏装配模式的原始骨架。",
+          "instruction": "点顶栏右侧的「动画」，或者按 {ToggleMode} 键切入动画模式，准备在时间轴上做动作。",
+          "hint": "在动画模式里怎么摆动作，都不会改坏物体模式的原始骨架。",
           "shortcut": "Tab",
           "highlight_target": "mode_animate",
           "demo": "click_target",
@@ -29,8 +29,8 @@
         {
           "id": "s2_insert_key",
           "title": "第二步：记下你的第一个关键帧",
-          "instruction": "在底部时间轴拖到一个新时间点，用旋转 (R) 或移动 (G) 摆个新姿势，再按 I 键记下关键帧（如果自动插帧红点开着，一拖动就会自动帮你记录）。",
-          "hint": "按 I 只写有变动的通道，按 Shift+I 会把当前骨骼所有通道一次写入。",
+          "instruction": "① 先在底部时间轴点击或拖动播放头到一个新时间点（如 0.5s）；② 点左侧旋转/移动图标（或按 {ToolRotate} / {ToolMove}）拖动骨骼摆个新姿势；③ 按 {InsertKeyframe} 写入关键帧（若红点自动插帧开着，松手就会自动记录）。",
+          "hint": "按 {InsertKeyframe} 只写有变动的通道，按 {KeyAllChannels} 会把当前骨骼所有通道一次写入。",
           "shortcut": "I",
           "highlight_target": "timeline_bar",
           "demo": "scrub_and_key",
@@ -40,7 +40,7 @@
         {
           "id": "s3_play_pause",
           "title": "第三步：播放看看动作效果",
-          "instruction": "按空格键 (Space) 或点时间轴左侧的播放按钮，让角色动起来。",
+          "instruction": "点底部时间轴左侧的播放按钮（三角形图标），或按 {PlayPause}，让角色动起来。",
           "hint": "再按一次空格可以随时停在想看的帧上。",
           "shortcut": "Space",
           "highlight_target": "timeline_play",
@@ -51,7 +51,7 @@
         {
           "id": "s4_onion_skin",
           "title": "第四步：打开洋葱皮核对动作轨迹",
-          "instruction": "按 O 键，或点画布右上角的洋葱皮按钮，显示前后帧的半透明残影。",
+          "instruction": "点画布右上角叠加栏里的洋葱皮按钮，或按 {ToggleOnionSkin}，显示前后帧的半透明残影。",
           "hint": "右键点洋葱皮按钮（或点它旁边的小箭头）可以调层数、透明度和颜色。",
           "shortcut": "O",
           "highlight_target": "btn_onion_skin",
@@ -62,7 +62,7 @@
         {
           "id": "s5_curve_editor",
           "title": "第五步：打开曲线编辑器调整缓动",
-          "instruction": "按 F 键，或点顶栏右上角的曲线按钮，弹出曲线编辑器窗口。",
+          "instruction": "点顶栏右上角的曲线编辑器图标，或按 {ToggleGraphEditor}，弹出曲线编辑器窗口。",
           "hint": "窗口底部有一排现成的缓入、缓出和弹性曲线，点一下就能直接套用。",
           "shortcut": "F",
           "highlight_target": "btn_curve",

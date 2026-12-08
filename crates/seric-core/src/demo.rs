@@ -118,6 +118,7 @@ pub fn create_demo_skeleton() -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };

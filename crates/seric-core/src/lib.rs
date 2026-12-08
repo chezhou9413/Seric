@@ -34,9 +34,12 @@ pub use math::{
     decompose_affine_to_pose, shortest_angle_diff,
 };
 pub use mesh_advanced::{
-    BrushFalloff, apply_weight_gradient, autofit_existing_mesh, autofit_region_to_mesh,
-    remove_mesh_vertex, sharpen_vertex_weight, unsubdivide_mesh,
+    BrushFalloff, apply_weight_gradient, autofit_existing_mesh,
+    autofit_existing_mesh_with_settings, autofit_region_to_mesh,
+    autofit_region_to_mesh_with_settings, remove_mesh_vertex, sharpen_vertex_weight,
+    unsubdivide_mesh,
 };
+pub use mesh_autofit::AutoMeshSettings;
 pub use mesh_ops::{
     WeightBrushOp, auto_bind_mesh_weights_opts, auto_bind_vertices_weights,
     ensure_mesh_weights_initialized, insert_point_in_triangle, paint_vertex_weight, region_to_mesh,

@@ -161,11 +161,15 @@ pub struct SkeletonInstance {
     pub render_revision: u64,
     pub(crate) render_slot_ranges: Vec<[u32; 2]>,
     pub highlighted_slot: Option<usize>,
+    // 按插槽编号覆盖的自定义材质 ID（0 或未配置表示默认材质，非零值在合批时自动拆批）
+    pub slot_material_ids: BTreeMap<usize, u32>,
     pub vertices: std::sync::Arc<Vec<RenderVertex>>,
     pub indices: std::sync::Arc<Vec<u32>>,
     pub commands: std::sync::Arc<Vec<RenderCommand>>,
     // 与 commands 一一对应的暗部染色参数（保持 RenderCommand/RenderVertex C ABI 布局零破坏）
     pub command_dark_colors: std::sync::Arc<Vec<Color>>,
+    // 与 commands 一一对应的自定义材质 ID（0 为默认材质，非零对应宿主绑定的自定义材质）
+    pub command_material_ids: std::sync::Arc<Vec<u32>>,
     pub current_animation: Option<usize>,
     pub time: f32,
     pub looping: bool,
@@ -179,6 +183,7 @@ pub struct SkeletonInstance {
     pub(crate) scratch_clip_poly: Vec<Vec2>,
     pub(crate) scratch_clip_a: Vec<RenderVertex>,
     pub(crate) scratch_clip_b: Vec<RenderVertex>,
+    pub(crate) path_scratch: crate::constraints::PathScratch,
 }
 
 impl SkeletonInstance {
@@ -234,10 +239,12 @@ impl SkeletonInstance {
             render_revision: 0,
             render_slot_ranges: Vec::new(),
             highlighted_slot: None,
+            slot_material_ids: BTreeMap::new(),
             vertices: std::sync::Arc::new(Vec::with_capacity(slot_count * 4)),
             indices: std::sync::Arc::new(Vec::with_capacity(slot_count * 6)),
             commands: std::sync::Arc::new(Vec::with_capacity(slot_count)),
             command_dark_colors: std::sync::Arc::new(Vec::with_capacity(slot_count)),
+            command_material_ids: std::sync::Arc::new(Vec::with_capacity(slot_count)),
             current_animation: initial_anim,
             time: 0.0,
             looping: true,
@@ -250,6 +257,7 @@ impl SkeletonInstance {
             scratch_clip_poly: Vec::with_capacity(32),
             scratch_clip_a: Vec::with_capacity(12),
             scratch_clip_b: Vec::with_capacity(12),
+            path_scratch: Default::default(),
         };
         inst.ensure_descendants_cache(data);
         inst.reset_to_setup_pose(data);
@@ -300,6 +308,7 @@ impl SkeletonInstance {
                     attachment_override: None,
                 })
                 .collect();
+            self.slot_material_ids.retain(|&idx, _| idx < data.slots.len());
         }
         if self.slot_deforms.len() != data.slots.len() {
             self.slot_deforms.resize_with(data.slots.len(), Vec::new);
@@ -750,6 +759,42 @@ impl SkeletonInstance {
             }
         }
         true
+    }
+
+    // 为指定插槽绑定自定义材质 ID（0 恢复默认材质；非零值在下次构建渲染批次时自动拆批）
+    pub fn set_slot_material(&mut self, slot_index: usize, material_id: u32) -> bool {
+        if slot_index >= self.slot_states.len() {
+            return false;
+        }
+        if material_id == 0 {
+            self.slot_material_ids.remove(&slot_index);
+        } else {
+            self.slot_material_ids.insert(slot_index, material_id);
+        }
+        true
+    }
+
+    // 按插槽名称绑定自定义材质 ID（0 恢复默认材质）
+    pub fn set_slot_material_by_name(&mut self, data: &SkeletonData, slot_name: &str, material_id: u32) -> bool {
+        let Some(slot_index) = data.slots.iter().position(|s| s.name == slot_name) else {
+            return false;
+        };
+        self.set_slot_material(slot_index, material_id)
+    }
+
+    // 清除全部插槽的自定义材质覆盖
+    pub fn clear_slot_materials(&mut self) {
+        self.slot_material_ids.clear();
+    }
+
+    // 查询指定插槽当前绑定的自定义材质 ID（0 表示默认材质）
+    pub fn slot_material(&self, slot_index: usize) -> u32 {
+        self.slot_material_ids.get(&slot_index).copied().unwrap_or(0)
+    }
+
+    // 查询指定绘制批次对应的自定义材质 ID（0 表示默认材质）
+    pub fn command_material(&self, cmd_index: usize) -> u32 {
+        self.command_material_ids.get(cmd_index).copied().unwrap_or(0)
     }
 
     //各轨道共用分段时钟，跨过队列边界的剩余时间继续交给下一动作。

@@ -60,11 +60,9 @@
 !/plugins/
 !/plugins/js_bounce_anim/
 !/plugins/lua_pose_tools/
-!/plugins/py_rig_helper/
 !/plugins/*/plugin.json
 !/plugins/js_bounce_anim/main.js
 !/plugins/lua_pose_tools/main.lua
-!/plugins/py_rig_helper/main.py
 
 # 收录引擎接入源码和导入元数据，原生库由发行构建生成。
 !/runtimes/

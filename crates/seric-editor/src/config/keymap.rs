@@ -53,10 +53,14 @@ pub enum ShortcutAction {
     ToggleMeshEdit,
     ToggleWeightPaint,
     SubdivideMesh,
+    AutoFitMesh,
+    Unsubdivide,
     BrushSizeDown,
     BrushSizeUp,
     CycleSelectMode,
     ToggleBones,
+    ToggleBoneCompensation,
+    ToggleImageCompensation,
     ToggleGrid,
     ToggleMeshWireframe,
     ToggleOnionSkin,
@@ -82,6 +86,9 @@ pub enum ShortcutAction {
     PastePose,
     ResetBonePose,
     AddChildBone,
+    ExtrudeBone,
+    DuplicateSelected,
+    CreateBoneFromSlot,
     DeleteBone,
     SelectAllBones,
     SelectBoneChain,
@@ -116,10 +123,14 @@ impl ShortcutAction {
         Self::ToggleMeshEdit,
         Self::ToggleWeightPaint,
         Self::SubdivideMesh,
+        Self::AutoFitMesh,
+        Self::Unsubdivide,
         Self::BrushSizeDown,
         Self::BrushSizeUp,
         Self::CycleSelectMode,
         Self::ToggleBones,
+        Self::ToggleBoneCompensation,
+        Self::ToggleImageCompensation,
         Self::ToggleGrid,
         Self::ToggleMeshWireframe,
         Self::ToggleOnionSkin,
@@ -143,6 +154,9 @@ impl ShortcutAction {
         Self::PastePose,
         Self::ResetBonePose,
         Self::AddChildBone,
+        Self::ExtrudeBone,
+        Self::DuplicateSelected,
+        Self::CreateBoneFromSlot,
         Self::DeleteBone,
         Self::SelectAllBones,
         Self::SelectBoneChain,
@@ -177,10 +191,14 @@ impl ShortcutAction {
             | Self::ToggleMeshEdit
             | Self::ToggleWeightPaint
             | Self::SubdivideMesh
+            | Self::AutoFitMesh
+            | Self::Unsubdivide
             | Self::BrushSizeDown
             | Self::BrushSizeUp
             | Self::CycleSelectMode
             | Self::ToggleBones
+            | Self::ToggleBoneCompensation
+            | Self::ToggleImageCompensation
             | Self::ToggleGrid
             | Self::ToggleMeshWireframe
             | Self::ToggleOnionSkin
@@ -204,6 +222,9 @@ impl ShortcutAction {
             | Self::PastePose
             | Self::ResetBonePose
             | Self::AddChildBone
+            | Self::ExtrudeBone
+            | Self::DuplicateSelected
+            | Self::CreateBoneFromSlot
             | Self::DeleteBone
             | Self::SelectAllBones
             | Self::SelectBoneChain
@@ -259,11 +280,15 @@ impl ShortcutAction {
             Self::ToggleMode => lang.text("切换装配 / 动画模式", "Toggle Setup / Animate"),
             Self::ToggleMeshEdit => lang.text("切换网格顶点变形编辑 (FFD)", "Toggle Mesh FFD Edit"),
             Self::ToggleWeightPaint => lang.text("进入 / 退出蒙皮权重笔刷", "Toggle Weight Paint Brush"),
-            Self::SubdivideMesh => lang.text("整体细分当前网格 (1→4)", "Subdivide Mesh (1->4)"),
+            Self::SubdivideMesh => lang.text("细分（网格 / 骨骼）", "Subdivide (Mesh / Bone)"),
+            Self::AutoFitMesh => lang.text("自动网格（直接应用上次参数）", "Auto Mesh (Apply Last Settings)"),
+            Self::Unsubdivide => lang.text("反细分 / 溶解（网格 / 骨骼）", "Unsubdivide / Dissolve"),
             Self::BrushSizeDown => lang.text("缩小权重笔刷半径", "Decrease Brush Radius"),
             Self::BrushSizeUp => lang.text("放大权重笔刷半径", "Increase Brush Radius"),
             Self::CycleSelectMode => lang.text("切换选骨 / 选图过滤模式", "Cycle Select Mode (Both/Bones/Images)"),
             Self::ToggleBones => lang.text("显示 / 隐藏骨骼与操纵杆", "Toggle Bones & Gizmos"),
+            Self::ToggleBoneCompensation => lang.text("开关骨骼补偿（调骨不带子骨）", "Toggle Bone Compensation"),
+            Self::ToggleImageCompensation => lang.text("开关图像补偿（调骨不带图）", "Toggle Image Compensation"),
             Self::ToggleGrid => lang.text("显示 / 隐藏背景网格", "Toggle Viewport Grid"),
             Self::ToggleMeshWireframe => lang.text("显示 / 隐藏网格线框与顶点", "Toggle Mesh Wireframe"),
             Self::ToggleOnionSkin => lang.text("开关洋葱皮残影", "Toggle Onion Skin"),
@@ -287,7 +312,10 @@ impl ShortcutAction {
             Self::PastePose => lang.text("粘贴骨骼姿态", "Paste Bone Pose"),
             Self::ResetBonePose => lang.text("重置选中骨骼为装配默认姿态", "Reset Bone Pose to Setup"),
             Self::AddChildBone => lang.text("新建子骨骼", "Add Child Bone"),
-            Self::DeleteBone => lang.text("删除选中骨骼", "Delete Selected Bone"),
+            Self::ExtrudeBone => lang.text("交互挤出子骨骼", "Extrude Bone"),
+            Self::DuplicateSelected => lang.text("复制选中项副本（骨骼 / 图像）", "Duplicate Selected"),
+            Self::CreateBoneFromSlot => lang.text("为选中图像一键建骨", "Create Bone from Image"),
+            Self::DeleteBone => lang.text("删除选中骨骼 / 图像", "Delete Selected Bone / Image"),
             Self::SelectAllBones => lang.text("全选可见骨骼", "Select All Visible Bones"),
             Self::SelectBoneChain => lang.text("选中当前骨骼及全部子链", "Select Bone Chain"),
             Self::SelectParentBone => lang.text("选中父级骨骼", "Select Parent Bone"),
@@ -325,10 +353,14 @@ impl ShortcutAction {
                 Self::ToggleMeshEdit => Some(k(Key::M, false, false, false)),
                 Self::ToggleWeightPaint => Some(k(Key::W, false, false, false)),
                 Self::SubdivideMesh => Some(k(Key::D, true, false, false)),
+                Self::AutoFitMesh => Some(k(Key::D, true, false, true)),
+                Self::Unsubdivide => Some(k(Key::D, true, true, false)),
                 Self::BrushSizeDown => Some(k(Key::OpenBracket, false, false, false)),
                 Self::BrushSizeUp => Some(k(Key::CloseBracket, false, false, false)),
                 Self::CycleSelectMode => Some(k(Key::X, false, false, false)),
                 Self::ToggleBones => Some(k(Key::B, false, false, false)),
+                Self::ToggleBoneCompensation => Some(k(Key::B, false, true, false)),
+                Self::ToggleImageCompensation => Some(k(Key::C, false, true, false)),
                 Self::ToggleGrid => Some(k(Key::G, false, true, false)),
                 Self::ToggleMeshWireframe => Some(k(Key::M, false, true, false)),
                 Self::ToggleOnionSkin => Some(k(Key::O, false, false, false)),
@@ -352,6 +384,9 @@ impl ShortcutAction {
                 Self::PastePose => Some(k(Key::V, true, false, false)),
                 Self::ResetBonePose => Some(k(Key::R, false, false, true)),
                 Self::AddChildBone => Some(k(Key::A, false, true, false)),
+                Self::ExtrudeBone => Some(k(Key::E, false, false, false)),
+                Self::DuplicateSelected => Some(k(Key::D, false, true, false)),
+                Self::CreateBoneFromSlot => Some(k(Key::B, false, false, true)),
                 Self::DeleteBone => Some(k(Key::Delete, false, false, false)),
                 Self::SelectAllBones => Some(k(Key::A, true, false, false)),
                 Self::SelectBoneChain => Some(k(Key::C, false, false, false)),
@@ -383,6 +418,7 @@ impl ShortcutAction {
                 Self::InsertKeyframe => Some(k(Key::K, false, false, false)),
                 Self::DeleteKeyframe => Some(k(Key::K, false, true, false)),
                 Self::AddChildBone => Some(k(Key::N, false, false, false)),
+                Self::ExtrudeBone => Some(k(Key::E, false, true, false)),
                 Self::StepPrevFrame => Some(k(Key::A, false, false, false)),
                 Self::StepNextFrame => Some(k(Key::D, false, false, false)),
                 Self::ToggleAutoKey => Some(k(Key::A, false, true, false)),
@@ -621,5 +657,19 @@ impl KeymapConfig {
             }
         });
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 校验两套内置快捷键预设零键位冲突
+    #[test]
+    fn builtin_keymap_presets_have_no_conflicts() {
+        for preset in [KeymapPreset::SericDefault, KeymapPreset::ClassicWerk] {
+            let map = KeymapConfig::from_preset(preset);
+            assert_eq!(map.conflict_action_count(), 0, "预设 {preset:?} 存在快捷键冲突");
+        }
     }
 }

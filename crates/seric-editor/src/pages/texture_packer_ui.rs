@@ -38,10 +38,16 @@ pub struct TextureToolState {
     pub unpack_inspect: Option<Result<AtlasInspectReport, String>>,
     pub unpack_result: Option<Result<TextureUnpackReport, String>>,
     pub unpack_search: String,
+    unpack_filtered: Vec<usize>,
     pub unpack_selected: HashSet<String>,
     pub unpack_preview_page: usize,
     pub unpack_highlight: Option<String>,
-    // 实时预览缓存纹理（仅当前展示页面，轻量零冗余）
+    preview: AtlasPreview,
+}
+
+//只缓存当前页的 GPU 纹理，预览可以同时借用完整图集清单。
+#[derive(Clone, Default)]
+struct AtlasPreview {
     preview_path: Option<(PathBuf, bool)>,
     preview_tex: Option<egui::TextureHandle>,
     preview_size: [usize; 2],
@@ -66,18 +72,16 @@ impl Default for TextureToolState {
             unpack_inspect: None,
             unpack_result: None,
             unpack_search: String::new(),
+            unpack_filtered: Vec::new(),
             unpack_selected: HashSet::new(),
             unpack_preview_page: 0,
             unpack_highlight: None,
-            preview_path: None,
-            preview_tex: None,
-            preview_size: [0, 0],
-            preview_error: None,
+            preview: AtlasPreview::default(),
         }
     }
 }
 
-impl TextureToolState {
+impl AtlasPreview {
     // 加载并缓存当前预览图集 PNG 到 egui 纹理句柄，失败时缓存明确错误避免每帧重复读盘
     fn ensure_preview(&mut self, ctx: &egui::Context, path: &Path, pma: bool) -> Result<(egui::TextureId, [usize; 2]), String> {
         if self.preview_path.as_ref().is_some_and(|(cached, mode)| cached == path && *mode == pma) {
@@ -89,7 +93,7 @@ impl TextureToolState {
             }
         }
         let img = match image::open(path) {
-            Ok(img) => img.to_rgba8(),
+            Ok(img) => img.into_rgba8(),
             Err(err) => {
                 let msg = format!("预览图加载失败 ({}): {err}", path.display());
                 self.preview_path = Some((path.to_path_buf(), pma));
@@ -113,12 +117,9 @@ impl TextureToolState {
         Ok((id, size))
     }
 
-    pub fn invalidate_preview(&mut self) {
-        self.preview_path = None;
-        self.preview_tex = None;
-        self.preview_error = None;
-    }
+}
 
+impl TextureToolState {
     // 预检 .atlas 清单并默认全选全部子图区域
     pub fn run_inspect(&mut self) {
         let path = PathBuf::from(self.unpack_atlas_path.trim());
@@ -129,10 +130,12 @@ impl TextureToolState {
         };
         let res = inspect_spine_atlas(&path, ov_dir.as_deref());
         self.unpack_selected.clear();
+        self.unpack_filtered.clear();
         self.unpack_preview_page = 0;
         self.unpack_highlight = None;
-        self.invalidate_preview();
+        self.preview = AtlasPreview::default();
         if let Ok(rep) = &res {
+            self.unpack_filtered = filter_regions(rep, &self.unpack_search);
             for r in &rep.regions {
                 self.unpack_selected.insert(r.name.clone());
             }
@@ -145,6 +148,15 @@ impl TextureToolState {
         }
         self.unpack_inspect = Some(res);
     }
+}
+
+//只在换图集或编辑搜索词时计算列表索引。
+fn filter_regions(report: &AtlasInspectReport, query: &str) -> Vec<usize> {
+    let query = query.trim().to_ascii_lowercase();
+    report.regions.iter().enumerate()
+        .filter(|(_, r)| query.is_empty() || r.name.to_ascii_lowercase().contains(&query))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 // 渲染纹理打包器 & 解包器主窗口内容（内部 TopBottomPanel + SidePanel + CentralPanel 严格分区防撑大）
@@ -170,7 +182,7 @@ pub fn show_texture_tool_window(app: &mut SericApp, ui: &mut egui::Ui) {
                     lang.text("纹理打包器", "Texture Packer"),
                     app.panels.texture_tool.tab == TextureToolTab::Packer,
                     Color32::from_rgb(36, 132, 120),
-                    lang.text("将散图目录或当前工程贴图打包为 Spine .atlas + PNG 图集", "Pack loose PNGs into Spine .atlas + PNG pages"),
+                    lang.text("将散图目录或当前工程贴图打包为 .atlas + PNG 图集", "Pack loose PNGs into .atlas + PNG pages"),
                 )
                 .clicked()
                 {
@@ -183,7 +195,7 @@ pub fn show_texture_tool_window(app: &mut SericApp, ui: &mut egui::Ui) {
                     lang.text("纹理解包器", "Texture Unpacker"),
                     app.panels.texture_tool.tab == TextureToolTab::Unpacker,
                     theme::palette().accent_warm,
-                    lang.text("将 Spine 3.8/4.x .atlas 图集反旋并还原透明白边拆分为独立 PNG", "Unpack Spine .atlas back into individual PNGs"),
+                    lang.text("将 3.8/4.x .atlas 图集反旋并还原透明白边拆分为独立 PNG", "Unpack .atlas pages back into individual PNGs"),
                 )
                 .clicked()
                 {
@@ -273,7 +285,7 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
                     });
 
                     // 图集清单格式参数
-                    theme::sub_panel(ui, lang.text("打包参数（Spine 规范）", "Packer Settings"), true, |ui| {
+                    theme::sub_panel(ui, lang.text("图集打包参数", "Packer Settings"), true, |ui| {
                         let s = &mut app.panels.texture_tool.pack_settings;
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(lang.text("最大宽×高", "Max Size")).size(11.0).color(theme::palette().text_muted));
@@ -308,8 +320,8 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
                         });
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(lang.text("格式", "Format")).size(11.0).color(theme::palette().text_muted));
-                            ui.selectable_value(&mut s.spine_v4_format, true, "Spine 4.1");
-                            ui.selectable_value(&mut s.spine_v4_format, false, "Spine 3.8");
+                            ui.selectable_value(&mut s.spine_v4_format, true, "Atlas 4.1");
+                            ui.selectable_value(&mut s.spine_v4_format, false, "Atlas 3.8");
                             ui.separator();
                             ui.selectable_value(&mut s.filter_linear, true, "Linear");
                             ui.selectable_value(&mut s.filter_linear, false, "Nearest");
@@ -337,7 +349,7 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
                             let cfg = app.panels.texture_tool.pack_settings.clone();
                             let res = pack_folder_to_atlas(&in_d, &out_d, &name, &cfg);
                             app.panels.texture_tool.pack_preview_page = 0;
-                            app.panels.texture_tool.invalidate_preview();
+                            app.panels.texture_tool.preview = AtlasPreview::default();
                             app.panels.texture_tool.pack_result = Some(res);
                         }
 
@@ -369,7 +381,7 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
                                 let cfg = app.panels.texture_tool.pack_settings.clone();
                                 let res = pack_image_list_to_atlas(&items, &out_d, &name, &cfg);
                                 app.panels.texture_tool.pack_preview_page = 0;
-                                app.panels.texture_tool.invalidate_preview();
+                                app.panels.texture_tool.preview = AtlasPreview::default();
                                 app.panels.texture_tool.pack_result = Some(res);
                             }
                         }
@@ -420,7 +432,7 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
             let preview_info = match &app.panels.texture_tool.pack_result {
                 Some(Ok(rep)) if !rep.pages.is_empty() => {
                     let pi = app.panels.texture_tool.pack_preview_page.min(rep.pages.len() - 1);
-                    let page = rep.pages[pi].clone();
+                    let page = &rep.pages[pi];
                     Some((rep.pages.len(), pi, page))
                 }
                 _ => None,
@@ -486,7 +498,7 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
             };
             show_atlas_preview_panel(
                 ui,
-                &mut app.panels.texture_tool,
+                &mut app.panels.texture_tool.preview,
                 &page.image_path,
                 page.pma,
                 page.width as f32,
@@ -530,11 +542,11 @@ fn show_unpacker_view(app: &mut SericApp, ui: &mut egui::Ui) {
                                 SvgIcon::FolderOpen,
                                 13.5,
                                 theme::palette().accent_primary,
-                                lang.text("选择 Spine .atlas 文件", "Pick .atlas File"),
+                                lang.text("选择 .atlas 图集文件", "Pick .atlas File"),
                             )
                             .clicked()
                                 && let Some(file) = rfd::FileDialog::new()
-                                    .add_filter("Spine Atlas", &["atlas", "txt"])
+                                    .add_filter("Atlas File", &["atlas", "txt"])
                                     .pick_file()
                             {
                                 app.panels.texture_tool.unpack_atlas_path = file.to_string_lossy().into_owned();
@@ -669,20 +681,20 @@ fn show_unpacker_view(app: &mut SericApp, ui: &mut egui::Ui) {
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::palette().bg_panel).inner_margin(Margin::same(10)))
         .show_inside(ui, |ui| {
-            let inspect_clone = match &app.panels.texture_tool.unpack_inspect {
-                Some(Ok(rep)) => Some(rep.clone()),
+            let report = match &app.panels.texture_tool.unpack_inspect {
+                Some(Ok(rep)) => Some(rep),
                 Some(Err(err)) => {
                     ui.colored_label(theme::AUTO_KEY_RED, err);
                     return;
                 }
                 None => None,
             };
-            let Some(rep) = inspect_clone else {
+            let Some(rep) = report else {
                 ui.centered_and_justified(|ui| {
                     ui.label(
                         egui::RichText::new(lang.text(
-                            "选择一个 Spine .atlas 文件后，将在此预览图集页并列出全部可解包子图",
-                            "Select a Spine .atlas file to inspect pages and pick regions to unpack",
+                            "选择一个 .atlas 图集文件后，将在此预览图集页并列出全部可解包子图",
+                            "Select an .atlas file to inspect pages and pick regions to unpack",
                         ))
                         .color(theme::palette().text_muted),
                     );
@@ -738,7 +750,7 @@ fn show_unpacker_view(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
                 show_atlas_preview_panel(
                     ui,
-                    &mut app.panels.texture_tool,
+                    &mut app.panels.texture_tool.preview,
                     &page.image_path,
                     page.pma,
                     page.width as f32,
@@ -751,11 +763,13 @@ fn show_unpacker_view(app: &mut SericApp, ui: &mut egui::Ui) {
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add(
+                if ui.add(
                     egui::TextEdit::singleline(&mut app.panels.texture_tool.unpack_search)
                         .hint_text(lang.text("搜索子图名...", "Filter regions..."))
                         .desired_width(160.0),
-                );
+                ).changed() {
+                    app.panels.texture_tool.unpack_filtered = filter_regions(rep, &app.panels.texture_tool.unpack_search);
+                }
                 if ui.small_button(lang.text("全选", "Select All")).clicked() {
                     for r in &rep.regions {
                         app.panels.texture_tool.unpack_selected.insert(r.name.clone());
@@ -766,15 +780,13 @@ fn show_unpacker_view(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
             });
 
-            let q = app.panels.texture_tool.unpack_search.trim().to_ascii_lowercase();
+            let filtered = &app.panels.texture_tool.unpack_filtered;
             egui::ScrollArea::vertical()
                 .id_salt("unpack_regions_scroll")
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for r in &rep.regions {
-                        if !q.is_empty() && !r.name.to_ascii_lowercase().contains(&q) {
-                            continue;
-                        }
+                .show_rows(ui, ui.spacing().interact_size.y, filtered.len(), |ui, rows| {
+                    for &i in &filtered[rows] {
+                        let r = &rep.regions[i];
                         let mut checked = app.panels.texture_tool.unpack_selected.contains(&r.name);
                         ui.horizontal(|ui| {
                             if ui.checkbox(&mut checked, "").changed() {
@@ -871,7 +883,7 @@ fn draw_atlas_preview_canvas(
 #[allow(clippy::too_many_arguments)]
 fn show_atlas_preview_panel(
     ui: &mut egui::Ui,
-    tool: &mut TextureToolState,
+    preview: &mut AtlasPreview,
     image_path: &Path,
     pma: bool,
     img_w: f32,
@@ -880,7 +892,7 @@ fn show_atlas_preview_panel(
     highlight: Option<Rect>,
     fixed_height: Option<f32>,
 ) {
-    match tool.ensure_preview(ui.ctx(), image_path, pma) {
+    match preview.ensure_preview(ui.ctx(), image_path, pma) {
         Ok((tex_id, _)) => {
             if let Some(h) = fixed_height {
                 ui.allocate_ui(Vec2::new(ui.available_width(), h), |ui| {

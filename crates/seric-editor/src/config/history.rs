@@ -121,6 +121,7 @@ impl History {
 
     //提交一次离散编辑。
     pub fn record(&mut self, before: SkeletonData) {
+        self.drag_before = None;
         self.redo_stack.clear();
         self.undo_stack.push_back(Snapshot::new(before));
         self.revision = self.revision.wrapping_add(1);
@@ -145,6 +146,7 @@ impl History {
 
     //恢复上一个状态。
     pub fn undo(&mut self, current: &mut SkeletonData) -> bool {
+        self.drag_before = None;
         let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
@@ -157,6 +159,7 @@ impl History {
 
     //恢复撤销前的状态。
     pub fn redo(&mut self, current: &mut SkeletonData) -> bool {
+        self.drag_before = None;
         let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };

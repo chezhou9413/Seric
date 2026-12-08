@@ -44,62 +44,21 @@ impl super::settings::EditorConfig {
 }
 
 impl WorkspacePage {
-    // 默认的商业级多页面预设
+    // 默认编辑器布局配置
     pub fn default_pages() -> Vec<Self> {
-        vec![
-            Self {
-                name: "装配 Setup".to_string(),
-                mode: EditorMode::Setup,
-                show_outliner: true,
-                show_properties: true,
-                show_timeline: false,
-                show_toolbar: true,
-                show_plugins: false,
-                show_bones: true,
-                show_grid: true,
-                show_onion_skin: false,
-                dock_layout: Some(DockNode::from_preset(DockPreset::ClassicRight, false)),
-            },
-            Self {
-                name: "动画 Animate".to_string(),
-                mode: EditorMode::Animate,
-                show_outliner: true,
-                show_properties: true,
-                show_timeline: true,
-                show_toolbar: true,
-                show_plugins: false,
-                show_bones: true,
-                show_grid: true,
-                show_onion_skin: false,
-                dock_layout: Some(DockNode::from_preset(DockPreset::ClassicRight, true)),
-            },
-            Self {
-                name: "插件工作台".to_string(),
-                mode: EditorMode::Animate,
-                show_outliner: true,
-                show_properties: false,
-                show_timeline: true,
-                show_toolbar: true,
-                show_plugins: true,
-                show_bones: true,
-                show_grid: true,
-                show_onion_skin: false,
-                dock_layout: Some(DockNode::from_flags(true, false, true, true)),
-            },
-            Self {
-                name: "纯净预览".to_string(),
-                mode: EditorMode::Animate,
-                show_outliner: false,
-                show_properties: false,
-                show_timeline: true,
-                show_toolbar: false,
-                show_plugins: false,
-                show_bones: false,
-                show_grid: false,
-                show_onion_skin: false,
-                dock_layout: Some(DockNode::from_flags(false, false, true, false)),
-            },
-        ]
+        vec![Self {
+            name: "默认布局".to_string(),
+            mode: EditorMode::Animate,
+            show_outliner: true,
+            show_properties: true,
+            show_timeline: true,
+            show_toolbar: true,
+            show_plugins: false,
+            show_bones: true,
+            show_grid: true,
+            show_onion_skin: false,
+            dock_layout: Some(DockNode::from_preset(DockPreset::ClassicRight, true)),
+        }]
     }
 
     // 确保页面具备有效的停靠布局树并返回可变引用
@@ -115,11 +74,48 @@ impl WorkspacePage {
         self.dock_layout.as_mut().unwrap()
     }
 
-    // 按预设重排当前页面停靠布局并同步面板开关标志
+    // 按当前是否处于动画模式应用排版预设，并同步辅助线与工具栏显隐
+    pub fn apply_dock_preset_for_mode(&mut self, preset: DockPreset, is_animate: bool) {
+        match preset {
+            DockPreset::CleanPreview => {
+                self.dock_layout = Some(DockNode::from_preset(DockPreset::CleanPreview, true));
+                self.show_toolbar = false;
+                self.show_bones = false;
+                self.show_grid = false;
+            }
+            DockPreset::PluginWorkbench => {
+                self.dock_layout = Some(DockNode::from_preset(
+                    DockPreset::PluginWorkbench,
+                    is_animate,
+                ));
+                self.show_toolbar = true;
+                self.show_bones = true;
+                self.show_grid = true;
+            }
+            _ => {
+                self.dock_layout = Some(DockNode::from_preset(preset, is_animate));
+                self.show_toolbar = true;
+                self.show_bones = true;
+                self.show_grid = true;
+            }
+        }
+        self.sync_flags_from_dock();
+    }
+
+    // 按页面既有时间轴状态重排当前页面停靠布局
     pub fn apply_dock_preset(&mut self, preset: DockPreset) {
         let include_tl = self.show_timeline || self.mode == EditorMode::Animate;
-        self.dock_layout = Some(DockNode::from_preset(preset, include_tl));
-        self.sync_flags_from_dock();
+        self.apply_dock_preset_for_mode(preset, include_tl);
+    }
+
+    // 判断当前是否处于纯净预览状态（隐藏全部侧栏与视口辅助线）
+    pub fn is_clean_preview(&self) -> bool {
+        !self.show_outliner
+            && !self.show_properties
+            && !self.show_plugins
+            && !self.show_toolbar
+            && !self.show_bones
+            && !self.show_grid
     }
 
     // 将停靠树内实际存在的区域同步回传统显隐布尔位（供菜单与教程查询）
@@ -131,31 +127,5 @@ impl WorkspacePage {
         self.show_properties = root.contains_kind(EditorAreaKind::Properties);
         self.show_timeline = root.contains_kind(EditorAreaKind::Timeline);
         self.show_plugins = root.contains_kind(EditorAreaKind::Plugins);
-    }
-
-    //避开删除或排序后仍在使用的页面名称。
-    pub fn next_custom(pages: &[Self]) -> Self {
-        let mut number = pages.len() + 1;
-        while pages.iter().any(|p| p.name == format!("自定义页面 {number}")) {
-            number += 1;
-        }
-        Self::new_custom(number)
-    }
-
-    // 创建空白自定义页面
-    pub fn new_custom(index: usize) -> Self {
-        Self {
-            name: format!("自定义页面 {index}"),
-            mode: EditorMode::Animate,
-            show_outliner: true,
-            show_properties: true,
-            show_timeline: true,
-            show_toolbar: true,
-            show_plugins: false,
-            show_bones: true,
-            show_grid: true,
-            show_onion_skin: false,
-            dock_layout: Some(DockNode::from_preset(DockPreset::ClassicRight, true)),
-        }
     }
 }

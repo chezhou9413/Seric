@@ -106,6 +106,7 @@ impl LoadedPlugin {
 //执行中的插件只持有请求快照，回到界面线程后核对目标工程。
 pub struct PendingAction {
     pub plugin: usize,
+    pub action_id: String,
     pub revision: u64,
     pub sandbox: bool,
     pub started: std::time::Instant,
@@ -183,6 +184,7 @@ impl PluginHost {
             .ok_or_else(|| "插件索引越界".to_string())?;
         let backend = plugin.backend.clone();
         let runtime = plugin.runtime;
+        let action_id = req.action_id.clone();
         let (tx, result) = std::sync::mpsc::channel();
         std::thread::Builder::new().name(format!("seric-plugin-{}", plugin.manifest.id)).spawn(move || {
             let reply = match (&backend, runtime) {
@@ -200,7 +202,7 @@ impl PluginHost {
             };
             let _ = tx.send((req.project_json, reply));
         }).map_err(|e| format!("创建插件工作线程失败：{e}"))?;
-        self.pending = Some(PendingAction { plugin: plugin_idx, revision, sandbox, started: std::time::Instant::now(), result });
+        self.pending = Some(PendingAction { plugin: plugin_idx, action_id, revision, sandbox, started: std::time::Instant::now(), result });
         Ok(())
     }
 

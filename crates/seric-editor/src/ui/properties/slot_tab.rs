@@ -11,8 +11,8 @@ use seric_core::{Attachment, BlendMode, Color, LinkedMeshRef, SequenceConfig};
 pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
 
-    // 顶部图像快速选图与附件新建卡片
-    theme::sub_panel(ui, lang.text("图像选择与新建", "Image Picker"), true, |ui| {
+    // 顶部图像与附件快速选择卡片（新建操作已统一收拢至大纲底部「+ 新建...」）
+    theme::sub_panel(ui, lang.text("图像与附件选择", "Image & Attachment Picker"), true, |ui| {
         // 全骨架图像下拉快选
         if !app.document.skeleton.slots.is_empty() {
             let cur_label = app
@@ -63,39 +63,13 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
             });
         }
-
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button(lang.text("+ 导入 PNG", "+ Import PNG")).clicked() {
-                app.import_png_dialog(ui.ctx());
-            }
-            if ui.small_button(lang.text("+ 面片", "+ Quad")).clicked() {
-                app.add_color_slot_to_selected_bone();
-            }
-            if ui.small_button(lang.text("+ 裁剪遮罩", "+ Clipping")).clicked() {
-                app.add_clipping_slot_to_selected_bone();
-            }
-            if ui.small_button(lang.text("+ 路径", "+ Path")).clicked() {
-                app.add_path_slot_to_selected_bone();
-            }
-            let bbox_resp = ui.small_button(lang.text("+ 碰撞框", "+ BBox"));
-            app.record_tutorial_target("btn_add_bbox", bbox_resp.rect);
-            if bbox_resp.clicked() {
-                app.add_bounding_box_slot_to_selected_bone();
-            }
-            let pt_resp = ui.small_button(lang.text("+ 挂点", "+ Point"));
-            app.record_tutorial_target("btn_add_point", pt_resp.rect);
-            if pt_resp.clicked() {
-                app.add_point_slot_to_selected_bone();
-            }
-        });
     });
 
     let Some(slot_idx) = app.selection.selected_slot.filter(|&i| i < app.document.skeleton.slots.len()) else {
         ui.label(
             egui::RichText::new(lang.text(
-                "请在上方下拉框选择图像、在视口直接点击图像，或点击“+ 导入 PNG”创建新图像。",
-                "Pick an image above, click one in the viewport, or click '+ Import PNG'.",
+                "请在上方下拉框选择图像、在视口直接点击图像，或在大纲底部点「+ 新建...」创建图像/路径/遮罩。",
+                "Pick an image above, click one in the viewport, or use '+ New...' at the bottom of Outliner.",
             ))
             .size(11.5)
             .color(theme::palette().text_muted),
@@ -681,8 +655,8 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                         if ui
                             .checkbox(&mut bezier, lang.text("三次贝塞尔曲线", "Cubic Bezier"))
                             .on_hover_text(lang.text(
-                                "按 Spine 标准每 3 点 [入柄, 锚点, 出柄] 存储，视口可直接拖拽切线手柄",
-                                "Spine-style cubic Bezier [in, anchor, out] with interactive viewport handles",
+                                "按标准三次贝塞尔每 3 点 [入柄, 锚点, 出柄] 存储，视口可直接拖拽切线手柄",
+                                "Cubic Bezier [in, anchor, out] with interactive viewport handles",
                             ))
                             .changed()
                         {

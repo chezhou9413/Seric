@@ -1010,6 +1010,9 @@ pub struct SkeletonData {
     pub control_pins: Vec<ControlPin>,
     #[serde(default)]
     pub audio_tracks: Vec<AudioClipTrack>,
+    // 记录当前工程上次使用的自动网格生成参数（随工程持久化）
+    #[serde(default, skip_serializing_if = "crate::mesh_autofit::AutoMeshSettings::is_default")]
+    pub auto_mesh_settings: crate::mesh_autofit::AutoMeshSettings,
     #[serde(default)]
     pub update_order: Vec<usize>,
     //编译完成的骨架拓扑代次，仅在内存中使用。

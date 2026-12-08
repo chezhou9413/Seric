@@ -205,6 +205,32 @@ pub fn build_mesh_from_contour(
     color: Color,
     texture_id: u32,
 ) -> Result<MeshAttachment, String> {
+    build_mesh_from_contour_with_margins(
+        contour,
+        interior_pts,
+        interior_density,
+        None,
+        None,
+        uv_source,
+        name,
+        color,
+        texture_id,
+    )
+}
+
+// 扩展轮廓构网接口：支持显式指定内边缘最小安全距离与轮廓边细分最大步长
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_mesh_from_contour_with_margins(
+    contour: &[Vec2],
+    interior_pts: &[Vec2],
+    interior_density: f32,
+    inner_margin: Option<f32>,
+    boundary_max_len: Option<f32>,
+    uv_source: ContourUvSource<'_>,
+    name: String,
+    color: Color,
+    texture_id: u32,
+) -> Result<MeshAttachment, String> {
     let mut ring = clean_polygon_ring(contour);
     if ring.len() < 3 {
         return Err("轮廓顶点数不足 3 个，无法生成网格".to_string());
@@ -226,8 +252,10 @@ pub fn build_mesh_from_contour(
         None
     };
 
-    // 启用内部布点时按目标步长细分过长轮廓边，避免边缘出现细长退化三角形
-    if let Some(step) = grid_step {
+    // 按显式外轮廓点距或内部步长细分过长轮廓边，避免边缘出现细长退化三角形
+    if let Some(max_edge) = boundary_max_len.filter(|&v| v >= 3.0) {
+        ring = subdivide_long_boundary_edges(&ring, max_edge);
+    } else if let Some(step) = grid_step {
         ring = subdivide_long_boundary_edges(&ring, step * 1.35);
     }
 
@@ -262,7 +290,7 @@ pub fn build_mesh_from_contour(
         parent_mesh: None,
     };
 
-    // 收集手动内部点与自动交错格点，避开轮廓边界过近区域
+    // 收集手动内部点与自动交错格点，按内边缘距离避开轮廓边界过近区域
     let mut steiner: Vec<Vec2> = Vec::new();
     let min_manual_dist = (span * 0.015).max(2.0);
     for &p in interior_pts {
@@ -275,7 +303,7 @@ pub fn build_mesh_from_contour(
     }
 
     if let Some(step) = grid_step {
-        let edge_margin = step * 0.36;
+        let edge_margin = inner_margin.map(|m| m.max(1.5)).unwrap_or(step * 0.36);
         let pt_margin_sq = (step * 0.48) * (step * 0.48);
         let row_step = step * 0.866;
         let mut row_idx = 0usize;

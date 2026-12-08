@@ -1,6 +1,7 @@
 // 右下属性编辑器外壳：对象身份条与左侧带标签图标导航栏
 
 mod bone_tab;
+mod constraint_filter;
 mod control_bone_panel;
 mod curve_tab;
 mod ik_panel;
@@ -30,6 +31,9 @@ pub fn show_properties(app: &mut SericApp, ui: &mut egui::Ui) {
         .filter(|c| matches!(c, Constraint::Physics(_)))
         .count();
 
+    let scope = constraint_filter::SelectedPartScope::from_app(app);
+    let (rel_ik, rel_phy) = scope.count_related_ik_physics(&app.document.skeleton);
+
     let pal = theme::palette();
     // 顶部对象身份条：清楚标明当前编辑专页与目标对象
     egui::Frame::new()
@@ -44,8 +48,20 @@ pub fn show_properties(app: &mut SericApp, ui: &mut egui::Ui) {
                         .and_then(|i| app.document.skeleton.slots.get(i))
                         .map(|s| s.name.clone())
                         .unwrap_or_else(|| lang.text("未选图像", "No Image").to_string()),
-                    PropertyTab::Ik => format!("{ik_count} {}", lang.text("项", "items")),
-                    PropertyTab::Physics => format!("{phy_count} {}", lang.text("项", "items")),
+                    PropertyTab::Ik => {
+                        if app.physics.rig_filter_selected_only {
+                            format!("{} ({rel_ik}/{ik_count})", scope.display_name)
+                        } else {
+                            format!("{ik_count} {}", lang.text("项", "items"))
+                        }
+                    }
+                    PropertyTab::Physics => {
+                        if app.physics.rig_filter_selected_only {
+                            format!("{} ({rel_phy}/{phy_count})", scope.display_name)
+                        } else {
+                            format!("{phy_count} {}", lang.text("项", "items"))
+                        }
+                    }
                     _ => {
                         let base = app
                             .document.skeleton

@@ -1,21 +1,19 @@
-// 顶部菜单栏、自定义工作区页签、页面自定义窗口与底部状态栏
+// 顶部菜单栏、模式切换与底部状态栏
 
-use crate::app::{AppScreen, EditorMode, PropertyTab, SericApp, WorkMode};
+use crate::app::{AppScreen, EditorMode, FlipAxis, PropertyTab, SericApp, WorkMode};
 use crate::config::dock::{DockPreset, EditorAreaKind};
 use crate::config::i18n;
 use crate::config::keymap::ShortcutAction;
-use crate::config::workspace::WorkspacePage;
 use crate::pages::export_page::ExportTarget;
 use crate::pages::preferences::PrefCategory;
 use crate::pages::texture_packer_ui::TextureToolTab;
 use crate::ui::icons::{self, Icon};
-use crate::ui::shared_widgets;
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Vec2};
 use seric_core::demo::create_demo_skeleton;
 
-// 渲染顶部 Topbar（菜单 + 自定义工作区页签）
+// 渲染顶部 Topbar（菜单 + 模式切换 + 右侧快捷工具）
 pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
     let lang = app.config.language;
     let pal = theme::palette();
@@ -37,6 +35,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
 
                 // 文件菜单（全项配备 SVG 矢量图标与右对齐快捷键）
                 let file_menu_resp = ui.menu_button(lang.text("文件", "File"), |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(226.0);
                     let sc = |app: &SericApp, act: ShortcutAction| -> Option<String> {
                         app.config.keymap.get(act).map(|b| b.display())
@@ -48,51 +47,53 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     ui.separator();
                     let s_open = sc(app, ShortcutAction::OpenProject);
                     if svg_icons::svg_menu_item(ui, SvgIcon::FolderOpen, Color32::from_rgb(240, 196, 88), lang.text("打开工程 (.seric)...", "Open Project (.seric)..."), s_open.as_deref()).clicked() {
-                        app.open_seric_dialog(ctx);
                         ui.close_menu();
+                        app.open_seric_dialog(ctx);
                     }
                     let s_save = sc(app, ShortcutAction::SaveProject);
                     if svg_icons::svg_menu_item(ui, SvgIcon::Save, Color32::from_rgb(104, 188, 248), lang.text("保存工程 (.seric)...", "Save Project (.seric)..."), s_save.as_deref()).clicked() {
-                        app.save_seric_dialog();
                         ui.close_menu();
+                        app.save_seric_dialog();
+                        crate::app::SericApp::reset_focus_after_dialog(ctx);
                     }
                     let s_pkg = sc(app, ShortcutAction::ExportPackage);
                     if svg_icons::svg_menu_item(ui, SvgIcon::PackageOut, theme::palette().accent_warm, lang.text("导出单文件工程 (.seric)...", "Export Single-File (.seric)..."), s_pkg.as_deref()).clicked() {
-                        app.export_project_package_dialog();
                         ui.close_menu();
+                        app.export_project_package_dialog();
+                        crate::app::SericApp::reset_focus_after_dialog(ctx);
                     }
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::ImageAdd, Color32::from_rgb(94, 214, 168), lang.text("导入 PNG 贴图...", "Import PNG..."), None).clicked() {
-                        app.import_png_dialog(ctx);
                         ui.close_menu();
+                        app.import_png_dialog(ctx);
                     }
                     if svg_icons::svg_menu_item(ui, SvgIcon::Layers, Color32::from_rgb(112, 166, 250), lang.text("导入 PSD 图层...", "Import PSD..."), None).clicked() {
-                        app.import_psd_dialog(ctx);
                         ui.close_menu();
+                        app.import_psd_dialog(ctx);
                     }
                     if svg_icons::svg_menu_item(ui, SvgIcon::Layers, Color32::from_rgb(76, 224, 198), lang.text("PSD 增量合并（保留绑定与动画）...", "Incremental Merge PSD..."), None).clicked() {
+                        ui.close_menu();
                         let prev_rev = app.document.history.revision();
                         app.merge_psd_dialog(ctx);
                         if app.document.history.revision() != prev_rev {
                             app.panels.screen = AppScreen::Editor;
                         }
-                        ui.close_menu();
                     }
                     if svg_icons::svg_menu_item(ui, SvgIcon::PackageIn, Color32::from_rgb(142, 192, 245), lang.text("场景：导入附加骨架...", "Scene: Import Extra Skeleton..."), None).clicked() {
-                        app.import_secondary_skeleton_dialog();
                         ui.close_menu();
+                        app.import_secondary_skeleton_dialog(ctx);
                     }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Dragon, Color32::from_rgb(240, 134, 92), lang.text("导入 DragonBones...", "Import DragonBones..."), None).clicked() {
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Dragon, Color32::from_rgb(240, 134, 92), lang.text("导入骨骼 (*_ske.json)...", "Import Skeleton (*_ske.json)..."), None).clicked() {
+                        ui.close_menu();
                         app.import_dragonbones_dialog(ctx);
-                        ui.close_menu();
                     }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Spine, Color32::from_rgb(184, 136, 252), lang.text("导入 Spine (.json/.skel)...", "Import Spine..."), None).clicked() {
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Spine, Color32::from_rgb(184, 136, 252), lang.text("导入骨骼 (.json/.skel)...", "Import Skeleton (.json/.skel)..."), None).clicked() {
+                        ui.close_menu();
                         app.import_spine_dialog(ctx);
-                        ui.close_menu();
                     }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Layers, Color32::from_rgb(112, 214, 255), lang.text("导入 Live2D (.model3.json/.moc3)...", "Import Live2D..."), None).clicked() {
-                        app.import_live2d_dialog(ctx);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Layers, Color32::from_rgb(112, 214, 255), lang.text("导入立绘模型 (.model3.json/.moc3)...", "Import Model (.model3.json/.moc3)..."), None).clicked() {
                         ui.close_menu();
+                        app.import_live2d_dialog(ctx);
                     }
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::Film, Color32::from_rgb(238, 126, 162), lang.text("导出 GIF 动图...", "Export GIF..."), None).clicked() {
@@ -117,7 +118,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         app.open_export_window_for(ExportTarget::SrbBinary);
                         ui.close_menu();
                     }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Spine, Color32::from_rgb(184, 136, 252), lang.text("导出 Spine 4.3 JSON / .skel...", "Export Spine 4.3..."), None).clicked() {
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Spine, Color32::from_rgb(184, 136, 252), lang.text("导出通用骨骼 4.3 (.json/.skel)...", "Export Skeleton 4.3 (.json/.skel)..."), None).clicked() {
                         app.open_export_window_for(ExportTarget::SpineJson);
                         ui.close_menu();
                     }
@@ -142,6 +143,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
 
                 // 编辑菜单
                 let edit_menu_resp = ui.menu_button(lang.text("编辑", "Edit"), |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(196.0);
                     let sc = |app: &SericApp, act: ShortcutAction| -> Option<String> {
                         app.config.keymap.get(act).map(|b| b.display())
@@ -157,15 +159,129 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         ui.close_menu();
                     }
                     ui.separator();
-                    let s_add = sc(app, ShortcutAction::AddChildBone);
-                    if svg_icons::svg_menu_item(ui, SvgIcon::BoneAdd, theme::palette().accent_warm, lang.text("新建子骨骼", "Add Child Bone"), s_add.as_deref()).clicked() {
-                        app.add_child_bone();
+                    ui.menu_button(lang.text("新建", "New"), |ui| {
+                        super::create_menu::show_and_apply_create_menu(app, ui, ctx, None);
+                    });
+                    let s_ext = sc(app, ShortcutAction::ExtrudeBone);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Bone, theme::palette().accent_warm, lang.text("挤出子骨骼", "Extrude Bone"), s_ext.as_deref()).clicked() {
+                        app.begin_bone_extrude();
                         ui.close_menu();
                     }
+                    let s_sub = sc(app, ShortcutAction::SubdivideMesh);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::MeshGrid, theme::palette().accent_primary, lang.text("细分（网格 / 骨骼）", "Subdivide (Mesh / Bone)"), s_sub.as_deref()).clicked() {
+                        if app.work_mode() == WorkMode::MeshEdit || app.is_slot_focused_in_setup() {
+                            app.begin_mesh_subdivide(false);
+                        } else {
+                            app.begin_bone_subdivide();
+                        }
+                        ui.close_menu();
+                    }
+                    let s_unsub = sc(app, ShortcutAction::Unsubdivide);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().text_primary, lang.text("反细分 / 溶解（网格 / 骨骼）", "Unsubdivide / Dissolve"), s_unsub.as_deref()).clicked() {
+                        if app.work_mode() == WorkMode::MeshEdit || app.is_slot_focused_in_setup() {
+                            app.unsubdivide_selected_mesh();
+                        } else {
+                            app.dissolve_selected_bones();
+                        }
+                        ui.close_menu();
+                    }
+                    let s_mk_bone = sc(app, ShortcutAction::CreateBoneFromSlot);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::ImageAdd, Color32::from_rgb(94, 214, 168), lang.text("为选中图片创建匹配骨骼", "Create Bone from Image"), s_mk_bone.as_deref()).clicked() {
+                        app.create_bones_for_selected_slots();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let s_dup = sc(app, ShortcutAction::DuplicateSelected);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Copy, theme::palette().accent_warm, lang.text("复制副本（骨骼 / 图像）", "Duplicate Selected"), s_dup.as_deref()).clicked() {
+                        if app.is_slot_focused_in_setup() {
+                            if app.duplicate_selected_slots_in_place() > 0 {
+                                crate::ui::viewport::modal_transform::begin_modal_transform(
+                                    app,
+                                    crate::app::TransformTool::Move,
+                                    ctx,
+                                );
+                            }
+                        } else if app.duplicate_selected_bones_in_place() > 0 {
+                            crate::ui::viewport::modal_transform::begin_modal_transform(
+                                app,
+                                crate::app::TransformTool::Move,
+                                ctx,
+                            );
+                        }
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Copy, theme::palette().text_primary, lang.text("复制（骨骼含图 / 图像）", "Copy Bone / Image"), Some("Setup Ctrl+C")).clicked() {
+                        if app.is_slot_focused_in_setup() {
+                            app.copy_selected_slots();
+                        } else {
+                            app.copy_selected_bones();
+                        }
+                        ui.close_menu();
+                    }
+                    let has_any_clip = !app.document.bone_clipboard.nodes.is_empty()
+                        || !app.document.slot_clipboard.slots.is_empty();
+                    if ui
+                        .add_enabled_ui(has_any_clip, |ui| {
+                            svg_icons::svg_menu_item(ui, SvgIcon::Paste, theme::palette().text_primary, lang.text("粘贴（骨骼 / 图像）", "Paste Bone / Image"), Some("Setup Ctrl+V"))
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        if app.is_slot_focused_in_setup() && !app.document.slot_clipboard.slots.is_empty() {
+                            app.paste_copied_slots();
+                        } else if !app.document.bone_clipboard.nodes.is_empty() {
+                            app.paste_copied_bones();
+                        } else {
+                            app.paste_copied_slots();
+                        }
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let slot_mode = app.is_slot_focused_in_setup();
+                    let can_mirror = slot_mode || app.selection.selected_bones.iter().any(|&b| b > 0);
+                    if ui
+                        .add_enabled_ui(can_mirror, |ui| {
+                            svg_icons::svg_menu_item(ui, SvgIcon::Sync, theme::palette().accent_primary, lang.text("水平镜像复制", "Mirror Horizontally"), None)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        if slot_mode {
+                            app.mirror_selected_slots(FlipAxis::Horizontal);
+                        } else {
+                            app.mirror_selected_bones(FlipAxis::Horizontal);
+                        }
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled_ui(can_mirror, |ui| {
+                            svg_icons::svg_menu_item(ui, SvgIcon::Sync, theme::palette().accent_primary, lang.text("垂直镜像复制", "Mirror Vertically"), None)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        if slot_mode {
+                            app.mirror_selected_slots(FlipAxis::Vertical);
+                        } else {
+                            app.mirror_selected_bones(FlipAxis::Vertical);
+                        }
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().accent_warm, lang.text("水平翻转骨骼", "Flip Bones Horizontally"), None).clicked() {
+                        app.flip_selected_bones(FlipAxis::Horizontal);
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().accent_warm, lang.text("垂直翻转骨骼", "Flip Bones Vertically"), None).clicked() {
+                        app.flip_selected_bones(FlipAxis::Vertical);
+                        ui.close_menu();
+                    }
+                    ui.separator();
                     let s_del = sc(app, ShortcutAction::DeleteBone);
                     if svg_icons::svg_menu_item(ui, SvgIcon::Trash, theme::AUTO_KEY_RED, lang.text("删除选中", "Delete Selected"), s_del.as_deref()).clicked() {
                         if app.work_mode() == WorkMode::MeshEdit {
                             app.remove_selected_mesh_vertex();
+                        } else if app.view.mode == EditorMode::Setup && app.is_slot_focused_in_setup() {
+                            app.delete_selected_slots();
                         } else {
                             app.delete_selected_bone();
                         }
@@ -176,6 +292,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
 
                 // 工具菜单（纹理打包器 / 解包器 / 快捷图集打包 / 曲线编辑器 / 导出中心）
                 ui.menu_button(lang.text("工具", "Tools"), |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(218.0);
                     if svg_icons::svg_menu_item(ui, SvgIcon::AtlasPack, theme::palette().accent_primary, lang.text("纹理打包器 (Packer)...", "Texture Packer..."), None).clicked() {
                         app.open_texture_tool(TextureToolTab::Packer);
@@ -207,6 +324,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
 
                 // 视图菜单（全项 SVG 图标 + 停靠面板开关 + Blender 风格布局预设）
                 ui.menu_button(lang.text("视图", "View"), |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(226.0);
                     let mut changed = false;
                     {
@@ -249,16 +367,63 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     svg_icons::svg_menu_checkbox(ui, SvgIcon::Curve, theme::palette().accent_primary, &mut app.document.curve_editor.open_window, lang.text("独立曲线浮窗", "Floating Curve Window"));
 
                     ui.separator();
+                    let is_animate = app.work_mode() == WorkMode::Animate;
                     ui.menu_button(lang.text("界面排版预设 (可自由拆分/合并)", "Layout Presets (Split / Merge)"), |ui| {
                         ui.set_min_width(248.0);
                         for preset in DockPreset::ALL {
                             if ui.button(preset.label(lang)).clicked() {
-                                app.active_page_mut().apply_dock_preset(preset);
+                                app.active_page_mut().apply_dock_preset_for_mode(preset, is_animate);
                                 changed = true;
                                 ui.close_menu();
                             }
                         }
+                        ui.separator();
+                        if svg_icons::svg_menu_item(
+                            ui,
+                            SvgIcon::Reset,
+                            theme::palette().text_muted,
+                            lang.text("恢复默认布局", "Reset Default Layout"),
+                            None,
+                        )
+                        .clicked()
+                        {
+                            app.active_page_mut()
+                                .apply_dock_preset_for_mode(DockPreset::ClassicRight, is_animate);
+                            changed = true;
+                            ui.close_menu();
+                        }
                     });
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::Plugin,
+                        Color32::from_rgb(184, 136, 252),
+                        lang.text("插件工作台", "Plugin Workbench"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.active_page_mut()
+                            .apply_dock_preset_for_mode(DockPreset::PluginWorkbench, is_animate);
+                        changed = true;
+                        ui.close_menu();
+                    }
+                    let mut clean_preview = app.active_page().is_clean_preview();
+                    if svg_icons::svg_menu_checkbox(
+                        ui,
+                        SvgIcon::Eye,
+                        theme::palette().accent_warm,
+                        &mut clean_preview,
+                        lang.text("纯净预览（隐藏侧栏与辅助线）", "Clean Preview"),
+                    ) {
+                        let preset = if clean_preview {
+                            DockPreset::CleanPreview
+                        } else {
+                            DockPreset::ClassicRight
+                        };
+                        app.active_page_mut()
+                            .apply_dock_preset_for_mode(preset, is_animate);
+                        changed = true;
+                    }
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::ImageAdd, Color32::from_rgb(94, 214, 168), lang.text("图像与网格面板", "Image & Mesh"), None).clicked() {
                         app.open_property_tab(PropertyTab::Slot);
@@ -293,7 +458,8 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
 
                 // 插件菜单（全 SVG 图标）
                 let mut pending_plugin_call: Option<(usize, String)> = None;
-                ui.menu_button(lang.text("插件", "Plugins"), |ui| {
+                let plugins_menu_resp = ui.menu_button(lang.text("插件", "Plugins"), |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(196.0);
                     if svg_icons::svg_menu_item(ui, SvgIcon::Reload, theme::palette().accent_primary, lang.text("重新扫描插件", "Reload Plugins"), None).clicked() {
                         app.reload_plugins();
@@ -301,7 +467,9 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                     let mut show_plg = app.active_page().show_plugins;
                     if svg_icons::svg_menu_checkbox(ui, SvgIcon::Plugin, Color32::from_rgb(184, 136, 252), &mut show_plg, lang.text("插件侧边栏", "Plugin Panel")) {
-                        app.active_page_mut().show_plugins = show_plg;
+                        let p = app.active_page_mut();
+                        p.ensure_dock_layout().toggle_kind(EditorAreaKind::Plugins, show_plg);
+                        p.sync_flags_from_dock();
                         app.save_config();
                     }
                     ui.separator();
@@ -328,12 +496,14 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                     crate::plugins::ui_runtime::show_plugin_menu_extras(app, ui);
                 });
+                app.record_tutorial_target("topbar_plugins", plugins_menu_resp.response.rect);
                 if let Some((p_idx, action_id)) = pending_plugin_call {
                     app.run_plugin_action(p_idx, &action_id);
                 }
 
                 // 设置菜单（全 SVG 图标）
                 ui.menu_button(lang.text("设置", "Settings"), |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(214.0);
                     // 设置菜单：自适应系统语言 + 动态列出 locales/*.json 全部语言包
                     ui.horizontal(|ui| {
@@ -373,17 +543,8 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         app.open_preferences_window(Some(PrefCategory::Keymap));
                         ui.close_menu();
                     }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Layout, theme::palette().accent_primary, lang.text("工作区页面管理...", "Workspaces..."), None).clicked() {
-                        app.open_preferences_window(Some(PrefCategory::Workspaces));
-                        ui.close_menu();
-                    }
-                    if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().text_muted, lang.text("恢复默认页面", "Reset Workspaces"), None).clicked() {
-                        app.config.pages = WorkspacePage::default_pages();
-                        app.config.active_page = 1;
-                        app.switch_page(1);
-                        let mode = app.active_page().mode;
-                        app.switch_editor_mode(mode);
-                        app.save_config();
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Animate, theme::palette().accent_warm, lang.text("首次启动向导与服务条款...", "First-Launch Setup & Terms..."), None).clicked() {
+                        app.open_onboarding_wizard();
                         ui.close_menu();
                     }
                     ui.separator();
@@ -400,29 +561,6 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         ui.close_menu();
                     }
                 });
-
-                ui.add_space(6.0);
-                ui.separator();
-
-                // 中段：编辑器自定义工作区页签栏（丝金橙底线标识）
-                super::workspace_tabs::show(app, ui);
-                if svg_icons::svg_icon_btn(
-                    ui,
-                    SvgIcon::Plus,
-                    12.5,
-                    pal.text_muted,
-                    lang.text("新建自定义工作区页面", "Add Custom Workspace Page"),
-                )
-                .clicked()
-                {
-                    let new_idx = app.config.pages.len();
-                    app.config.pages.push(WorkspacePage::next_custom(&app.config.pages));
-                    app.switch_page(new_idx);
-                    let mode = app.active_page().mode;
-                    app.switch_editor_mode(mode);
-                    app.panels.screen = AppScreen::Editor;
-                    app.panels.show_page_editor = true;
-                }
 
                 if ui.available_width() < 390.0 * pal.button_scale { ui.end_row(); }
                 // 右段：右侧实用工具 SVG 组 + 紧邻其左的四大隔离模式组（组内按从左到右自然顺序排列）
@@ -616,58 +754,6 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                 });
             });
         });
-}
-
-// 渲染自定义页面配置浮窗
-pub fn show_page_manager_window(app: &mut SericApp, ctx: &egui::Context) {
-    if !app.panels.show_page_editor {
-        return;
-    }
-    let lang = app.config.language;
-    let mut open = app.panels.show_page_editor;
-    let mut changed = false;
-    let mut delete_current = false;
-
-    egui::Window::new(lang.text("自定义页面设置", "Workspace Page Settings"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(290.0)
-        .show(ctx, |ui| {
-            let can_delete = app.config.pages.len() > 1;
-            changed |= shared_widgets::workspace_page_editor_ui(ui, app.active_page_mut(), lang);
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(can_delete, egui::Button::new(lang.text("删除此页面", "Delete Page")))
-                    .clicked()
-                {
-                    delete_current = true;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(lang.text("自动保存到 seric_config.json", "Auto-saved to seric_config.json"))
-                            .size(11.0)
-                            .color(theme::palette().text_muted),
-                    );
-                });
-            });
-        });
-
-    app.panels.show_page_editor = open;
-    if delete_current && app.config.pages.len() > 1 {
-        let idx = app.config.active_page;
-        app.remove_workspace_page(idx);
-    } else if changed {
-        let mode = app.active_page().mode;
-        app.switch_editor_mode(mode);
-        if mode == EditorMode::Setup {
-            app.document.playing = false;
-        }
-        app.refresh_pose();
-        app.save_config();
-    }
 }
 
 // 渲染底部状态栏

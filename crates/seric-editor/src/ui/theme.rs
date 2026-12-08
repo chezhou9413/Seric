@@ -1,7 +1,7 @@
 // 动态艺术主题配色体系（5 套内置预设 + 自定义取色 + 全局字号/按钮大小实时联动 + 流畅微动效）
 
 use crate::config::settings::{EditorConfig, ThemePreset};
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Rect, Stroke, TextStyle, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle, Vec2};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -509,42 +509,6 @@ fn mini_axis_cell(
         },
     )
     .inner
-}
-
-// 绘制编辑器工作区顶部页签（带平滑激活底线与微动效）
-pub fn workspace_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
-    let pal = palette();
-    let fill = if active { pal.bg_subpanel } else { Color32::TRANSPARENT };
-    let text_color = if active { pal.text_primary } else { pal.text_muted };
-    let resp = ui.add(
-        egui::Button::new(egui::RichText::new(label).size(pal.font_size - 0.5).color(text_color))
-            .sense(egui::Sense::click_and_drag())
-            .fill(fill)
-            .stroke(if active {
-                Stroke::new(1.0_f32, pal.border_subtle)
-            } else {
-                Stroke::NONE
-            })
-            .corner_radius(CornerRadius::same(5)),
-    );
-    let anim_t = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("ws_tab"), active, 0.16)
-    } else if active {
-        1.0
-    } else {
-        0.0
-    };
-    if anim_t > 0.02 {
-        let r = resp.rect;
-        let half_w = (r.width() * 0.5 - 4.0).max(2.0) * anim_t;
-        let underline = Rect::from_min_max(
-            egui::Pos2::new(r.center().x - half_w, r.bottom() - 2.0),
-            egui::Pos2::new(r.center().x + half_w, r.bottom()),
-        );
-        ui.painter()
-            .rect_filled(underline, CornerRadius::same(1), pal.accent_warm);
-    }
-    resp
 }
 
 //按可用像素宽度排版，单行控件溢出显示省略号，多行卡片用排版结果决定高度。

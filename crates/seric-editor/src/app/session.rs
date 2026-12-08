@@ -21,6 +21,8 @@ pub struct DocumentState {
     pub curve_editor: CurveEditorState,
     pub dopesheet: crate::ui::timeline_ops::DopesheetState,
     pub copied_pose: Option<BonePose>,
+    pub bone_clipboard: super::bone_edit_ops::BoneClipboard,
+    pub slot_clipboard: super::slot_edit_ops::SlotClipboard,
     pub new_event_name: String,
     pub event_toast: Option<(String, f32)>,
 }
@@ -105,6 +107,8 @@ impl DocumentState {
             curve_editor: CurveEditorState::default(),
             dopesheet: crate::ui::timeline_ops::DopesheetState::default(),
             copied_pose: None,
+            bone_clipboard: super::bone_edit_ops::BoneClipboard::default(),
+            slot_clipboard: super::slot_edit_ops::SlotClipboard::default(),
             new_event_name: "hit".to_string(),
             event_toast: None,
         }
@@ -215,7 +219,7 @@ pub enum ModalTarget {
     },
 }
 
-// Blender 风格按一次 G/R/S 即跟随鼠标的实时模态变换状态
+// Blender 风格按一次 G/R/S 即跟随鼠标的实时模态变换状态（支持键盘直输数值与滚轮精准步进）
 #[derive(Clone)]
 pub struct ModalTransformState {
     pub kind: TransformTool,
@@ -231,6 +235,76 @@ pub struct ModalTransformState {
     pub initial_dirty_bones: HashMap<usize, KeyChannels>,
     pub target: ModalTarget,
     pub readout: String,
+    // 键盘直输或滚轮微调产生的精确数值覆盖（主输入 + 自由移动 Tab 切换第二轴）
+    pub numeric_a: String,
+    pub numeric_b: String,
+    pub editing_second: bool,
+    pub scroll_accum: f32,
+}
+
+// 画布交互式点画三次贝塞尔路径的单个锚点草稿（世界坐标）
+#[derive(Debug, Clone, Copy)]
+pub struct PathDrawKnot {
+    pub anchor: seric_core::Vec2,
+    pub handle_out: seric_core::Vec2,
+    pub has_custom_handle: bool,
+}
+
+// 画布交互式新建路径草稿（支持直接建路径，或画完后一步绑定路径约束）
+#[derive(Debug, Clone)]
+pub struct PathDrawDraft {
+    pub owner_bone: usize,
+    pub bind_constraint_bones: Vec<usize>,
+    pub knots: Vec<PathDrawKnot>,
+    pub closed: bool,
+    pub dragging_handle: bool,
+}
+
+// 画布交互式挤出骨骼草稿状态（从骨尾拖向光标，支持 X/Y 锁轴、滚轮/直输骨长，左键连续挤出）
+#[derive(Debug, Clone)]
+pub struct BoneExtrudeDraft {
+    pub parent_bone: usize,
+    pub origin_world: seric_core::Vec2,
+    pub axis: AxisConstraint,
+    pub locked_length: Option<f32>,
+    pub length_input: String,
+    pub last_world_dir: seric_core::Vec2,
+    pub scroll_accum: f32,
+}
+
+// 画布交互式细分骨骼草稿状态（滚轮增减、键盘直输数字或输入框改段数，左键/Enter 确认，右键/Esc 取消）
+#[derive(Debug, Clone)]
+pub struct BoneSubdivideDraft {
+    pub targets: Vec<usize>,
+    pub segments: usize,
+    pub digit_buffer: String,
+    pub scroll_accum: f32,
+}
+
+// 画布交互式细分/重建图像网格草稿状态（实时预览线框网格，滚轮/直输行列密度，左键/Enter 确认）
+#[derive(Debug, Clone)]
+pub struct MeshSubdivideDraft {
+    pub slot_idx: usize,
+    pub cols: usize,
+    pub rows: usize,
+    pub lock_square: bool,
+    pub trace_alpha: bool,
+    pub digit_buffer: String,
+    pub scroll_accum: f32,
+}
+
+// 交互式自动轮廓网格设置草稿（弹出参数面板并在视口实时预览真实三角网，确认后保存到工程）
+#[derive(Clone)]
+pub struct AutoMeshDraft {
+    pub slot_idx: usize,
+    pub settings: seric_core::AutoMeshSettings,
+}
+
+// 视口画布右键上下文菜单目标
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportContextTarget {
+    Bone(usize),
+    Slot(usize),
 }
 
 //记录工作模式、相机与变换工具。
@@ -258,11 +332,25 @@ pub struct ViewportState {
     pub inactive_opacity: f32,
     // 物体模式调骨时锁定图像原地不动（图像补偿，防止移动/旋转骨骼带跑贴图）
     pub compensate_images: bool,
+    // 物体模式调骨时锁定子骨骼原地不动（骨骼补偿，防止移动/旋转父骨带跑整条子链）
+    pub compensate_bones: bool,
     pub show_fade_popover: bool,
     // 动画模式内独立的变形帧子模式（可在骨骼姿态与 FFD 变形帧之间一键切换 K 帧）
     pub anim_deform_mode: bool,
     // 当前活跃的 Blender 风格键盘模态变换（G/R/S + X/Y 锁轴）
     pub modal_transform: Option<ModalTransformState>,
+    // 当前活跃的画布点画新建路径草稿
+    pub path_draw: Option<PathDrawDraft>,
+    // 当前活跃的画布交互挤出骨骼草稿
+    pub bone_extrude: Option<BoneExtrudeDraft>,
+    // 当前活跃的画布交互细分骨骼草稿
+    pub bone_subdivide: Option<BoneSubdivideDraft>,
+    // 当前活跃的画布交互细分/转网格草稿
+    pub mesh_subdivide: Option<MeshSubdivideDraft>,
+    // 当前打开的自动网格详细参数设置面板与实时预览草稿
+    pub auto_mesh: Option<AutoMeshDraft>,
+    // 当前打开的视口右键上下文菜单目标
+    pub viewport_context_menu: Option<ViewportContextTarget>,
 }
 
 impl ViewportState {
@@ -290,9 +378,16 @@ impl ViewportState {
             fade_inactive: true,
             inactive_opacity: 0.24,
             compensate_images: true,
+            compensate_bones: false,
             show_fade_popover: false,
             anim_deform_mode: false,
             modal_transform: None,
+            path_draw: None,
+            bone_extrude: None,
+            bone_subdivide: None,
+            mesh_subdivide: None,
+            auto_mesh: None,
+            viewport_context_menu: None,
         }
     }
 }
@@ -420,7 +515,7 @@ impl MeshTools {
     }
 }
 
-//保存物理预览与烘焙设置。
+//保存物理预览、烘焙与约束列表筛选状态。
 #[derive(Clone)]
 pub struct PhysicsTools {
     pub live_physics_preview: bool,
@@ -428,17 +523,23 @@ pub struct PhysicsTools {
     pub physics_bake_warmup: u32,
     pub physics_bake_disable_after: bool,
     pub rig_filter_selected_only: bool,
+    pub active_ik_constraint: Option<usize>,
+    pub active_physics_constraint: Option<usize>,
+    pub constraint_search: String,
 }
 
 impl PhysicsTools {
-    //初始化物理工具。
+    //初始化物理与约束筛选工具（默认仅显示当前选中部件关联约束）。
     pub fn new() -> Self {
         Self {
             live_physics_preview: true,
             physics_bake_fps: 24,
             physics_bake_warmup: 1,
             physics_bake_disable_after: true,
-            rig_filter_selected_only: false,
+            rig_filter_selected_only: true,
+            active_ik_constraint: None,
+            active_physics_constraint: None,
+            constraint_search: String::new(),
         }
     }
 }
@@ -448,14 +549,15 @@ impl PhysicsTools {
 pub struct PanelState {
     pub screen: AppScreen,
     pub prop_tab: PropertyTab,
-    pub show_page_editor: bool,
     pub show_export_window: bool,
     pub show_preferences_window: bool,
     pub show_projects_window: bool,
     pub show_texture_tool_window: bool,
     pub show_diagnostics_window: bool,
+    pub show_lipsync_window: bool,
     pub export_state: ExportState,
     pub texture_tool: TextureToolState,
+    pub lipsync: super::lipsync_ops::LipSyncPanelState,
     pub start_page: crate::pages::start_page::StartPageState,
 }
 
@@ -465,14 +567,15 @@ impl PanelState {
         Self {
             screen,
             prop_tab: PropertyTab::Bone,
-            show_page_editor: false,
             show_export_window: false,
             show_preferences_window: false,
             show_projects_window: false,
             show_texture_tool_window: false,
             show_diagnostics_window: false,
+            show_lipsync_window: false,
             export_state: ExportState::default(),
             texture_tool: TextureToolState::default(),
+            lipsync: super::lipsync_ops::LipSyncPanelState::default(),
             start_page: crate::pages::start_page::StartPageState::default(),
         }
     }

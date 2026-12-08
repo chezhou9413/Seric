@@ -3,7 +3,7 @@
 use super::updater_crypto;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{
     Arc,
@@ -27,7 +27,7 @@ pub struct ReleaseInfo {
 }
 
 // 更新状态机阶段
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum UpdatePhase {
     Idle,
     Checking,
@@ -37,7 +37,7 @@ pub enum UpdatePhase {
     ReadyToRestart {
         info: ReleaseInfo,
         staged_root: PathBuf,
-        staging_dir: PathBuf,
+        staging_dir: tempfile::TempDir,
     },
     Error(String),
 }
@@ -50,7 +50,7 @@ enum UpdateEvent {
     StageProgress(String),
     DownloadDone {
         info: ReleaseInfo,
-        result: Result<(PathBuf, PathBuf), String>,
+        result: Result<(PathBuf, tempfile::TempDir), String>,
     },
 }
 
@@ -60,6 +60,7 @@ pub struct UpdateManager {
     pub show_modal: bool,
     rx: Option<Receiver<UpdateEvent>>,
     cancel_flag: Option<Arc<AtomicBool>>,
+    download_worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Default for UpdateManager {
@@ -69,6 +70,18 @@ impl Default for UpdateManager {
             show_modal: false,
             rx: None,
             cancel_flag: None,
+            download_worker: None,
+        }
+    }
+}
+
+impl Drop for UpdateManager {
+    //退出编辑器时先停止传输，让下载线程回收自己的临时目录。
+    fn drop(&mut self) {
+        self.cancel_download();
+        self.rx = None;
+        if let Some(worker) = self.download_worker.take() {
+            let _ = worker.join();
         }
     }
 }
@@ -125,22 +138,33 @@ impl UpdateManager {
         };
         self.rx = Some(rx);
         self.cancel_flag = Some(cancel);
-        std::thread::spawn(move || {
+        self.download_worker = Some(std::thread::spawn(move || {
             let result = download_and_stage_update(&info, &cancel_worker, |msg| {
                 let _ = tx.send(UpdateEvent::StageProgress(msg.to_string()));
             });
             let _ = tx.send(UpdateEvent::DownloadDone { info, result });
-        });
+        }));
     }
 
-    // 取消进行中的下载并退回发现更新状态，允许用户改选暂不更新
+    //传输进程退出后，由完成事件将界面退回可下载状态。
     pub fn cancel_download(&mut self) {
-        if let Some(flag) = self.cancel_flag.take() {
+        if let Some(flag) = &self.cancel_flag {
             flag.store(true, Ordering::SeqCst);
         }
-        self.rx = None;
-        if let UpdatePhase::Downloading { info, .. } = &self.phase {
-            self.phase = UpdatePhase::Available(info.clone());
+    }
+
+    //更新进程启动后接管临时目录，其他退出路径由 TempDir 回收。
+    pub fn apply_staged(&mut self) -> Result<(), String> {
+        match std::mem::replace(&mut self.phase, UpdatePhase::Idle) {
+            UpdatePhase::ReadyToRestart { staged_root, staging_dir, .. } => {
+                launch_staged_update_and_prepare_exit(&staged_root, staging_dir.path())?;
+                let _ = staging_dir.keep();
+                Ok(())
+            }
+            phase => {
+                self.phase = phase;
+                Err("当前没有已就绪的更新包".to_string())
+            }
         }
     }
 
@@ -188,11 +212,8 @@ impl UpdateManager {
                     }
                 }
                 UpdateEvent::StageProgress(stage) => {
-                    if let UpdatePhase::Downloading { info, .. } = &self.phase {
-                        self.phase = UpdatePhase::Downloading {
-                            info: info.clone(),
-                            stage,
-                        };
+                    if let UpdatePhase::Downloading { stage: current, .. } = &mut self.phase {
+                        *current = stage;
                     }
                 }
                 UpdateEvent::DownloadDone { info, result } => {
@@ -227,6 +248,7 @@ impl UpdateManager {
         if done {
             self.rx = None;
             self.cancel_flag = None;
+            self.download_worker = None;
         }
         status
     }
@@ -510,7 +532,7 @@ fn download_and_stage_update(
     info: &ReleaseInfo,
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(&str),
-) -> Result<(PathBuf, PathBuf), String> {
+) -> Result<(PathBuf, tempfile::TempDir), String> {
     let url = info
         .download_url
         .as_deref()
@@ -518,29 +540,15 @@ fn download_and_stage_update(
     if !url.starts_with("https://") {
         return Err("拒绝下载非 HTTPS 的更新包链接".to_string());
     }
-    let asset_name = info
-        .asset_name
-        .as_deref()
-        .ok_or_else(|| "缺少更新包文件名".to_string())?;
-
-    let safe_ver: String = info
-        .version
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
-        .collect();
-    let staging_dir = std::env::temp_dir().join(format!("seric-update-{safe_ver}"));
-    if staging_dir.exists() {
-        let _ = std::fs::remove_dir_all(&staging_dir);
-    }
-    let extract_dir = staging_dir.join("extracted");
-    std::fs::create_dir_all(&extract_dir)
+    let staging_dir = tempfile::Builder::new().prefix("seric-update-").tempdir()
         .map_err(|e| format!("创建临时更新目录失败: {e}"))?;
+    let extract_dir = staging_dir.path().join("extracted");
+    std::fs::create_dir(&extract_dir).map_err(|e| format!("创建解压目录失败: {e}"))?;
 
-    let archive_path = staging_dir.join(asset_name);
+    let archive_path = staging_dir.path().join(if cfg!(target_os = "linux") { "package.tar.gz" } else { "package.zip" });
     on_progress("正在下载更新包...");
-    download_file_curl(url, &archive_path)?;
+    download_file_curl(url, &archive_path, cancel)?;
     if cancel.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&staging_dir);
         return Err("已取消更新".to_string());
     }
 
@@ -549,8 +557,8 @@ fn download_and_stage_update(
         if !sha_url.starts_with("https://") {
             return Err("拒绝下载非 HTTPS 的校验文件".to_string());
         }
-        let sha_path = staging_dir.join("package.sha256");
-        download_file_curl(sha_url, &sha_path)?;
+        let sha_path = staging_dir.path().join("package.sha256");
+        download_file_curl(sha_url, &sha_path, cancel)?;
         let txt = std::fs::read_to_string(&sha_path)
             .map_err(|e| format!("读取 .sha256 校验文件失败: {e}"))?;
         parse_sha256_text(&txt)
@@ -563,7 +571,6 @@ fn download_and_stage_update(
 
     let actual_hash = updater_crypto::sha256_file(&archive_path)?;
     if actual_hash != expected_hash {
-        let _ = std::fs::remove_dir_all(&staging_dir);
         return Err(format!(
             "安装包 SHA-256 校验不匹配（预期 {}...，实际 {}...）",
             &expected_hash[..12],
@@ -571,7 +578,6 @@ fn download_and_stage_update(
         ));
     }
     if cancel.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&staging_dir);
         return Err("已取消更新".to_string());
     }
 
@@ -581,11 +587,12 @@ fn download_and_stage_update(
     Ok((staged_root, staging_dir))
 }
 
-fn download_file_curl(url: &str, dst: &Path) -> Result<(), String> {
+//在工作线程中等待下载，取消时立即停止 curl 并回收子进程。
+fn download_file_curl(url: &str, dst: &Path, cancel: &AtomicBool) -> Result<(), String> {
     let ua = format!("Seric-Editor/{}", env!("CARGO_PKG_VERSION"));
     let mut cmd = Command::new(curl_binary());
     configure_hidden(&mut cmd);
-    let output = cmd
+    let mut child = cmd
         .args([
             "--fail",
             "--silent",
@@ -601,8 +608,19 @@ fn download_file_curl(url: &str, dst: &Path) -> Result<(), String> {
         ])
         .arg(dst)
         .arg(url)
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("无法执行 curl 下载文件: {e}"))?;
+    while child.try_wait().map_err(|e| format!("获取下载进度失败: {e}"))?.is_none() {
+        if cancel.load(Ordering::SeqCst) {
+            child.kill().map_err(|e| format!("停止下载失败: {e}"))?;
+            child.wait().map_err(|e| format!("等待下载进程退出失败: {e}"))?;
+            return Err("已取消更新".to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let output = child.wait_with_output().map_err(|e| format!("获取下载结果失败: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
@@ -625,11 +643,12 @@ fn tar_binary() -> &'static str {
     }
 }
 
-fn verify_and_extract_archive(archive: &Path, extract_dir: &Path) -> Result<(), String> {
+//从系统归档工具读取文件清单或详细类型，解压前逐项核对。
+fn list_archive(archive: &Path, flag: &str) -> Result<String, String> {
     let mut list_cmd = Command::new(tar_binary());
     configure_hidden(&mut list_cmd);
     let list_out = list_cmd
-        .arg("-tf")
+        .arg(flag)
         .arg(archive)
         .output()
         .map_err(|e| format!("无法调用系统 tar 检查归档: {e}"))?;
@@ -637,8 +656,12 @@ fn verify_and_extract_archive(archive: &Path, extract_dir: &Path) -> Result<(), 
         let err = String::from_utf8_lossy(&list_out.stderr).trim().to_string();
         return Err(format!("读取压缩包目录失败: {err}"));
     }
-    let listing = String::from_utf8_lossy(&list_out.stdout);
-    for entry in listing.lines() {
+    Ok(String::from_utf8_lossy(&list_out.stdout).into_owned())
+}
+
+//发行包只需要普通文件和目录，拒绝跨目录路径或链接条目。
+fn verify_and_extract_archive(archive: &Path, extract_dir: &Path) -> Result<(), String> {
+    for entry in list_archive(archive, "-tf")?.lines() {
         let line = entry.trim();
         if line.is_empty() {
             continue;
@@ -649,6 +672,11 @@ fn verify_and_extract_archive(archive: &Path, extract_dir: &Path) -> Result<(), 
             || line.split(['/', '\\']).any(|seg| seg == "..")
         {
             return Err(format!("压缩包含不安全路径条目: {line}"));
+        }
+    }
+    for entry in list_archive(archive, "-tvf")?.lines() {
+        if !entry.starts_with(['-', 'd']) {
+            return Err(format!("更新包含非常规归档条目: {entry}"));
         }
     }
 
@@ -689,7 +717,7 @@ fn locate_staged_root(extract_dir: &Path) -> Result<PathBuf, String> {
 }
 
 // 启动独立后台替换脚本：等待当前进程退出后覆盖安装目录并重新启动新版编辑器
-pub fn launch_staged_update_and_prepare_exit(
+fn launch_staged_update_and_prepare_exit(
     staged_root: &Path,
     staging_dir: &Path,
 ) -> Result<(), String> {
@@ -711,16 +739,19 @@ $pidToWait = [int]$env:SERIC_UPDATE_PID
 $src = $env:SERIC_UPDATE_SRC
 $dst = $env:SERIC_UPDATE_DST
 $exe = $env:SERIC_UPDATE_EXE
-$stage = $env:SERIC_UPDATE_STAGE
-for ($i = 0; $i -lt 100; $i++) {
-    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
-    Start-Sleep -Milliseconds 200
+try {
+    for ($i = 0; $i -lt 100; $i++) {
+        if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) { throw 'Editor is still running' }
+    Get-ChildItem -LiteralPath $src -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+    }
+    Start-Process -FilePath $exe -WorkingDirectory $dst
+} finally {
+    Remove-Item -LiteralPath $PSScriptRoot -Recurse -Force
 }
-Get-ChildItem -LiteralPath $src -Force | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
-}
-Start-Process -FilePath $exe -WorkingDirectory $dst
-Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 "#;
         std::fs::write(&script_path, script)
             .map_err(|e| format!("写入更新脚本失败: {e}"))?;
@@ -739,7 +770,6 @@ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
         .env("SERIC_UPDATE_SRC", staged_root)
         .env("SERIC_UPDATE_DST", install_dir)
         .env("SERIC_UPDATE_EXE", &current_exe)
-        .env("SERIC_UPDATE_STAGE", staging_dir)
         .spawn()
         .map_err(|e| format!("启动自动更新脚本失败: {e}"))?;
         Ok(())
@@ -750,16 +780,17 @@ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
         let script_path = staging_dir.join("apply_update.sh");
         let script = r#"#!/bin/sh
 set -e
+trap 'rm -rf -- "$SERIC_UPDATE_STAGE"' EXIT
 i=0
 while [ "$i" -lt 100 ]; do
     kill -0 "$SERIC_UPDATE_PID" 2>/dev/null || break
     sleep 0.2
     i=$((i + 1))
 done
+if kill -0 "$SERIC_UPDATE_PID" 2>/dev/null; then exit 1; fi
 cp -a "$SERIC_UPDATE_SRC/." "$SERIC_UPDATE_DST/"
 chmod +x "$SERIC_UPDATE_EXE" 2>/dev/null || true
 nohup "$SERIC_UPDATE_EXE" >/dev/null 2>&1 &
-rm -rf "$SERIC_UPDATE_STAGE"
 "#;
         std::fs::write(&script_path, script)
             .map_err(|e| format!("写入更新脚本失败: {e}"))?;

@@ -58,6 +58,7 @@ impl SandboxBackup {
     fn restore_session(mut self, app: &mut SericApp) {
         self.config.completed_tutorials = std::mem::take(&mut app.config.completed_tutorials);
         self.config.onboarding_seen = app.config.onboarding_seen;
+        self.config.terms_accepted = app.config.terms_accepted;
         if app.config.locale != self.config.locale {
             self.config.language = crate::config::i18n::select_locale(&self.config.locale);
         }

@@ -170,9 +170,12 @@ pub struct EditorConfig {
     pub pages: Vec<WorkspacePage>,
     #[serde(default)]
     pub keymap: KeymapConfig,
-    // 是否已完成首次进入教程迎新提示
+    // 是否已完成首次进入引导向导
     #[serde(default)]
     pub onboarding_seen: bool,
+    // 是否已阅读并同意《丝线 Seric 使用条款与开源许可协议》
+    #[serde(default)]
+    pub terms_accepted: bool,
     // 已通关的交互教程章节 ID 列表
     #[serde(default)]
     pub completed_tutorials: Vec<String>,
@@ -230,10 +233,11 @@ impl Default for EditorConfig {
             default_auto_key: true,
             atlas_padding: default_padding(),
             export_resolution: default_export_res(),
-            active_page: 1,
+            active_page: 0,
             pages: WorkspacePage::default_pages(),
             keymap: KeymapConfig::default(),
             onboarding_seen: false,
+            terms_accepted: false,
             completed_tutorials: Vec::new(),
             auto_backup_enabled: true,
             auto_backup_interval_mins: default_backup_interval(),

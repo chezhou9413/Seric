@@ -1,13 +1,11 @@
-// 详细偏好设置与自定义页面管理面板（左侧分类导航 + 右侧配置卡片）
+// 详细偏好设置面板（左侧分类导航 + 右侧配置卡片）
 
-use crate::app::{AppScreen, SericApp};
+use crate::app::SericApp;
 use crate::config::i18n;
-use crate::ui::icons::{self, Icon};
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::pages::keymap_ui;
 use crate::config::settings::{EditorConfig, ThemePreset};
 use crate::ui::theme;
-use crate::config::workspace::WorkspacePage;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +15,6 @@ pub enum PrefCategory {
     Keymap,
     Animation,
     Export,
-    Workspaces,
     Plugins,
 }
 
@@ -72,7 +69,6 @@ pub fn show_preferences_page(app: &mut SericApp, ui: &mut egui::Ui) {
                         (PrefCategory::Keymap, SvgIcon::Keyboard, lang.text("快捷键映射", "Keymap & Shortcuts")),
                         (PrefCategory::Animation, SvgIcon::Animate, lang.text("动画与时间轴", "Animation & Timeline")),
                         (PrefCategory::Export, SvgIcon::Export, lang.text("导出与管线", "Export & Pipeline")),
-                        (PrefCategory::Workspaces, SvgIcon::Layout, lang.text("工作区页面管理", "Workspace Pages")),
                         (PrefCategory::Plugins, SvgIcon::Plugin, lang.text("插件与扩展", "Plugins & Extensions")),
                     ];
                     let row_h = (34.0 * pal.button_scale).clamp(30.0, 44.0);
@@ -137,7 +133,6 @@ pub fn show_preferences_page(app: &mut SericApp, ui: &mut egui::Ui) {
                                     PrefCategory::Keymap => dirty |= keymap_ui::show_keymap_prefs(app, ui),
                                     PrefCategory::Animation => dirty |= show_animation_prefs(app, ui),
                                     PrefCategory::Export => dirty |= show_export_prefs(app, ui),
-                                    PrefCategory::Workspaces => dirty |= show_workspaces_prefs(app, ui),
                                     PrefCategory::Plugins => show_plugins_prefs(app, ui),
                                 }
                             },
@@ -307,12 +302,22 @@ fn show_general_prefs(app: &mut SericApp, ui: &mut egui::Ui) -> bool {
             }
         });
         ui.add_space(6.0);
-        if ui.button(lang.text("恢复全部默认设置", "Reset All Preferences")).clicked() {
-            app.config = EditorConfig::default();
-            app.config.language = i18n::reload_locale_packs(&app.config.locale);
-            app.switch_page(app.config.active_page);
-            dirty = true;
-        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(lang.text("重新打开首次启动向导与服务条款...", "Open First-Launch Setup & Terms...")).clicked() {
+                app.open_onboarding_wizard();
+            }
+            if ui.button(lang.text("恢复全部默认设置", "Reset All Preferences")).clicked() {
+                let keep_seen = app.config.onboarding_seen;
+                let keep_terms = app.config.terms_accepted;
+                app.config = EditorConfig::default();
+                app.config.onboarding_seen = keep_seen;
+                app.config.terms_accepted = keep_terms;
+                app.config.language = i18n::reload_locale_packs(&app.config.locale);
+                let mode = app.active_page().mode;
+                app.switch_editor_mode(mode);
+                dirty = true;
+            }
+        });
     });
 
     dirty |= crate::pages::updater_ui::show_update_prefs_section(app, ui);
@@ -630,165 +635,6 @@ fn show_export_prefs(app: &mut SericApp, ui: &mut egui::Ui) -> bool {
     dirty
 }
 
-fn show_workspaces_prefs(app: &mut SericApp, ui: &mut egui::Ui) -> bool {
-    let lang = app.config.language;
-    let pal = theme::palette();
-    let mut dirty = false;
-
-    let draw_list = |app: &mut SericApp, ui: &mut egui::Ui| -> bool {
-        let mut d = false;
-        egui::Frame::new()
-            .fill(pal.bg_subpanel)
-            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-            .corner_radius(CornerRadius::same(7))
-            .inner_margin(Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                    ui.strong(lang.text("工作区页面列表", "Workspace Pages"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button(lang.text("+ 新建", "+ New")).clicked() {
-                            let idx = app.config.pages.len();
-                            app.config.pages.push(WorkspacePage::next_custom(&app.config.pages));
-                            app.config.active_page = idx;
-                            d = true;
-                        }
-                        if ui.small_button(lang.text("恢复默认", "Reset to Defaults")).clicked() {
-                            app.config.pages = WorkspacePage::default_pages();
-                            app.config.active_page = 1;
-                            d = true;
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(6.0);
-
-                let mut swap_op: Option<(usize, usize)> = None;
-                let mut dup_idx: Option<usize> = None;
-                let mut del_idx: Option<usize> = None;
-                let count = app.config.pages.len();
-
-                for i in 0..count {
-                    let active = app.config.active_page == i;
-                    let name = app.config.pages[i].name.clone();
-                    let row_fill = if active { pal.accent_primary } else { pal.bg_panel };
-                    let row_fg = if active { Color32::WHITE } else { pal.text_primary };
-                    egui::Frame::new()
-                        .fill(row_fill)
-                        .stroke(Stroke::new(1.0_f32, if active { pal.accent_primary } else { pal.border_subtle }))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 6))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let name_w = (ui.available_width() - 122.0).max(80.0);
-                            ui.horizontal(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(name_w, 22.0),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .add(
-                                                egui::Label::new(egui::RichText::new(&name).color(row_fg))
-                                                    .truncate()
-                                                    .sense(egui::Sense::click()),
-                                            )
-                                            .clicked()
-                                        {
-                                            app.config.active_page = i;
-                                            d = true;
-                                        }
-                                    },
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.spacing_mut().item_spacing.x = 3.0;
-                                    if count > 1 && icons::flat_icon_button(ui, Icon::Trash, 12.0, row_fg, lang.text("删除页面", "Delete Page")).clicked() {
-                                        del_idx = Some(i);
-                                    }
-                                    if ui.small_button(lang.text("复制", "Dup")).clicked() {
-                                        dup_idx = Some(i);
-                                    }
-                                    if i + 1 < count && icons::flat_icon_button(ui, Icon::ArrowDown, 12.0, row_fg, lang.text("下移", "Down")).clicked() {
-                                        swap_op = Some((i, i + 1));
-                                    }
-                                    if i > 0 && icons::flat_icon_button(ui, Icon::ArrowUp, 12.0, row_fg, lang.text("上移", "Up")).clicked() {
-                                        swap_op = Some((i, i - 1));
-                                    }
-                                });
-                            });
-                        });
-                    ui.add_space(5.0);
-                }
-
-                if let Some((a, b)) = swap_op {
-                    app.move_workspace_page(a, b);
-                }
-                if let Some(i) = dup_idx {
-                    let mut cloned = app.config.pages[i].clone();
-                    cloned.name = format!("{} 副本", cloned.name);
-                    app.config.pages.push(cloned);
-                    app.config.active_page = app.config.pages.len() - 1;
-                    d = true;
-                }
-                if let Some(i) = del_idx
-                    && app.config.pages.len() > 1
-                {
-                    app.remove_workspace_page(i);
-                }
-            });
-        d
-    };
-
-    let draw_detail = |app: &mut SericApp, ui: &mut egui::Ui| -> bool {
-        let mut d = false;
-        egui::Frame::new()
-            .fill(pal.bg_subpanel)
-            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-            .corner_radius(CornerRadius::same(7))
-            .inner_margin(Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.strong(lang.text("编辑选中页面布局", "Edit Selected Page"));
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(6.0);
-                d |= crate::ui::shared_widgets::workspace_page_editor_ui(ui, app.active_page_mut(), lang);
-                ui.add_space(10.0);
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(lang.text("立即切换到此工作区", "Switch to This Workspace"))
-                                .color(Color32::WHITE),
-                        )
-                        .fill(pal.accent_primary)
-                        .corner_radius(CornerRadius::same(5)),
-                    )
-                    .clicked()
-                {
-                    let idx = app.config.active_page;
-                    app.switch_page(idx);
-                    app.panels.screen = AppScreen::Editor;
-                    app.panels.show_preferences_window = false;
-                }
-            });
-        d
-    };
-
-    if ui.available_width() >= 600.0 {
-        ui.columns(2, |cols| {
-            dirty |= draw_list(app, &mut cols[0]);
-            dirty |= draw_detail(app, &mut cols[1]);
-        });
-    } else {
-        dirty |= draw_list(app, ui);
-        ui.add_space(10.0);
-        dirty |= draw_detail(app, ui);
-    }
-
-    dirty
-}
-
 fn show_plugins_prefs(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
 
@@ -802,8 +648,8 @@ fn show_plugins_prefs(app: &mut SericApp, ui: &mut egui::Ui) {
         })).expect("CLI 配置只包含字符串");
 
         ui.label(lang.text(
-            "丝线内置标准 stdio MCP 服务（seric mcp）与结构化 CLI，支持 Antigravity / Claude Code / Codex / Cursor 等 AI 直接创建编辑骨骼、打关键帧、导入导出 Spine/DragonBones/PSD、打包图集、编译 .srb 与渲染单帧 PNG 视觉验收。",
-            "Seric ships a built-in stdio MCP server (`seric mcp`) and CLI so AI agents can inspect/edit rigs, keyframe animations, convert Spine/DragonBones/PSD, pack atlases, compile .srb, and render PNG frames.",
+            "丝线内置标准 stdio MCP 服务（seric mcp）与结构化 CLI，支持各类 AI 编程助手直接创建编辑骨骼、打关键帧、导入导出常见骨骼与 PSD 格式、打包图集、编译 .srb 与渲染单帧 PNG 视觉验收。",
+            "Seric ships a built-in stdio MCP server (`seric mcp`) and CLI so AI agents can inspect/edit rigs, keyframe animations, convert standard 2D skeleton/PSD formats, pack atlases, compile .srb, and render PNG frames.",
         ));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 5.0);
@@ -824,8 +670,8 @@ fn show_plugins_prefs(app: &mut SericApp, ui: &mut egui::Ui) {
                 .interactive(false),
         );
         ui.small(lang.text(
-            "CLI 示例: seric inspect <工程> | seric render-frame <工程> out.png 0 0.5 | seric import-spine <in.skel> <out.sericproj>",
-            "CLI examples: seric inspect <proj> | seric render-frame <proj> out.png 0 0.5 | seric import-spine <in.skel> <out.sericproj>",
+            "CLI 示例: seric inspect <工程> | seric render-frame <工程> out.png 0 0.5 | seric compile <工程> <out.srb>",
+            "CLI examples: seric inspect <proj> | seric render-frame <proj> out.png 0 0.5 | seric compile <proj> <out.srb>",
         ));
     });
 

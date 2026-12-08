@@ -265,6 +265,7 @@ pub(crate) fn decode_body(bytes: &[u8]) -> Result<SkeletonData, String> {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks,
+        auto_mesh_settings: Default::default(),
         update_order,
         topology_revision: 0,
     })

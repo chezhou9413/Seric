@@ -2,13 +2,85 @@
 
 use crate::math::{Affine2D, Vec2, cross2};
 use crate::mesh_ops::region_to_mesh;
-use crate::mesh_pen::{ContourUvSource, build_mesh_from_contour};
+use crate::mesh_pen::{ContourUvSource, build_mesh_from_contour_with_margins};
 use crate::model::{MeshAttachment, RegionAttachment};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
 const MAX_TRACE_GRID: usize = 192;
 
-// 依据贴图 Alpha 通道执行轮廓描边、圆形扩补、多边形简化与内部 Delaunay 三角化
+// 自动轮廓构网详细参数（支持独立控制内部点密度、外边缘扩补距离、内边缘安全距离、轮廓点距与透明阈值）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoMeshSettings {
+    // 内部点密度（0.0 = 仅外轮廓无内部布点，0.1..=3.0 越大内部三角越密）
+    pub interior_density: f32,
+    // 外边缘扩补距离（像素：沿 Alpha 轮廓向外扩张的安全边距，0 表示紧贴不透明像素）
+    pub outer_margin_px: f32,
+    // 内边缘安全距离（像素：内部布点距外轮廓边缘保留的最小距离）
+    pub inner_margin_px: f32,
+    // 外轮廓点距（像素：控制轮廓简化精度与边缘细分最大步长）
+    pub contour_spacing_px: f32,
+    // Alpha 不透明判定阈值（1..=250）
+    pub alpha_threshold: u8,
+}
+
+impl Default for AutoMeshSettings {
+    fn default() -> Self {
+        Self::standard()
+    }
+}
+
+impl AutoMeshSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn low_poly() -> Self {
+        Self {
+            interior_density: 0.35,
+            outer_margin_px: 4.0,
+            inner_margin_px: 14.0,
+            contour_spacing_px: 34.0,
+            alpha_threshold: 12,
+        }
+    }
+
+    pub fn standard() -> Self {
+        Self {
+            interior_density: 1.0,
+            outer_margin_px: 4.0,
+            inner_margin_px: 8.0,
+            contour_spacing_px: 20.0,
+            alpha_threshold: 8,
+        }
+    }
+
+    pub fn detailed() -> Self {
+        Self {
+            interior_density: 1.8,
+            outer_margin_px: 3.0,
+            inner_margin_px: 5.0,
+            contour_spacing_px: 11.0,
+            alpha_threshold: 8,
+        }
+    }
+
+    // 兼容旧列×行入口：由行列规模映射出等价自动构网参数
+    pub fn from_grid_dims(cols: usize, rows: usize, alpha_threshold: u8) -> Self {
+        let density_n = ((cols.clamp(2, 24) + rows.clamp(2, 24)) as f32 * 0.5).clamp(2.0, 24.0);
+        let interior_density = ((density_n - 1.5) / 4.2).clamp(0.35, 3.0);
+        let contour_spacing_px = (110.0 / density_n).clamp(8.0, 48.0);
+        Self {
+            interior_density,
+            outer_margin_px: 4.0,
+            inner_margin_px: (contour_spacing_px * 0.42).clamp(4.0, 18.0),
+            contour_spacing_px,
+            alpha_threshold: alpha_threshold.max(1),
+        }
+    }
+}
+
+// 依据贴图 Alpha 通道执行轮廓描边、圆形扩补、多边形简化与内部 Delaunay 三角化（旧行列入口）
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trace_region_to_mesh(
     region: &RegionAttachment,
@@ -19,18 +91,42 @@ pub(crate) fn trace_region_to_mesh(
     rows: usize,
     alpha_threshold: u8,
 ) -> MeshAttachment {
+    trace_region_to_mesh_with_settings(
+        region,
+        img_w,
+        img_h,
+        rgba,
+        AutoMeshSettings::from_grid_dims(cols, rows, alpha_threshold),
+    )
+}
+
+// 按详细自动网格参数生成贴合贴图 Alpha 轮廓的约束 Delaunay 网格
+pub(crate) fn trace_region_to_mesh_with_settings(
+    region: &RegionAttachment,
+    img_w: u32,
+    img_h: u32,
+    rgba: &[u8],
+    settings: AutoMeshSettings,
+) -> MeshAttachment {
+    let fallback_n = (2.0 + settings.interior_density.clamp(0.0, 3.0) * 3.0).round() as usize;
     if img_w == 0 || img_h == 0 || rgba.len() < (img_w as usize * img_h as usize * 4) {
-        return region_to_mesh(region, cols, rows);
+        return region_to_mesh(region, fallback_n, fallback_n);
     }
-    let cols = cols.clamp(2, 24);
-    let rows = rows.clamp(2, 24);
+    let alpha_threshold = settings.alpha_threshold.max(1);
     let Some(mask) = build_alpha_mask(region.uv, img_w, img_h, rgba, alpha_threshold) else {
-        return region_to_mesh(region, cols, rows);
+        return region_to_mesh(region, fallback_n, fallback_n);
     };
 
-    // 按有效像素跨度计算圆形扩补半径，融合细微透明缝隙并留出抗锯齿安全边
-    let opaque_span = ((mask.max_gx - mask.min_gx + 1).max(mask.max_gy - mask.min_gy + 1)) as f32;
-    let pad_cells = (opaque_span * 0.032).round().clamp(2.0, 7.0) as i32;
+    // 将外边缘像素距离换算为掩码格数，执行圆形扩补（0 像素则紧贴原轮廓不扩补）
+    let cell_px = (region.width / mask.gw as f32)
+        .max(region.height / mask.gh as f32)
+        .max(0.25);
+    let outer_px = settings.outer_margin_px.clamp(0.0, 32.0);
+    let pad_cells = if outer_px <= 0.1 {
+        0
+    } else {
+        (outer_px / cell_px).round().clamp(1.0, 22.0) as i32
+    };
     let margin = (pad_cells + 2) as usize;
     let fw = mask.gw + 2 * margin;
     let fh = mask.gh + 2 * margin;
@@ -39,17 +135,18 @@ pub(crate) fn trace_region_to_mesh(
     let filled = fill_interior_holes(&dilated, fw, fh);
     let loops = extract_marching_squares_loops(&filled, fw, fh);
     if loops.is_empty() {
-        return region_to_mesh(region, cols, rows);
+        return region_to_mesh(region, fallback_n, fallback_n);
     }
 
     let att_mat = Affine2D::from_trs(region.x, region.y, region.rotation, 1.0, 1.0);
     let half_w = region.width * 0.5;
     let half_h = region.height * 0.5;
-    let density_n = ((cols + rows) as f32 * 0.5).clamp(2.0, 24.0);
     let total_span_w = ((mask.max_gx - mask.min_gx + 1) as f32 / mask.gw as f32) * region.width;
     let total_span_h = ((mask.max_gy - mask.min_gy + 1) as f32 / mask.gh as f32) * region.height;
     let total_span = total_span_w.max(total_span_h).max(4.0);
-    let base_density = ((density_n - 1.5) / 4.2).clamp(0.35, 3.0);
+    let base_density = settings.interior_density.clamp(0.0, 3.0);
+    let spacing_px = settings.contour_spacing_px.clamp(4.0, 96.0);
+    let inner_margin = settings.inner_margin_px.clamp(0.0, 64.0);
 
     let mut merged = MeshAttachment {
         name: region.name.clone(),
@@ -89,28 +186,38 @@ pub(crate) fn trace_region_to_mesh(
 
         let (min_x, min_y, max_x, max_y) = bounds_of(&ccw);
         let loop_span = (max_x - min_x).max(max_y - min_y).max(2.0);
-        let eps = (total_span / (density_n * 7.5))
-            .clamp(1.2, (loop_span * 0.05).max(1.4));
+        let eps = (spacing_px * 0.13).clamp(0.75, (loop_span * 0.08).max(1.2));
         let simplified = simplify_closed_rdp(&ccw, eps);
-        let simplified = cleanup_ring(&simplified, (eps * 0.55).max(0.8));
+        let simplified = cleanup_ring(&simplified, (spacing_px * 0.22).max(0.8));
         if simplified.len() < 3 {
             continue;
         }
 
-        // 简化后沿顶点外法线做轻微扩补，补偿折线弦高避免裁切弧形边缘
-        let outset = outset_ring_safe(&simplified, eps * 0.65, half_w, half_h);
+        // 外扩距离大于 0 时再补偿折线弦高，避免弧形边缘被裁切；外扩为 0 时保持紧贴
+        let chord_outset = if outer_px > 0.1 {
+            (eps * 0.65).min(outer_px * 0.5 + 1.5)
+        } else {
+            0.0
+        };
+        let outset = if chord_outset > 0.05 {
+            outset_ring_safe(&simplified, chord_outset, half_w, half_h)
+        } else {
+            simplified
+        };
         let contour_world: Vec<Vec2> = outset.iter().map(|&p| att_mat.transform_point(p)).collect();
         let rel_scale = (loop_span / total_span).clamp(0.15, 1.0);
-        let island_density = if loop_span < total_span * 0.12 {
+        let island_density = if base_density <= 0.01 || loop_span < total_span * 0.12 {
             0.0
         } else {
             base_density * rel_scale
         };
 
-        let built = build_mesh_from_contour(
+        let built = build_mesh_from_contour_with_margins(
             &contour_world,
             &[],
             island_density,
+            Some(inner_margin),
+            Some(spacing_px),
             ContourUvSource::Region(region),
             region.name.clone(),
             region.color,
@@ -120,10 +227,12 @@ pub(crate) fn trace_region_to_mesh(
             // 极端窄缝退化时退回该连通块的凸包轮廓，保证绝不丢像素且无方块锯齿
             let hull = convex_hull_ccw(&ccw);
             let hull_world: Vec<Vec2> = hull.iter().map(|&p| att_mat.transform_point(p)).collect();
-            build_mesh_from_contour(
+            build_mesh_from_contour_with_margins(
                 &hull_world,
                 &[],
                 island_density * 0.5,
+                Some(inner_margin),
+                Some(spacing_px),
                 ContourUvSource::Region(region),
                 region.name.clone(),
                 region.color,
@@ -140,7 +249,7 @@ pub(crate) fn trace_region_to_mesh(
     }
 
     if merged.indices.len() < 3 {
-        return region_to_mesh(region, cols, rows);
+        return region_to_mesh(region, fallback_n, fallback_n);
     }
     merged
 }
@@ -740,5 +849,120 @@ mod tests {
         assert!(point_covered_by_mesh(&mesh, to_world(92.0, 64.0)));
         assert!(!point_covered_by_mesh(&mesh, to_world(64.0, 64.0)));
         assert!(mesh.uvs.iter().all(|uv| uv.x >= 0.0999 && uv.x <= 0.9001 && uv.y >= 0.1999 && uv.y <= 0.8001));
+    }
+
+    #[test]
+    fn auto_mesh_settings_control_density_outer_inner_and_contour_spacing() {
+        let reg = RegionAttachment {
+            name: "disc".to_string(),
+            x: 0.0,
+            y: 0.0,
+            rotation: 0.0,
+            width: 160.0,
+            height: 160.0,
+            color: Color::WHITE,
+            texture_id: 0,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            sequence: None,
+        };
+        let mut rgba = vec![0u8; 160 * 160 * 4];
+        for y in 0..160 {
+            for x in 0..160 {
+                let d = (x as f32 - 80.0).hypot(y as f32 - 80.0);
+                if d <= 52.0 {
+                    rgba[(y * 160 + x) * 4 + 3] = 255;
+                }
+            }
+        }
+
+        let no_inner = trace_region_to_mesh_with_settings(
+            &reg,
+            160,
+            160,
+            &rgba,
+            AutoMeshSettings {
+                interior_density: 0.0,
+                outer_margin_px: 2.0,
+                inner_margin_px: 8.0,
+                contour_spacing_px: 22.0,
+                alpha_threshold: 8,
+            },
+        );
+        let dense_inner = trace_region_to_mesh_with_settings(
+            &reg,
+            160,
+            160,
+            &rgba,
+            AutoMeshSettings {
+                interior_density: 1.6,
+                outer_margin_px: 2.0,
+                inner_margin_px: 8.0,
+                contour_spacing_px: 22.0,
+                alpha_threshold: 8,
+            },
+        );
+        assert!(dense_inner.vertices.len() > no_inner.vertices.len());
+
+        let tight_outer = trace_region_to_mesh_with_settings(
+            &reg,
+            160,
+            160,
+            &rgba,
+            AutoMeshSettings {
+                interior_density: 0.0,
+                outer_margin_px: 0.0,
+                inner_margin_px: 8.0,
+                contour_spacing_px: 18.0,
+                alpha_threshold: 8,
+            },
+        );
+        let wide_outer = trace_region_to_mesh_with_settings(
+            &reg,
+            160,
+            160,
+            &rgba,
+            AutoMeshSettings {
+                interior_density: 0.0,
+                outer_margin_px: 12.0,
+                inner_margin_px: 8.0,
+                contour_spacing_px: 18.0,
+                alpha_threshold: 8,
+            },
+        );
+        let max_r = |m: &MeshAttachment| {
+            m.vertices
+                .iter()
+                .map(|v| v.x.hypot(v.y))
+                .fold(0.0_f32, f32::max)
+        };
+        assert!(max_r(&wide_outer) > max_r(&tight_outer) + 6.0);
+
+        let large_inner_margin = trace_region_to_mesh_with_settings(
+            &reg,
+            160,
+            160,
+            &rgba,
+            AutoMeshSettings {
+                interior_density: 1.4,
+                outer_margin_px: 2.0,
+                inner_margin_px: 28.0,
+                contour_spacing_px: 18.0,
+                alpha_threshold: 8,
+            },
+        );
+        let small_inner_margin = trace_region_to_mesh_with_settings(
+            &reg,
+            160,
+            160,
+            &rgba,
+            AutoMeshSettings {
+                interior_density: 1.4,
+                outer_margin_px: 2.0,
+                inner_margin_px: 4.0,
+                contour_spacing_px: 18.0,
+                alpha_threshold: 8,
+            },
+        );
+        assert!(small_inner_margin.vertices.len() > large_inner_margin.vertices.len());
     }
 }

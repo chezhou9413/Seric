@@ -199,7 +199,7 @@ fn show_animate_image_ffd_hud(
                         svg_icons::svg_inline(ui, SvgIcon::MeshGrid, 13.5, accent);
                         ui.label(egui::RichText::new(&slot_name).size(11.5).strong().color(pal.text_primary));
                         ui.separator();
-                        if svg_icons::svg_chip_btn(
+                        let lat_resp = svg_icons::svg_chip_btn(
                             ui,
                             SvgIcon::Layout,
                             Color32::from_rgb(132, 198, 255),
@@ -207,12 +207,12 @@ fn show_animate_image_ffd_hud(
                             true,
                             Color32::from_rgb(56, 122, 206),
                             lang.text("进入控制点晶格拉伸变形，直接为当前时间轴录制 FFD 关键帧", "Stretch/warp with lattice cage and record FFD keyframes"),
-                        )
-                        .clicked()
-                        {
+                        );
+                        app.record_tutorial_target("btn_hud_ffd_lattice", lat_resp.rect);
+                        if lat_resp.clicked() {
                             app.enter_animate_deform(MeshEditTool::LatticeDeform);
                         }
-                        if svg_icons::svg_chip_btn(
+                        let pins_resp = svg_icons::svg_chip_btn(
                             ui,
                             SvgIcon::Crosshair,
                             Color32::from_rgb(248, 136, 178),
@@ -220,12 +220,12 @@ fn show_animate_image_ffd_hud(
                             false,
                             Color32::from_rgb(186, 66, 116),
                             lang.text("在网格上放置自由操控钉，锚定局部并拖拽弯曲拉伸录制 FFD 动画", "Place freeform puppet pins and record FFD animation"),
-                        )
-                        .clicked()
-                        {
+                        );
+                        app.record_tutorial_target("btn_hud_ffd_pins", pins_resp.rect);
+                        if pins_resp.clicked() {
                             app.enter_animate_deform(MeshEditTool::ControlPoints);
                         }
-                        if svg_icons::svg_chip_btn(
+                        let vtx_resp = svg_icons::svg_chip_btn(
                             ui,
                             SvgIcon::MeshVertex,
                             Color32::from_rgb(92, 232, 206),
@@ -233,13 +233,13 @@ fn show_animate_image_ffd_hud(
                             false,
                             Color32::from_rgb(36, 156, 138),
                             lang.text("进入顶点拖拽与软选拉伸，直接录制 FFD 关键帧", "Edit/soft-stretch vertices as FFD keyframes"),
-                        )
-                        .clicked()
-                        {
+                        );
+                        app.record_tutorial_target("btn_hud_ffd_vertex", vtx_resp.rect);
+                        if vtx_resp.clicked() {
                             app.enter_animate_deform(MeshEditTool::MoveVertex);
                         }
-                        if is_mesh
-                            && svg_icons::svg_chip_btn(
+                        if is_mesh {
+                            let kd_resp = svg_icons::svg_chip_btn(
                                 ui,
                                 SvgIcon::KeyAdd,
                                 pal.accent_warm,
@@ -247,10 +247,11 @@ fn show_animate_image_ffd_hud(
                                 false,
                                 pal.accent_warm,
                                 lang.text("在当前播放时间写入网格 FFD 变形关键帧", "Record FFD deform keyframe at playhead"),
-                            )
-                            .clicked()
-                        {
-                            app.key_current_mesh_deform(slot_idx);
+                            );
+                            app.record_tutorial_target("btn_hud_key_deform", kd_resp.rect);
+                            if kd_resp.clicked() {
+                                app.key_current_mesh_deform(slot_idx);
+                            }
                         }
                     });
     });
@@ -378,7 +379,7 @@ fn show_animate_deform_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect:
                 );
 
                 if slot_is_mesh && let Some(si) = slot_idx {
-                    if svg_icons::svg_chip_btn(
+                    let kd_resp = svg_icons::svg_chip_btn(
                         ui,
                         SvgIcon::KeyAdd,
                         theme::palette().accent_warm,
@@ -389,9 +390,9 @@ fn show_animate_deform_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect:
                             "在当前播放时间写入网格 FFD 关键帧（可用于打零变形起止锚帧）",
                             "Insert FFD deform keyframe at current time",
                         ),
-                    )
-                    .clicked()
-                    {
+                    );
+                    app.record_tutorial_target("btn_hud_key_deform", kd_resp.rect);
+                    if kd_resp.clicked() {
                         app.key_current_mesh_deform(si);
                     }
                     if svg_icons::svg_chip_btn(
@@ -519,6 +520,16 @@ fn show_mesh_edit_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect
                                             app.mesh.pen_trace_density = d;
                                         }
                                     }
+                                    ui.add(
+                                        egui::DragValue::new(&mut app.mesh.pen_trace_density)
+                                            .range(0.0..=3.0)
+                                            .speed(0.05)
+                                            .fixed_decimals(1),
+                                    )
+                                    .on_hover_text(lang.text(
+                                        "拖动或输入内点密度，实时预览生成的三角网",
+                                        "Adjust interior point density with live mesh preview",
+                                    ));
                                     if let Some(si) = slot_idx
                                         && app.mesh.pen_trace_contour.len() >= 3
                                         && svg_icons::svg_chip_btn(
@@ -988,7 +999,7 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                             let bname = app.document.skeleton.bones.get(pb).map(|b| b.name.clone()).unwrap_or_else(|| "-".to_string());
                             ui.colored_label(theme::bone_weight_color(pb), "●");
                             let mut pick_bone: Option<usize> = None;
-                            egui::ComboBox::from_id_salt("hud_weight_bone")
+                            let bone_cb = egui::ComboBox::from_id_salt("hud_weight_bone")
                                 .width(92.0)
                                 .selected_text(bname)
                                 .show_ui(ui, |ui| {
@@ -998,6 +1009,7 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                         }
                                     }
                                 });
+                            app.record_tutorial_target("hud_weight_bone", bone_cb.response.rect);
                             if let Some(bi) = pick_bone {
                                 if app.selection.selected_bones.len() >= 2
                                     && app.selection.selected_bones.contains(&bi)
@@ -1086,17 +1098,14 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                     ui,
                                     SvgIcon::MeshAutoFit,
                                     theme::palette().accent_warm,
-                                    lang.text("转为网格", "To Mesh"),
-                                    false,
+                                    lang.text("自动网格...", "Auto Mesh..."),
+                                    app.view.auto_mesh.is_some(),
                                     theme::palette().accent_warm,
-                                    lang.text("自动适应贴图 Alpha 轮廓生成紧凑网格", "Auto-Fit Mesh to Alpha Contour"),
+                                    lang.text("打开自动网格设置面板（实时预览并记住工程参数）", "Open Auto Mesh settings panel"),
                                 )
                                 .clicked()
                                 {
-                                    app.convert_selected_slot_to_traced_mesh(
-                                        app.mesh.mesh_subdiv_cols,
-                                        app.mesh.mesh_subdiv_rows,
-                                    );
+                                    app.open_auto_mesh_dialog();
                                 }
                                 return;
                             }

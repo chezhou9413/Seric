@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "seric-cli"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3067,7 +3067,7 @@ dependencies = [
 
 [[package]]
 name = "seric-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "miniz_oxide 0.9.1",
  "serde",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "seric-editor"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "cpal",
  "eframe",
@@ -3090,12 +3090,13 @@ dependencies = [
  "seric-core",
  "seric-pipeline",
  "seric-plugin-api",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "seric-ffi"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3104,7 +3105,7 @@ dependencies = [
 
 [[package]]
 name = "seric-pipeline"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "image",
  "psd",
@@ -3116,7 +3117,7 @@ dependencies = [
 
 [[package]]
 name = "seric-plugin-api"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3124,7 +3125,7 @@ dependencies = [
 
 [[package]]
 name = "seric-plugin-sample"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "seric-core",
  "seric-plugin-api",

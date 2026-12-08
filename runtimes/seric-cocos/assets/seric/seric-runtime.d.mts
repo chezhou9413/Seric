@@ -65,6 +65,9 @@ export interface SericPose {
   events(): string[];
   frame(): SericFrame;
   commandDarkColor(index: number): Float32Array;
+  setSlotMaterial(slot: SericId, materialId?: number): boolean;
+  clearSlotMaterials(): void;
+  commandMaterial(index: number): number;
   getPointWorld(slot: number): { x: number; y: number; rotationDeg: number } | null;
   hitTestBoundingBox(slot: number, x: number, y: number): boolean;
   dispose(): void;

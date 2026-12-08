@@ -10,14 +10,54 @@ use eframe::egui;
 
 impl SericApp {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.capturing_shortcut.is_some() || ctx.wants_keyboard_input()
+        // 打开自动口型窗口时允许按空格随时启停试听语音（文本框输入期间除外）
+        if self.panels.show_lipsync_window {
+            let text_editing = ctx.output(|o| o.ime.is_some());
+            if !text_editing && !ctx.memory(|m| m.any_popup_open()) {
+                let triggered = self.config.keymap.collect_triggered(ctx, true);
+                if triggered.contains(&ShortcutAction::PlayPause) {
+                    ctx.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                    self.toggle_preview_play_lipsync();
+                }
+            }
+            return;
+        }
+        if self.capturing_shortcut.is_some()
             || self.tutorial.show_hub || self.tutorial.show_onboarding_modal
             || self.panels.show_export_window || self.panels.show_texture_tool_window
-            || self.panels.show_projects_window || self.panels.show_page_editor
-            || self.document.curve_editor.context_menu.is_some() || ctx.memory(|m| m.any_popup_open()) {
+            || self.panels.show_projects_window
+            || self.view.path_draw.is_some()
+            || self.view.bone_extrude.is_some() || self.view.bone_subdivide.is_some()
+            || self.view.mesh_subdivide.is_some() || self.view.auto_mesh.is_some()
+            || self.view.viewport_context_menu.is_some()
+            || self.document.curve_editor.context_menu.is_some()
+            || ctx.memory(|m| m.any_popup_open())
+        {
             return;
         }
         let in_editor = self.panels.screen == AppScreen::Editor;
+        // 非文本框控件（如菜单按钮、工具栏按钮、勾选框或系统文件弹窗返还焦点）残留焦点时，不阻断撤销/重做热键
+        if ctx.wants_keyboard_input() {
+            let editing_text = ctx.output(|o| o.ime.is_some());
+            if !editing_text && in_editor && self.view.modal_transform.is_none() {
+                let triggered = self.config.keymap.collect_triggered(ctx, true);
+                for action in triggered {
+                    if matches!(action, ShortcutAction::Undo | ShortcutAction::Redo) {
+                        ctx.memory_mut(|m| {
+                            if let Some(id) = m.focused() {
+                                m.surrender_focus(id);
+                            }
+                        });
+                        self.execute_shortcut(action, ctx);
+                    }
+                }
+            }
+            return;
+        }
         if in_editor {
             // 活跃模态变换期间拦截全部热键：X/Y 锁轴、G/R/S 切换模式、Enter/Space 确认、Esc 取消
             if self.view.modal_transform.is_some() {
@@ -269,7 +309,28 @@ impl SericApp {
                 }
             }
             ShortcutAction::ToggleWeightPaint => self.toggle_weight_paint_mode(),
-            ShortcutAction::SubdivideMesh => self.subdivide_selected_mesh(),
+            ShortcutAction::SubdivideMesh => {
+                if self.work_mode() == WorkMode::MeshEdit || self.is_slot_focused_in_setup() {
+                    self.begin_mesh_subdivide(false);
+                } else if self.view.mode == EditorMode::Setup {
+                    self.begin_bone_subdivide();
+                } else {
+                    self.begin_mesh_subdivide(false);
+                }
+            }
+            ShortcutAction::AutoFitMesh => {
+                // 快捷键直接按当前工程上次保存的自动网格参数立即细分，不弹设置窗
+                self.autofit_selected_mesh();
+            }
+            ShortcutAction::Unsubdivide => {
+                if self.work_mode() == WorkMode::MeshEdit || self.is_slot_focused_in_setup() {
+                    self.unsubdivide_selected_mesh();
+                } else if self.view.mode == EditorMode::Setup {
+                    self.dissolve_selected_bones();
+                } else {
+                    self.unsubdivide_selected_mesh();
+                }
+            }
             ShortcutAction::BrushSizeDown => {
                 if (self.work_mode() == WorkMode::MeshEdit || self.is_animate_deform_active())
                     && self.mesh.soft_select
@@ -308,6 +369,38 @@ impl SericApp {
                 let v = !self.active_page().show_bones;
                 self.active_page_mut().show_bones = v;
                 self.save_config();
+            }
+            ShortcutAction::ToggleBoneCompensation => {
+                self.view.compensate_bones = !self.view.compensate_bones;
+                self.status_message = if self.view.compensate_bones {
+                    lang.text(
+                        "已开启「骨骼补偿」：移动/旋转父骨时子骨骼原地不动",
+                        "Bone Compensation ON: child bones stay fixed in world space",
+                    )
+                    .to_string()
+                } else {
+                    lang.text(
+                        "已关闭「骨骼补偿」：子骨骼随父骨联动",
+                        "Bone Compensation OFF: child bones follow parent",
+                    )
+                    .to_string()
+                };
+            }
+            ShortcutAction::ToggleImageCompensation => {
+                self.view.compensate_images = !self.view.compensate_images;
+                self.status_message = if self.view.compensate_images {
+                    lang.text(
+                        "已开启「调骨不带图」：物体模式调整骨骼时图像原地不动",
+                        "Image Compensation ON: bones move independently of images",
+                    )
+                    .to_string()
+                } else {
+                    lang.text(
+                        "已关闭「调骨不带图」：物体模式调整骨骼时图像随骨移动",
+                        "Image Compensation OFF: images move with bones",
+                    )
+                    .to_string()
+                };
             }
             ShortcutAction::ToggleGrid => {
                 let v = !self.active_page().show_grid;
@@ -385,13 +478,29 @@ impl SericApp {
             ShortcutAction::Undo => self.undo(),
             ShortcutAction::Redo => self.redo(),
             ShortcutAction::CopyPose => {
-                if let Some(&pose) = self.document.instance.local_poses.get(self.selection.selected_bone) {
+                if self.view.mode == EditorMode::Setup {
+                    if self.is_slot_focused_in_setup() {
+                        self.copy_selected_slots();
+                    } else {
+                        self.copy_selected_bones();
+                    }
+                } else if let Some(&pose) = self.document.instance.local_poses.get(self.selection.selected_bone) {
                     self.document.copied_pose = Some(pose);
                     self.status_message = lang.text("已复制当前骨骼姿态", "Copied bone pose").to_string();
                 }
             }
             ShortcutAction::PastePose => {
-                if let Some(pose) = self.document.copied_pose {
+                if self.view.mode == EditorMode::Setup {
+                    if self.is_slot_focused_in_setup() && !self.document.slot_clipboard.slots.is_empty() {
+                        self.paste_copied_slots();
+                    } else if !self.document.bone_clipboard.nodes.is_empty() {
+                        self.paste_copied_bones();
+                    } else if !self.document.slot_clipboard.slots.is_empty() {
+                        self.paste_copied_slots();
+                    } else {
+                        self.paste_copied_bones();
+                    }
+                } else if let Some(pose) = self.document.copied_pose {
                     self.push_history_snapshot();
                     self.apply_edited_pose(self.selection.selected_bone, pose);
                     self.status_message = lang.text("已粘贴骨骼姿态", "Pasted bone pose").to_string();
@@ -399,6 +508,23 @@ impl SericApp {
             }
             ShortcutAction::ResetBonePose => self.reset_selected_bones_pose(),
             ShortcutAction::AddChildBone => self.add_child_bone(),
+            ShortcutAction::ExtrudeBone => {
+                self.begin_bone_extrude();
+            }
+            ShortcutAction::DuplicateSelected => {
+                if self.view.mode == EditorMode::Setup {
+                    if self.is_slot_focused_in_setup() {
+                        if self.duplicate_selected_slots_in_place() > 0 {
+                            modal_transform::begin_modal_transform(self, TransformTool::Move, ctx);
+                        }
+                    } else if self.duplicate_selected_bones_in_place() > 0 {
+                        modal_transform::begin_modal_transform(self, TransformTool::Move, ctx);
+                    }
+                }
+            }
+            ShortcutAction::CreateBoneFromSlot => {
+                self.create_bones_for_selected_slots();
+            }
             ShortcutAction::DeleteBone => {
                 if self.is_animate_deform_active() {
                     if self.mesh.mesh_tool == MeshEditTool::ControlPoints {
@@ -417,7 +543,11 @@ impl SericApp {
                     {
                         return;
                     }
-                    self.delete_selected_bone();
+                    if self.view.mode == EditorMode::Setup && self.is_slot_focused_in_setup() {
+                        self.delete_selected_slots();
+                    } else {
+                        self.delete_selected_bone();
+                    }
                 }
             }
             ShortcutAction::SelectAllBones => self.select_all_visible_bones(),

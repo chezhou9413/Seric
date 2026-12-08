@@ -29,7 +29,7 @@
         {
           "id": "panel",
           "title": "打开物理参数",
-          "instruction": "按 {OpenPhysicsPanel}，或在右侧骨骼属性点「物理参数」。固定端 seg_1 由动画带动，先只给 seg_2 添加弹簧。",
+          "instruction": "按 {OpenPhysicsPanel}，或点右侧属性栏最左缘竖排图标里的「物理」页签。固定端 seg_1 由动画带动，先只给 seg_2 添加弹簧。",
           "hint": "影响范围由约束卡片的「受影响骨骼」决定。子骨继承父骨的运动，只有单独添加约束的骨骼才有自己的弹簧。",
           "highlight_target": "prop_tab_physics",
           "goal": {
@@ -40,8 +40,8 @@
         {
           "id": "middle",
           "title": "给中段添加一条约束",
-          "instruction": "确认页首显示 seg_2，点「添加单骨物理」。卡片的「受影响骨骼」应为 seg_2。",
-          "hint": "选择「仅当前骨骼」可以只看这一节。后面每个滑杆都能单独改，预设和整链生成都是可选工具。",
+          "instruction": "确认已选中 seg_2，点右侧大纲底部的「+ 新建... → 物理约束（单骨）」。添加后在右侧「物理」页签可见受影响骨骼为 seg_2。",
+          "hint": "在右侧「物理」页签顶部选「仅选中部件」可只看这一节，选「显示全部」能同时看多节。后面每个滑杆都能单独改，预设和整链生成都是可选工具。",
           "highlight_target": "single_physics",
           "goal": {
             "type": "physics_on_bone",
@@ -65,9 +65,9 @@
         {
           "id": "tip",
           "title": "给自由端单独加弹簧",
-          "instruction": "在大纲选 seg_3，打开「物理参数」，再点「添加单骨物理」。现在中段和末端各有一条约束。",
-          "hint": "若当前卡片仍是 seg_2，先看页首骨名。不要使用同步全部参数，后面要保留两节之间的差别。",
-          "highlight_target": "properties_rail",
+          "instruction": "先在大纲选中 seg_3，再点大纲底部的「+ 新建... → 物理约束（单骨）」。现在中段和末端各有一条约束。",
+          "hint": "不要使用同步全部参数，后面要保留两节之间的软硬差别。",
+          "highlight_target": "single_physics",
           "goal": {
             "type": "physics_on_bone",
             "bone": "seg_3"
@@ -90,7 +90,7 @@
         {
           "id": "damping",
           "title": "调末端停下来的速度",
-          "instruction": "将 seg_3 的「阻尼」设为 0.45～0.55。按播放观察末端回摆，再逐渐加高比较。",
+          "instruction": "在右侧 seg_3 物理卡片里，把「阻尼」滑杆调到 0.45～0.55（也可点数字直输 0.5）。想看回摆效果可点底部时间轴左侧播放按钮或按 {PlayPause}。",
           "hint": "低阻尼会多摆几下，高阻尼更快消掉振荡。回弹强度决定回正速度，阻尼决定摆动多久消失。",
           "highlight_target": "properties_rail",
           "goal": {
@@ -146,7 +146,7 @@
         {
           "id": "gravity",
           "title": "设置布梢下垂",
-          "instruction": "把 seg_3 的「重力」调到 0.7～0.9，在「环境与解算」确认重力方向朝下。",
+          "instruction": "在右侧 seg_3 物理卡片把「重力」滑杆调到 0.7～0.9，并展开卡片底部的「环境与解算」确认重力方向朝下。",
           "hint": "重力是持续拉力，零表示不受该项影响。过软或过重时容易垂下，可提高中段回弹强度。",
           "highlight_target": "properties_rail",
           "goal": {
@@ -184,7 +184,7 @@
         {
           "id": "limits",
           "title": "收紧摆幅，检查最终效果",
-          "instruction": "在「环境与解算」调整最大摆角，播放同一段 Wave 比较。想让阵风起伏，可把阵风扰动从 0 调到约 0.3。",
+          "instruction": "展开右侧 seg_3 卡片底部的「环境与解算」，试着调「最大摆角」并点时间轴播放键对比 Wave 动作；想让阵风起伏可把「阵风扰动」从 0 调到约 0.3。体验完点卡片「知道了，下一步」。",
           "hint": "最大摆角限制夸张甩动，瞬移限幅限制大位移造成的冲击，解算频率控制物理子步。先用 60 Hz 调效果，再按目标平台调开销。",
           "highlight_target": "properties_rail",
           "goal": {
@@ -228,7 +228,7 @@
         {
           "id": "ikpanel",
           "title": "打开 IK 绑定",
-          "instruction": "按 {OpenIkPanel}，或点骨骼属性上方「IK 绑定」。确认页首显示 shin_L。",
+          "instruction": "按 {OpenIkPanel}，或点右侧属性栏左缘竖排图标里的「IK」页签，确认当前选中骨骼为 shin_L。",
           "hint": "单骨瞄准只旋转一节；膝盖、手肘需要相连的父子两节。",
           "highlight_target": "prop_tab_ik",
           "goal": {
@@ -239,7 +239,7 @@
         {
           "id": "new",
           "title": "建立手动 IK 约束",
-          "instruction": "点「手动绑定 IK」。在约束卡片中找到「链首骨」「子骨」「目标骨」三个字段。",
+          "instruction": "点右侧大纲底部的「+ 新建... → IK 约束（手动绑定）」，然后在右侧 IK 卡片中找到受控链骨与目标骨。",
           "hint": "如果只看到一节，可用受控链骨旁的添加按钮补第二节，或选中有父骨的小腿后建立约束。",
           "highlight_target": "manual_ik",
           "goal": {
@@ -250,7 +250,7 @@
         {
           "id": "bind",
           "title": "逐项绑定左腿",
-          "instruction": "链首骨选 thigh_L，子骨选 shin_L，目标骨选 ik_foot_L。保持「启用」勾选。",
+          "instruction": "在右侧 IK 卡片顶部确认勾选「启用」，确认「受控链骨」包含 thigh_L 与 shin_L，并在「目标骨」下拉框里选中 ik_foot_L。",
           "hint": "卡片有筛选时选择「显示全部」。目标选择框旁边的定位按钮可以直接选中目标骨。",
           "highlight_target": "properties_rail",
           "goal": {
@@ -263,7 +263,7 @@
         {
           "id": "mix",
           "title": "决定膝盖怎样弯",
-          "instruction": "把混合调到 1，再切换正弯和反弯观察膝盖朝向。稍增软度后，把目标移近伸直边界比较。",
+          "instruction": "在右侧 IK 卡片里把「混合」滑条调到 1，点击「正弯 / 反弯」切换膝盖朝向，再略微调大「软度 (Softness)」试试边界缓冲。体验完点卡片「知道了，下一步」。",
           "hint": "混合 0 使用原动画，1 完全求解。软度让完全伸直前减速。拉伸和压缩会改变骨长，普通腿可先关闭。",
           "highlight_target": "properties_rail",
           "goal": {
@@ -295,7 +295,7 @@
         {
           "id": "animate",
           "title": "进入动画模式",
-          "instruction": "切到「动画」模式并选中 Idle。装配态决定默认绑定，动画态记录这只脚随时间运动的轨迹。",
+          "instruction": "点顶栏右侧的「动画」按钮（或按 {ToggleMode}）切入动画模式，并确认底部时间轴左上角动画下拉框选中 Idle。物体模式决定默认绑定，动画模式记录这只脚随时间运动的轨迹。",
           "hint": "切模式后若选区改变，重新选择 ik_foot_L。",
           "highlight_target": "mode_animate",
           "goal": {
@@ -306,7 +306,7 @@
         {
           "id": "key1",
           "title": "给目标打第一帧",
-          "instruction": "时间轴移到开头，选中 ik_foot_L，用移动工具轻挪一下，按 {InsertKeyframe} 记录位移。",
+          "instruction": "保持底部时间轴播放头在开头（约 0.0s），在大纲选中 ik_foot_L，点左侧移动图标（或按 {ToolMove}）把目标骨轻挪一小段，再按 {InsertKeyframe} 写入第 1 个位移关键帧。",
           "hint": "可以手动打键或启用自动打键。本步只认可目标骨本身的位移轨。",
           "highlight_target": "timeline_bar",
           "goal": {
@@ -318,7 +318,7 @@
         {
           "id": "key2",
           "title": "给目标打第二帧",
-          "instruction": "时间轴移到约 0.8 秒。仍选 ik_foot_L，把它向前上方拖开，再写入一个位移关键帧。",
+          "instruction": "先把底部时间轴播放头拖到约 0.8s，保持选中 ik_foot_L，用移动工具把它向前上方拖开，再按 {InsertKeyframe} 写入第 2 个位移关键帧。",
           "hint": "两个不同时间的键才能形成脚步。需要落地时，在更晚的位置把目标放回原处并再次打键。",
           "highlight_target": "timeline_bar",
           "goal": {
@@ -329,12 +329,22 @@
         },
         {
           "id": "play",
-          "title": "播放目标驱动的动作",
-          "instruction": "按 {PlayPause}，观察目标在两帧之间移动，脚踝追随、膝盖弯曲。可以暂停，回到 IK 面板随时改混合或弯曲方向。",
-          "hint": "同样的做法可用于用手抓物体。将目标放在手腕，用上臂和前臂作为受控链。",
+          "title": "按下播放看 IK 驱动脚步",
+          "instruction": "点底部时间轴左侧的播放按钮（或按 {PlayPause}），观察目标骨在两帧之间移动，脚踝自动追随、膝盖自然弯曲。",
+          "hint": "点播放后会先留在画布里让你观察运动效果，不会立刻结束本课。",
           "highlight_target": "timeline_play",
           "goal": {
             "type": "toggle_playback"
+          }
+        },
+        {
+          "id": "play_observe",
+          "title": "观察 IK 联动并自由微调",
+          "instruction": "正在播放 IK 脚步动画！你可以暂停后回到右侧「IK」页签随时切换正弯/反弯或调节混合权重。看完点卡片「知道了，下一步」完成本课。",
+          "hint": "同样的做法可用于用手抓物体。将目标放在手腕，用上臂和前臂作为受控链。",
+          "highlight_target": "viewport_canvas",
+          "goal": {
+            "type": "click_next"
           }
         }
       ]

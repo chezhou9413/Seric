@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tarfile
 import tomllib
@@ -44,6 +45,15 @@ def checked_contents(path, version, shared):
             files[rel] = name
         if not {"LICENSE.txt", "licenses/dependencies.tsv"} <= files.keys():
             raise ValueError(f"{path.name} 缺少许可文件")
+        if any(name in files for name in ("seric-editor.exe", "seric-editor", "Seric.app/Contents/MacOS/seric-editor")):
+            for name in ("README.md", "README.en.md"):
+                if name not in files:
+                    raise ValueError(f"{path.name} 缺少 {name}")
+                markdown = read(files[name]).decode("utf-8")
+                links = re.findall(r'(?:src="|href="|\]\()([^":#()\s]+)(?:["\)])', markdown)
+                for link in links:
+                    if link not in files:
+                        raise ValueError(f"{path.name} 的 {name} 引用了缺失的文件 {link}")
         header = (ROOT / "crates/seric-ffi/include/seric.h").read_bytes().replace(b"\r\n", b"\n")
         for rel, member in files.items():
             if rel.endswith("/seric.h") and read(member).replace(b"\r\n", b"\n") != header:

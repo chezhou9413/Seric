@@ -6,6 +6,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/material.hpp>
 #include <unordered_map>
 #include <vector>
 #include "seric.h"
@@ -26,10 +27,13 @@ private:
     Ref<Shader> shaders[4];
     std::unordered_map<uint32_t, int> texture_pages;
     std::unordered_map<uint32_t, Ref<Texture2D>> runtime_pages;
+    std::unordered_map<uint32_t, Ref<Material>> custom_materials;
+    uint32_t next_custom_material_id = 1;
     bool external_clock = false;
     bool receive_lights = false;
     double sample_seconds = 0;
     Array playback_events() const;
+    int32_t find_slot_index(const String& slot_name) const;
     void resize_batches(size_t count);
     void index_texture_pages();
     Ref<Shader> shader_for(uint32_t blend);
@@ -67,6 +71,9 @@ public:
     bool translate_physics(float dx, float dy);
     PackedInt32Array pick_slots(const Vector2& local_pos) const;
     bool highlight_slot(int32_t slot);
+    bool set_slot_material(const String& slot_name, const Ref<Material>& material);
+    bool set_slot_material_index(int32_t slot_idx, const Ref<Material>& material);
+    void clear_slot_materials();
     void set_skin(int32_t skin_idx);
     void set_skins(const PackedInt32Array& skin_indices);
     void set_atlas_texture(const Ref<Texture2D>& tex);

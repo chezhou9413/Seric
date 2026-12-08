@@ -25,6 +25,22 @@ export interface SericPackedAtlas {
   page: number; width: number; height: number; rgba: Uint8Array;
   regions: {x: number; y: number; width: number; height: number; uv: SericRect}[];
 }
+export interface SericSlotShaderContext {
+  time: number;
+  blend: number;
+  textureId: number;
+  dark: Float32Array;
+  canvas: HTMLCanvasElement;
+  camera: [number, number, number];
+  player: SericWebPlayer;
+}
+export interface SericSlotShader {
+  fragmentSource?: string;
+  vertexSource?: string;
+  program?: WebGLProgram;
+  blend?: number;
+  bind?: (gl: WebGL2RenderingContext, program: WebGLProgram, context: SericSlotShaderContext) => void;
+}
 
 export class SericWebPlayer {
   onPlaybackEvent?: (event: SericPlaybackEvent) => void;
@@ -70,6 +86,11 @@ export class SericWebPlayer {
   update(dt: number): void;
   frame(): { vertices: Float32Array; indices: Uint32Array; commands: Uint32Array };
   commandDarkColor(index: number): Float32Array;
+  setSlotMaterial(slot: SericId, materialId?: number): boolean;
+  clearSlotMaterials(): void;
+  commandMaterial(index: number): number;
+  setSlotShader(slot: SericId, shader: SericSlotShader | null): boolean;
+  clearSlotShaders(): void;
   events(): string[];
   setTextureImage(id: number, image: TexImageSource): void;
   getPointWorld(slot: number): { x: number; y: number; rotationDeg: number } | null;

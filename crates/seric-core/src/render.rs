@@ -75,10 +75,12 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
         skin_overrides,
         wardrobe,
         controls,
+        slot_material_ids,
         vertices,
         indices,
         commands,
         command_dark_colors,
+        command_material_ids,
         time,
         scratch_world_verts,
         scratch_clip_poly,
@@ -91,10 +93,12 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
     let indices = writable_buffer(indices);
     let commands = writable_buffer(commands);
     let command_dark_colors = writable_buffer(command_dark_colors);
+    let command_material_ids = writable_buffer(command_material_ids);
     vertices.clear();
     indices.clear();
     commands.clear();
     command_dark_colors.clear();
+    command_material_ids.clear();
 
     let fallback_skin = active_skin.as_slice();
     let eff_skins: &[usize] = if active_skins.is_empty() {
@@ -121,6 +125,11 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
             continue;
         };
 
+        let slot_material_id = if slot_material_ids.is_empty() {
+            0
+        } else {
+            slot_material_ids.get(&slot_idx).copied().unwrap_or(0)
+        };
         if slot_visible && active_bones_mask.get(slot.bone_index).copied().unwrap_or(true)
             && let Some(att) =
                 resolve_attachment_parts(data, eff_skins, skin_overrides, slot_states, slot_idx)
@@ -165,9 +174,11 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                         push_command(
                             commands,
                             command_dark_colors,
+                            command_material_ids,
                             remap.map_or(region.texture_id, |r| r.page),
                             slot.blend_mode as u32,
                             slot_dark_color,
+                            slot_material_id,
                             index_offset,
                             added,
                         );
@@ -244,9 +255,11 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                         push_command(
                             commands,
                             command_dark_colors,
+                            command_material_ids,
                             remap.map_or(mesh.texture_id, |r| r.page),
                             slot.blend_mode as u32,
                             slot_dark_color,
+                            slot_material_id,
                             index_offset,
                             added,
                         );
@@ -305,9 +318,11 @@ fn emit_tri_slice(
 fn push_command(
     commands: &mut Vec<RenderCommand>,
     command_dark_colors: &mut Vec<Color>,
+    command_material_ids: &mut Vec<u32>,
     texture_id: u32,
     blend_mode: u32,
     dark_color: Color,
+    material_id: u32,
     index_offset: u32,
     added_indices: u32,
 ) {
@@ -319,10 +334,12 @@ fn push_command(
             && (d.g - dark_color.g).abs() < 1e-3
             && (d.b - dark_color.b).abs() < 1e-3
     });
+    let same_material = command_material_ids.last().copied() == Some(material_id);
     if let Some(last) = commands.last_mut()
         && last.texture_id == texture_id
         && last.blend_mode == blend_mode
         && same_dark
+        && same_material
     {
         last.index_count += added_indices;
     } else {
@@ -333,6 +350,7 @@ fn push_command(
             index_count: added_indices,
         });
         command_dark_colors.push(dark_color);
+        command_material_ids.push(material_id);
     }
 }
 
@@ -393,5 +411,81 @@ mod tests {
         let unique = instance.vertices.as_ptr();
         build_render_data(&data, &mut instance);
         assert_eq!(unique, instance.vertices.as_ptr());
+    }
+
+    // 自定义材质覆盖按材质 ID 自动拆批，相邻同材质自动合批，清除后恢复单批合并。
+    #[test]
+    fn slot_material_override_splits_and_remerges_batches() {
+        use crate::model::{BlendMode, RegionAttachment, SlotData};
+
+        let make_slot = |name: &str| SlotData {
+            name: name.into(),
+            bone_index: 0,
+            color: Color::WHITE,
+            dark_color: Color::BLACK_ZERO,
+            blend_mode: BlendMode::Normal,
+            visible: true,
+            attachment: Some(Attachment::Region(RegionAttachment {
+                name: name.into(),
+                texture_id: 1,
+                x: 0.0,
+                y: 0.0,
+                rotation: 0.0,
+                width: 32.0,
+                height: 32.0,
+                uv: [0.0, 0.0, 1.0, 1.0],
+                color: Color::WHITE,
+                sequence: None,
+            })),
+            extra_attachments: Vec::new(),
+        };
+
+        let mut data = crate::demo::create_demo_skeleton();
+        data.slots.clear();
+        data.skins.clear();
+        data.animations.clear();
+        data.slots.push(make_slot("back"));
+        data.slots.push(make_slot("flame"));
+        data.slots.push(make_slot("front"));
+
+        let mut instance = SkeletonInstance::new(&data);
+        build_render_data(&data, &mut instance);
+        assert_eq!(instance.commands.len(), 1);
+        assert_eq!(instance.commands[0].index_count, 18);
+        assert_eq!(instance.command_material(0), 0);
+
+        // 中间插槽替换为自定义材质 7：拆成 3 个批次 [0, 7, 0]
+        assert!(instance.set_slot_material_by_name(&data, "flame", 7));
+        assert!(!instance.set_slot_material_by_name(&data, "missing", 7));
+        assert!(!instance.set_slot_material(99, 7));
+        build_render_data(&data, &mut instance);
+        assert_eq!(instance.commands.len(), 3);
+        assert_eq!(instance.command_material_ids.as_slice(), &[0, 7, 0]);
+        assert_eq!(
+            instance.commands.iter().map(|c| c.index_count).collect::<Vec<_>>(),
+            vec![6, 6, 6]
+        );
+
+        // 相邻两个插槽绑定同一个自定义材质 ID：自动合并为 1 个自定义批次 [7, 0]
+        assert!(instance.set_slot_material(0, 7));
+        build_render_data(&data, &mut instance);
+        assert_eq!(instance.commands.len(), 2);
+        assert_eq!(instance.command_material_ids.as_slice(), &[7, 0]);
+        assert_eq!(
+            instance.commands.iter().map(|c| c.index_count).collect::<Vec<_>>(),
+            vec![12, 6]
+        );
+
+        // 将首插槽恢复默认（ID = 0），回到 3 批 [0, 7, 0]
+        assert!(instance.set_slot_material(0, 0));
+        build_render_data(&data, &mut instance);
+        assert_eq!(instance.command_material_ids.as_slice(), &[0, 7, 0]);
+
+        // 清除全部覆盖：恢复为单批合并 [0]
+        instance.clear_slot_materials();
+        build_render_data(&data, &mut instance);
+        assert_eq!(instance.commands.len(), 1);
+        assert_eq!(instance.commands[0].index_count, 18);
+        assert_eq!(instance.command_material_ids.as_slice(), &[0]);
     }
 }

@@ -3,19 +3,23 @@
 mod anim_ops;
 pub mod audio_player;
 pub mod backup;
+pub(crate) mod bone_edit_ops;
 pub(crate) mod control_bone_ops;
 mod control_pin_ops;
 pub(crate) mod group_ops;
 mod hierarchy_ops;
 mod io_ops;
 mod keying;
+pub(crate) mod lipsync_ops;
 mod mesh_deform_ops;
 pub(crate) mod path_ops;
+mod rig_edit_ops;
 pub mod scene;
 pub(crate) mod scene_file;
 mod shell;
 pub(crate) mod sandbox;
 pub(crate) mod session;
+pub(crate) mod slot_edit_ops;
 use audio_player::AudioRuntime;
 use backup::BackupState;
 use scene::SceneState;
@@ -28,6 +32,7 @@ pub mod updater;
 mod updater_crypto;
 mod visibility;
 
+pub use bone_edit_ops::FlipAxis;
 pub use crate::config::workspace::EditorMode;
 pub use keying::{KeyChannels, TimelineScope};
 pub use session::{AxisConstraint, ModalTarget, ModalTransformState, OutlinerDragItem};
@@ -88,6 +93,7 @@ pub struct SericApp {
     pub updater: updater::UpdateManager,
     pub plugin_host: PluginHost,
     pub tutorial: TutorialSystem,
+    pub onboarding: crate::pages::onboarding::OnboardingState,
     pub new_locale_code: String,
     pub new_locale_name: String,
     pub status_message: String,
@@ -101,7 +107,7 @@ impl SericApp {
         plugin_host.reload();
         let mut tutorial = TutorialSystem::default();
         tutorial.reload_catalog(&plugin_host.plugins);
-        tutorial.show_onboarding_modal = !config.onboarding_seen;
+        tutorial.show_onboarding_modal = !config.onboarding_seen || !config.terms_accepted;
 
         let mut app = Self::from_catalogs(config, plugin_host, tutorial);
         app.refresh_project_manager();
@@ -123,6 +129,9 @@ impl SericApp {
             "已加载演示动画：丝线灵偶 · 跃起挥斩",
             "Loaded demo: Seric Sprite Jump Slash",
         );
+
+        let mut onboarding = crate::pages::onboarding::OnboardingState::default();
+        onboarding.open(config.terms_accepted, false);
 
         let mut app = Self {
             document: DocumentState::new(skeleton, &config),
@@ -150,6 +159,7 @@ impl SericApp {
             updater: updater::UpdateManager::default(),
             plugin_host,
             tutorial,
+            onboarding,
             new_locale_code: "es-ES".to_string(),
             new_locale_name: "Español".to_string(),
             status_message: format!("{status}（已载入 {plugin_count} 个插件）"),
@@ -201,19 +211,35 @@ impl SericApp {
         self.tutorial.record_target(id, rect);
     }
 
+    // 记录展开下拉菜单内部子项的精确矩形（菜单打开时直接高亮子项且不盖暗幕）
+    pub fn record_tutorial_menu_item_target(&mut self, id: &str, rect: egui::Rect) {
+        self.tutorial.record_menu_item_target(id, rect);
+    }
+
     // 返回当前允许绘制的教程高亮区域 ID（打开任何弹窗或教程目录时自动隐藏避免穿透）
     pub fn tutorial_highlight_target(&self) -> Option<&str> {
         if self.tutorial.show_hub
             || self.tutorial.show_onboarding_modal
+            || self.tutorial.pending_fullscreen_chapter.is_some()
             || self.panels.show_projects_window
             || self.panels.show_export_window
             || self.panels.show_texture_tool_window
             || self.panels.show_diagnostics_window
+            || self.view.auto_mesh.is_some()
             || self.document.curve_editor.open_window
         {
             return None;
         }
-        self.tutorial.active_highlight_target()
+        let target = self.tutorial.active_highlight_target()?;
+        if self.panels.show_lipsync_window
+            && !matches!(
+                target,
+                "btn_lipsync_demo_audio" | "btn_lipsync_generate" | "btn_lipsync_play"
+            )
+        {
+            return None;
+        }
+        Some(target)
     }
 
     //刷新用户工程和示例目录，并在状态栏显示读取失败的原因。
@@ -261,6 +287,7 @@ impl SericApp {
             hierarchy_groups: Vec::new(),
             control_pins: Vec::new(),
             audio_tracks: Vec::new(),
+            auto_mesh_settings: Default::default(),
             update_order: Vec::new(),
             topology_revision: 0,
         };
@@ -456,11 +483,13 @@ impl SericApp {
         self.mesh.mesh_edit_mode || self.is_animate_deform_active()
     }
 
-    // 切换装配/动画基础模式，并自动退出网格编辑或权重子模式以免交互状态锁死
+    // 切换装配/动画基础模式，并自动退出网格编辑或权重子模式、按需同步时间轴显隐
     pub fn switch_editor_mode(&mut self, mode: EditorMode) {
         if self.view.modal_transform.is_some() {
             crate::ui::viewport::modal_transform::cancel_modal_transform(self);
         }
+        self.view.path_draw = None;
+        let prev_animate = self.work_mode() == WorkMode::Animate;
         let was_mesh = self.mesh.mesh_edit_mode;
         self.mesh.mesh_edit_mode = false;
         self.view.mode = mode;
@@ -469,6 +498,10 @@ impl SericApp {
             self.document.playing = false;
             self.clear_pending_manual_edits();
         }
+        let next_animate = mode == EditorMode::Animate;
+        if prev_animate != next_animate {
+            self.sync_timeline_for_mode(next_animate);
+        }
         if was_mesh {
             self.clear_mesh_interactive_drafts();
             self.rebuild_render_data();
@@ -476,11 +509,32 @@ impl SericApp {
         self.refresh_pose();
     }
 
-    // 切换至四大隔离模式之一，自动隔离视口交互、选中状态与属性专页，并触发过渡动效
+    // 切换进出动画模式时按需展开或收起时间轴（不打断用户在同模式内手动调整的时间轴显隐）
+    fn sync_timeline_for_mode(&mut self, animate_mode: bool) {
+        let page = self.active_page_mut();
+        page.mode = if animate_mode {
+            EditorMode::Animate
+        } else {
+            EditorMode::Setup
+        };
+        let tree = page.ensure_dock_layout();
+        let has_timeline = tree.contains_kind(crate::config::dock::EditorAreaKind::Timeline);
+        if animate_mode && !has_timeline {
+            tree.toggle_kind(crate::config::dock::EditorAreaKind::Timeline, true);
+            page.sync_flags_from_dock();
+        } else if !animate_mode && has_timeline {
+            tree.toggle_kind(crate::config::dock::EditorAreaKind::Timeline, false);
+            page.sync_flags_from_dock();
+        }
+    }
+
+    // 切换至四大隔离模式之一，自动隔离视口交互、选中状态、时间轴与属性专页，并触发过渡动效
     pub fn set_work_mode(&mut self, target: WorkMode) {
         if self.view.modal_transform.is_some() {
             crate::ui::viewport::modal_transform::cancel_modal_transform(self);
         }
+        self.view.path_draw = None;
+        let prev_animate = self.work_mode() == WorkMode::Animate;
         if self.work_mode() != target {
             self.view.mode_switch_pulse = 1.0;
         }
@@ -494,6 +548,9 @@ impl SericApp {
                 self.view.anim_deform_mode = false;
                 self.view.mode = EditorMode::Setup;
                 self.document.playing = false;
+                if prev_animate {
+                    self.sync_timeline_for_mode(false);
+                }
                 self.clear_pending_manual_edits();
                 self.refresh_pose();
                 self.status_message = "当前模式：物体模式 (Object)".to_string();
@@ -502,6 +559,9 @@ impl SericApp {
                 self.mesh.mesh_edit_mode = false;
                 self.view.anim_deform_mode = false;
                 self.view.mode = EditorMode::Animate;
+                if !prev_animate {
+                    self.sync_timeline_for_mode(true);
+                }
                 self.refresh_pose();
                 self.status_message = "当前模式：动画模式 (Animate)".to_string();
             }
@@ -524,6 +584,9 @@ impl SericApp {
                     self.mesh.mesh_tool = MeshEditTool::MoveVertex;
                 }
                 self.document.playing = false;
+                if prev_animate {
+                    self.sync_timeline_for_mode(false);
+                }
                 self.clear_pending_manual_edits();
                 self.open_property_tab(PropertyTab::Slot);
                 self.refresh_pose();
@@ -548,6 +611,9 @@ impl SericApp {
                 self.mesh.mesh_edit_mode = true;
                 self.mesh.mesh_tool = MeshEditTool::WeightPaint;
                 self.document.playing = false;
+                if prev_animate {
+                    self.sync_timeline_for_mode(false);
+                }
                 self.open_property_tab(PropertyTab::Slot);
                 self.rebuild_render_data();
                 self.status_message = format!(
@@ -757,47 +823,11 @@ impl SericApp {
         }
     }
 
-    //把页签插入目标位置，保持当前使用的布局和播放状态。
-    pub fn move_workspace_page(&mut self, from: usize, to: usize) {
-        if from == to || from >= self.config.pages.len() || to >= self.config.pages.len() {
-            return;
-        }
-        let page = self.config.pages.remove(from);
-        self.config.pages.insert(to, page);
-        let active = &mut self.config.active_page;
-        if *active == from { *active = to; }
-        else if from < *active && *active <= to { *active -= 1; }
-        else if to <= *active && *active < from { *active += 1; }
-        self.save_config();
-    }
-
-    //删除正在使用的页面时切到相邻页面，删除其他页面只调整索引。
-    pub fn remove_workspace_page(&mut self, idx: usize) {
-        if self.config.pages.len() <= 1 || idx >= self.config.pages.len() { return; }
-        self.config.pages.remove(idx);
-        if self.config.active_page == idx {
-            self.switch_page(idx.min(self.config.pages.len() - 1));
-        } else {
-            if idx < self.config.active_page { self.config.active_page -= 1; }
-            self.save_config();
-        }
-    }
-
-    //切换到选中页面并应用保存的编辑模式。
-    pub fn switch_page(&mut self, idx: usize) {
-        if idx >= self.config.pages.len() {
-            return;
-        }
-        self.config.active_page = idx;
-        let target_mode = self.config.pages[idx].mode;
-        self.switch_editor_mode(target_mode);
-        self.save_config();
-    }
-
     pub fn save_config(&mut self) {
         let config = if let Some(original) = &mut self.tutorial.sandbox_backup {
             original.config.completed_tutorials.clone_from(&self.config.completed_tutorials);
             original.config.onboarding_seen = self.config.onboarding_seen;
+            original.config.terms_accepted = self.config.terms_accepted;
             &original.config
         } else {
             &self.config
@@ -805,6 +835,12 @@ impl SericApp {
         if let Err(err) = config.save() {
             self.status_message = err;
         }
+    }
+
+    // 从菜单或设置中重新打开首次启动向导与服务条款面板
+    pub fn open_onboarding_wizard(&mut self) {
+        self.onboarding.open(self.config.terms_accepted, true);
+        self.tutorial.show_onboarding_modal = true;
     }
 
     pub fn reload_plugins(&mut self) {
@@ -864,6 +900,7 @@ impl SericApp {
         use std::sync::mpsc::TryRecvError;
         let Some(pending) = &self.plugin_host.pending else { return; };
         let plugin_idx = pending.plugin;
+        let action_id = pending.action_id.clone();
         let received = pending.result.try_recv();
         if matches!(received, Err(TryRecvError::Empty)) && pending.started.elapsed() < std::time::Duration::from_secs(25) {
             ctx.request_repaint_after(std::time::Duration::from_millis(40));
@@ -908,6 +945,8 @@ impl SericApp {
         if let Some(plugin) = self.plugin_host.plugins.get_mut(plugin_idx) {
             plugin.apply_ui_ops(resp.ui_ops);
         }
+        self.tutorial.push_event(format!("plugin_action:{action_id}"));
+        self.tutorial.push_event("plugin_action_any");
     }
 
     pub fn current_duration(&self) -> f32 {
@@ -1023,6 +1062,12 @@ impl SericApp {
         self.view.box_select_start = None;
         self.view.rotate_drag_prev_angle = None;
         self.view.modal_transform = None;
+        self.view.bone_extrude = None;
+        self.view.bone_subdivide = None;
+        self.view.mesh_subdivide = None;
+        self.view.auto_mesh = None;
+        self.view.viewport_context_menu = None;
+        self.panels.lipsync.initialized = false;
         self.select_slot_of_bone(0);
         self.refresh_pose();
         self.fit_camera_to_skeleton();
@@ -1045,31 +1090,71 @@ impl SericApp {
         true
     }
 
+    // 系统原生文件对话框返回后清理残留的菜单/控件焦点并归还视口输入，防止 Ctrl+Z 等快捷键被截断
+    pub(crate) fn reset_focus_after_dialog(ctx: &egui::Context) {
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+            m.close_popup();
+        });
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
     //同步同一工程的编辑结果，保留撤销栈并清除失效的文档引用。
     pub fn sync_document(&mut self, requested: Option<usize>, message: String) {
+        self.stop_audio_playback();
         let doc = &mut self.document;
         let data = &doc.skeleton;
         let active = requested.filter(|&i| i < data.animations.len())
             .or_else(|| (!data.animations.is_empty()).then_some(0));
-        let inst = &mut doc.instance;
-        if active != inst.current_animation || inst.tracks.get(&0).map(|t| t.anim_index) != active {
-            inst.set_animation(data, active, inst.looping);
+        let prev_time = doc.instance.time;
+        let prev_loop = doc.instance.looping;
+        let prev_skins: Vec<usize> = doc
+            .instance
+            .effective_skins()
+            .iter()
+            .copied()
+            .filter(|&i| i < data.skins.len())
+            .collect();
+        let layout_changed = doc.instance.local_poses.len() != data.bones.len()
+            || doc.instance.slot_states.len() != data.slots.len()
+            || doc.instance.draw_order.len() != data.slots.len();
+        if layout_changed {
+            let mut next_inst = SkeletonInstance::new(data);
+            next_inst.set_skins(data, &prev_skins);
+            next_inst.set_animation(data, active, prev_loop);
+            next_inst.time = active.map_or(0.0, |i| prev_time.clamp(0.0, data.animations[i].duration));
+            doc.instance = next_inst;
+        } else {
+            let inst = &mut doc.instance;
+            if active != inst.current_animation || inst.tracks.get(&0).map(|t| t.anim_index) != active {
+                inst.set_animation(data, active, inst.looping);
+            }
+            inst.tracks.retain(|_, track| {
+                let Some(anim) = data.animations.get(track.anim_index) else { return false };
+                track.time = track.time.clamp(0.0, anim.duration);
+                track.mix_from = None;
+                true
+            });
+            inst.time = active.map_or(0.0, |i| inst.time.clamp(0.0, data.animations[i].duration));
+            inst.active_skin = inst.active_skin.filter(|&i| i < data.skins.len());
+            inst.active_skins.retain(|&i| i < data.skins.len());
+            inst.skin_overrides.clear();
+            inst.physics_states.clear();
         }
-        inst.tracks.retain(|_, track| {
-            let Some(anim) = data.animations.get(track.anim_index) else { return false };
-            track.time = track.time.clamp(0.0, anim.duration);
-            track.mix_from = None;
-            true
-        });
-        inst.time = active.map_or(0.0, |i| inst.time.clamp(0.0, data.animations[i].duration));
-        inst.active_skin = inst.active_skin.filter(|&i| i < data.skins.len());
-        inst.active_skins.retain(|&i| i < data.skins.len());
-        inst.skin_overrides.clear();
-        inst.physics_states.clear();
         let errors = doc.textures.sync_from_skeleton(&data.textures);
         doc.curve_editor.reset_for_new_skeleton();
         self.mesh.selected_mesh_vertex = None;
         self.mesh.mesh_selected_vertices.clear();
+        self.view.modal_transform = None;
+        self.view.bone_extrude = None;
+        self.view.bone_subdivide = None;
+        self.view.mesh_subdivide = None;
+        self.view.auto_mesh = None;
+        self.view.viewport_context_menu = None;
+        self.panels.lipsync.initialized = false;
         self.sanitize_bone_selection();
         self.clear_pending_manual_edits();
         self.clear_mesh_interactive_drafts();

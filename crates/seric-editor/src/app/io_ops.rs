@@ -8,7 +8,7 @@ use seric_core::{
 };
 use seric_pipeline::{
     import_dragonbones_to_package, import_live2d_to_package, import_psd_to_skeleton,
-    import_spine_to_package, merge_psd_into_skeleton, pack_skeleton_atlas, resolve_relative_assets,
+    import_spine_to_package, pack_skeleton_atlas, prepare_psd_merge, resolve_relative_assets,
 };
 use std::path::{Path, PathBuf};
 
@@ -103,11 +103,12 @@ impl SericApp {
 
     // 打开单个 .seric 工程文件（弹窗选择）
     pub fn open_seric_dialog(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let picked = rfd::FileDialog::new()
             .set_directory(Self::default_samples_dir())
             .add_filter("Seric 单文件工程", &["seric", "json"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(path) = picked else {
             return;
         };
         self.open_seric_file_path(ctx, &path);
@@ -180,11 +181,12 @@ impl SericApp {
 
     // 验读 .srb 二进制资产
     pub fn load_srb_dialog(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let picked = rfd::FileDialog::new()
             .set_directory(Self::default_samples_dir())
             .add_filter("Seric 二进制运行资产", &["srb"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(path) = picked else {
             return;
         };
         let res = std::fs::read(&path)
@@ -199,14 +201,19 @@ impl SericApp {
     }
 
     // 导入本地 PNG 贴图并自动创建插槽挂接到当前选中骨骼
-    pub fn import_png_dialog(&mut self, _ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+    pub fn import_png_dialog(&mut self, ctx: &egui::Context) {
+        let picked = rfd::FileDialog::new()
             .add_filter("PNG 透明贴图", &["png"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(path) = picked else {
             return;
         };
+        self.import_png_path(&path);
+    }
 
+    // 按指定路径导入 PNG 贴图并自动入栈撤销历史与同步运行实例
+    pub(crate) fn import_png_path(&mut self, path: &Path) -> bool {
         let next_id = self
             .document.skeleton
             .textures
@@ -225,7 +232,7 @@ impl SericApp {
             Ok(dim) => dim,
             Err(err) => {
                 self.status_message = err;
-                return;
+                return false;
             }
         };
 
@@ -276,20 +283,23 @@ impl SericApp {
         self.selection.selected_slot = Some(new_slot);
         self.selection.selected_slots = vec![new_slot];
         self.panels.prop_tab = PropertyTab::Slot;
+        self.sync_instance_after_slot_addition();
         self.refresh_pose();
         self.status_message = if let Some((tw, th)) = trimmed_px {
             format!("已导入贴图 '{stem}'（原图 {w}×{h}，已自动裁去透明边距 → {tw}×{th}）")
         } else {
             format!("已导入贴图 '{stem}'（{w}×{h}）并挂接到当前骨骼")
         };
+        true
     }
 
-    // 导入 PSD 分层文件：自动切图、按原位建骨并载入编辑器
+    // 导入 PSD 分层文件：自动切图、按原位建骨并载入编辑器（在编辑区中支持 Ctrl+Z 撤销回到原骨架）
     pub fn import_psd_dialog(&mut self, ctx: &egui::Context) {
-        let Some(psd_path) = rfd::FileDialog::new()
+        let picked = rfd::FileDialog::new()
             .add_filter("Photoshop PSD", &["psd"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(psd_path) = picked else {
             return;
         };
         let stem = psd_path
@@ -304,18 +314,34 @@ impl SericApp {
                     "已直导 PSD '{}'（{}x{}，{} 个图层）",
                     stem, report.canvas_width, report.canvas_height, report.layer_count
                 );
-                self.replace_skeleton(ctx, report.skeleton, msg);
+                if self.panels.screen == AppScreen::Editor {
+                    self.push_history_snapshot();
+                    self.document.skeleton = report.skeleton;
+                    self.selection.selected_bone = 0;
+                    self.selection.selected_bones = vec![0];
+                    self.selection.selected_slots.clear();
+                    self.select_slot_of_bone(0);
+                    self.sync_document(None, msg);
+                    self.fit_camera_to_skeleton();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
+                        "丝线 · Seric — {}",
+                        self.document.skeleton.name
+                    )));
+                } else {
+                    self.replace_skeleton(ctx, report.skeleton, msg);
+                }
             }
             Err(err) => self.status_message = format!("PSD 导入失败: {err}"),
         }
     }
 
     // PSD 增量合并：按图层名原地更新贴图，保留已完成的骨骼、网格、权重、皮肤与动画，新增图层自动追加
-    pub fn merge_psd_dialog(&mut self, _ctx: &egui::Context) {
-        let Some(psd_path) = rfd::FileDialog::new()
+    pub fn merge_psd_dialog(&mut self, ctx: &egui::Context) {
+        let picked = rfd::FileDialog::new()
             .add_filter("Photoshop PSD", &["psd"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(psd_path) = picked else {
             return;
         };
         let stem = psd_path
@@ -324,11 +350,10 @@ impl SericApp {
             .unwrap_or_else(|| "psd_merge".to_string());
         let out_images = Self::default_samples_dir().join(format!("{stem}_layers"));
 
-        let mut merged = self.document.skeleton.clone();
-        match merge_psd_into_skeleton(&mut merged, &psd_path, &out_images) {
-            Ok(rep) => {
-                self.push_history_snapshot();
-                self.document.skeleton = merged;
+        match prepare_psd_merge(&self.document.skeleton, &psd_path, &out_images) {
+            Ok((merged, rep)) => {
+                let before = std::mem::replace(&mut self.document.skeleton, merged);
+                self.document.history.record(before);
                 self.sync_document(
                     self.document.instance.current_animation,
                     format!(
@@ -342,17 +367,19 @@ impl SericApp {
     }
 
     // 一键将当前工程所有外部 PNG 打包为单张图集并重写全部附件 UV
-    pub fn pack_atlas_dialog(&mut self, _ctx: &egui::Context) {
-        let Some(out_dir) = rfd::FileDialog::new()
+    pub fn pack_atlas_dialog(&mut self, ctx: &egui::Context) {
+        let picked = rfd::FileDialog::new()
             .set_directory(Self::default_samples_dir())
-            .pick_folder()
-        else {
+            .pick_folder();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(out_dir) = picked else {
             return;
         };
         let mut skel = self.document.skeleton.clone();
         match pack_skeleton_atlas(&mut skel, &out_dir, self.config.atlas_padding) {
             Ok(report) => {
-                self.push_history_snapshot();
+                let before = std::mem::replace(&mut self.document.skeleton, skel);
+                self.document.history.record(before);
                 let msg = format!(
                     "图集打包完成：{} 张图 -> {}x{} ({})",
                     report.packed_count,
@@ -360,7 +387,6 @@ impl SericApp {
                     report.height,
                     report.atlas_png.display()
                 );
-                self.document.skeleton = skel;
                 self.sync_document(self.document.instance.current_animation, msg);
             }
             Err(err) => self.status_message = format!("图集打包失败: {err}"),
@@ -369,10 +395,11 @@ impl SericApp {
 
     // 选择 DragonBones *_ske.json，自动配对同目录 *_tex.json 与 *_tex.png 转换并打开
     pub fn import_dragonbones_dialog(&mut self, ctx: &egui::Context) {
-        let Some(ske_path) = rfd::FileDialog::new()
-            .add_filter("DragonBones Skeleton JSON", &["json"])
-            .pick_file()
-        else {
+        let picked = rfd::FileDialog::new()
+            .add_filter("Skeleton JSON (*_ske.json)", &["json"])
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(ske_path) = picked else {
             return;
         };
         let Some(parent) = ske_path.parent() else {
@@ -403,17 +430,18 @@ impl SericApp {
             Ok(_) => {}
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&staging);
-                self.status_message = format!("DragonBones 转换失败: {err}");
+                self.status_message = format!("骨骼 JSON 转换失败: {err}");
             }
         }
     }
 
     // 导入 Spine 3.8/4.x JSON 或 3.8/4.x 二进制 .skel（自动匹配同目录 .atlas 与散图 PNG）并生成单文件 .seric 工程
     pub fn import_spine_dialog(&mut self, ctx: &egui::Context) {
-        let Some(input_path) = rfd::FileDialog::new()
-            .add_filter("Spine Skeleton (.json / .skel)", &["json", "skel", "bytes"])
-            .pick_file()
-        else {
+        let picked = rfd::FileDialog::new()
+            .add_filter("Skeleton (.json / .skel)", &["json", "skel", "bytes"])
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(input_path) = picked else {
             return;
         };
         let fname = input_path
@@ -430,7 +458,7 @@ impl SericApp {
             Ok(rep) => match self.finalize_imported_package_as_single_file(ctx, &staging, stem) {
                 Ok(out_seric) => {
                     self.status_message = format!(
-                        "已导入 Spine {} 单文件工程 {}（骨骼 {} | 插槽 {} | 皮肤 {} | 约束 {} | 动画 {}）",
+                        "已导入骨骼 {} 单文件工程 {}（骨骼 {} | 插槽 {} | 皮肤 {} | 约束 {} | 动画 {}）",
                         rep.spine_version,
                         out_seric.display(),
                         rep.bone_count,
@@ -442,25 +470,26 @@ impl SericApp {
                 }
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&staging);
-                    self.status_message = format!("Spine 单文件封装失败: {err}");
+                    self.status_message = format!("骨骼单文件封装失败: {err}");
                 }
             },
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&staging);
-                self.status_message = format!("Spine JSON 导入失败: {err}");
+                self.status_message = format!("骨骼 JSON / .skel 导入失败: {err}");
             }
         }
     }
 
     // 导入 Live2D Cubism 3/4/5 模型（.model3.json / .moc3 / .moc.bytes）并生成单文件 .seric 工程
     pub fn import_live2d_dialog(&mut self, ctx: &egui::Context) {
-        let Some(input_path) = rfd::FileDialog::new()
+        let picked = rfd::FileDialog::new()
             .add_filter(
-                "Live2D Cubism (.model3.json / .moc3)",
+                "2D Model (.model3.json / .moc3)",
                 &["json", "moc3", "bytes"],
             )
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(input_path) = picked else {
             return;
         };
         let fname = input_path
@@ -486,7 +515,7 @@ impl SericApp {
             Ok(rep) => match self.finalize_imported_package_as_single_file(ctx, &staging, stem) {
                 Ok(out_seric) => {
                     self.status_message = format!(
-                        "已导入 Live2D (moc3 v{}) 单文件工程 {}（骨骼 {} | 网格 {} | 裁剪 {} | 皮肤 {} | 滑块 {} | 动画 {}）",
+                        "已导入立绘模型 (moc3 v{}) 单文件工程 {}（骨骼 {} | 网格 {} | 裁剪 {} | 皮肤 {} | 滑块 {} | 动画 {}）",
                         rep.moc_version,
                         out_seric.display(),
                         rep.bone_count,
@@ -499,12 +528,12 @@ impl SericApp {
                 }
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&staging);
-                    self.status_message = format!("Live2D 单文件封装失败: {err}");
+                    self.status_message = format!("立绘模型单文件封装失败: {err}");
                 }
             },
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&staging);
-                self.status_message = format!("Live2D 导入失败: {err}");
+                self.status_message = format!("立绘模型导入失败: {err}");
             }
         }
     }
@@ -591,4 +620,55 @@ pub(crate) fn compute_trimmed_region(
     let cx = ((x0 + x1) as f32 * 0.5 - w as f32 * 0.5) * scale;
     let cy = (h as f32 * 0.5 - (y0 + y1) as f32 * 0.5) * scale;
     Some((cx, cy, (tw as f32 * scale).max(1.0), (th as f32 * scale).max(1.0), [u0, v0, u1, v1], trimmed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_png_undo_and_redo_sync_slots_textures_and_instance() {
+        let mut app = SericApp::new();
+        let before_slots = app.document.skeleton.slots.len();
+        let before_tex = app.document.skeleton.textures.len();
+
+        // 模拟导入前残留未闭合的拖动历史
+        app.document.history.begin_drag(&app.document.skeleton);
+
+        let png_path = std::env::temp_dir().join(format!(
+            "seric_import_undo_test_{}.png",
+            std::process::id()
+        ));
+        let mut img = image::RgbaImage::new(8, 8);
+        for p in img.pixels_mut() {
+            *p = image::Rgba([220, 120, 80, 255]);
+        }
+        img.save(&png_path).expect("应能写出测试 PNG");
+
+        assert!(app.import_png_path(&png_path));
+        assert_eq!(app.document.skeleton.slots.len(), before_slots + 1);
+        assert_eq!(app.document.skeleton.textures.len(), before_tex + 1);
+        assert_eq!(app.document.instance.slot_states.len(), before_slots + 1);
+        assert_eq!(app.document.instance.draw_order.len(), before_slots + 1);
+        let imported_tex_id = app.document.skeleton.textures.last().unwrap().id;
+        assert!(app.document.textures.get_pixels(imported_tex_id).is_some());
+
+        // Ctrl+Z 撤销导入：插槽、贴图缓存、运行实例与选区应全部回退一致
+        app.undo();
+        assert_eq!(app.document.skeleton.slots.len(), before_slots);
+        assert_eq!(app.document.skeleton.textures.len(), before_tex);
+        assert_eq!(app.document.instance.slot_states.len(), before_slots);
+        assert_eq!(app.document.instance.draw_order.len(), before_slots);
+        assert!(app.document.textures.get_pixels(imported_tex_id).is_none());
+        assert!(app.selection.selected_slot.is_none_or(|s| s < before_slots));
+
+        // Ctrl+Shift+Z 重做导入：插槽与贴图应完整恢复
+        app.redo();
+        assert_eq!(app.document.skeleton.slots.len(), before_slots + 1);
+        assert_eq!(app.document.skeleton.textures.len(), before_tex + 1);
+        assert_eq!(app.document.instance.slot_states.len(), before_slots + 1);
+        assert!(app.document.textures.get_pixels(imported_tex_id).is_some());
+
+        let _ = std::fs::remove_file(&png_path);
+    }
 }

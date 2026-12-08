@@ -18,6 +18,7 @@ pub struct StepSnapshot {
     pub show_onion_skin: bool,
     pub ik_count: usize,
     pub physics_count: usize,
+    pub path_count: usize,
     pub undo_len: usize,
     pub translate_sig: u64,
     pub rotate_sig: u64,
@@ -42,6 +43,12 @@ impl StepSnapshot {
             .iter()
             .filter(|c| matches!(c, Constraint::Physics(_)))
             .count();
+        let path_count = app
+            .document.skeleton
+            .constraints
+            .iter()
+            .filter(|c| matches!(c, Constraint::Path(_)))
+            .count();
         Self {
             selected_bone: app.selection.selected_bone,
             bone_count: app.document.skeleton.bones.len(),
@@ -54,6 +61,7 @@ impl StepSnapshot {
             show_onion_skin: app.active_page().show_onion_skin,
             ik_count,
             physics_count,
+            path_count,
             undo_len: app.document.history.undo_len(),
             translate_sig: tr,
             rotate_sig: ro,
@@ -78,16 +86,40 @@ pub fn evaluate_goal(
         TutorialGoal::PhysicsOnBone { bone } => app.document.skeleton.constraints.iter().any(|c| {
             matches!(c, Constraint::Physics(p) if app.document.skeleton.bones.get(p.bone_index).is_some_and(|b| &b.name == bone))
         }),
-        TutorialGoal::PhysicsParameter { bone, field, min, max } => app.document.skeleton.constraints.iter().any(|c| {
-            let Constraint::Physics(p) = c else { return false; };
-            if !app.document.skeleton.bones.get(p.bone_index).is_some_and(|b| &b.name == bone) { return false; }
-            let value = match field.as_str() {
-                "strength" => p.strength, "damping" => p.damping, "inertia" => p.inertia,
-                "mix" => p.mix, "mass" => p.mass, "wind" => p.wind, "gravity" => p.gravity,
-                "wind_turbulence" => p.wind_turbulence, _ => return false,
-            };
-            (*min..=*max).contains(&value)
-        }),
+        TutorialGoal::PhysicsParameter { bone, field, min, max } => {
+            app.document
+                .skeleton
+                .constraints
+                .iter()
+                .enumerate()
+                .any(|(ci, c)| {
+                    let Constraint::Physics(p) = c else {
+                        return false;
+                    };
+                    if !app
+                        .document
+                        .skeleton
+                        .bones
+                        .get(p.bone_index)
+                        .is_some_and(|b| &b.name == bone)
+                    {
+                        return false;
+                    }
+                    let eff = app.effective_physics_state(ci, p);
+                    let (setup_val, eff_val) = match field.as_str() {
+                        "strength" => (p.strength, eff.strength),
+                        "damping" => (p.damping, eff.damping),
+                        "inertia" => (p.inertia, eff.inertia),
+                        "mix" => (p.mix, eff.mix),
+                        "mass" => (p.mass, eff.mass),
+                        "wind" => (p.wind, eff.wind),
+                        "gravity" => (p.gravity, eff.gravity),
+                        "wind_turbulence" => (p.wind_turbulence, p.wind_turbulence),
+                        _ => return false,
+                    };
+                    (*min..=*max).contains(&setup_val) || (*min..=*max).contains(&eff_val)
+                })
+        }
         TutorialGoal::IkBound { first, second, target } => {
             let bones = &app.document.skeleton.bones;
             let name = |index: usize| bones.get(index).map(|b| b.name.as_str());
@@ -172,10 +204,17 @@ pub fn evaluate_goal(
                 .iter()
                 .filter(|c| matches!(c, Constraint::Physics(_)))
                 .count();
+            let path = app
+                .document.skeleton
+                .constraints
+                .iter()
+                .filter(|c| matches!(c, Constraint::Path(_)))
+                .count();
             match kind.as_deref().map(str::to_ascii_lowercase).as_deref() {
                 Some("ik") => ik > base.ik_count,
                 Some("physics") => phy > base.physics_count,
-                _ => ik > base.ik_count || phy > base.physics_count,
+                Some("path") => path > base.path_count,
+                _ => ik > base.ik_count || phy > base.physics_count || path > base.path_count,
             }
         }
         TutorialGoal::OpenPopup { popup } => match popup.to_ascii_lowercase().as_str() {
@@ -184,6 +223,7 @@ pub fn evaluate_goal(
             "projects" => app.panels.show_projects_window,
             "texture_tool" | "packer" => app.panels.show_texture_tool_window,
             "diagnostics" => app.panels.show_diagnostics_window,
+            "lipsync" | "lip_sync" => app.panels.show_lipsync_window,
             "curve" => app.document.curve_editor.open_window,
             _ => false,
         },
@@ -193,7 +233,58 @@ pub fn evaluate_goal(
         TutorialGoal::UndoTriggered => {
             app.document.history.undo_len() < base.undo_len || events.iter().any(|e| e == "undo")
         }
-        TutorialGoal::ActionEvent { event } => events.iter().any(|e| e == event),
+        TutorialGoal::ActionEvent { event } => match event.as_str() {
+            "path_key_start" => app
+                .document
+                .instance
+                .current_animation
+                .and_then(|i| app.document.skeleton.animations.get(i))
+                .is_some_and(|a| a.path_tracks.iter().any(|t| !t.position.is_empty())),
+            "path_key_animated" => app
+                .document
+                .instance
+                .current_animation
+                .and_then(|i| app.document.skeleton.animations.get(i))
+                .is_some_and(|a| {
+                    a.path_tracks.iter().any(|t| {
+                        if t.position.len() < 2 {
+                            return false;
+                        }
+                        let (mut min_t, mut max_t) = (f32::INFINITY, f32::NEG_INFINITY);
+                        let (mut min_p, mut max_p) = (f32::INFINITY, f32::NEG_INFINITY);
+                        for k in &t.position {
+                            min_t = min_t.min(k.time);
+                            max_t = max_t.max(k.time);
+                            min_p = min_p.min(k.value);
+                            max_p = max_p.max(k.value);
+                        }
+                        (max_t - min_t) >= 0.08 && (max_p - min_p) >= 0.08
+                    })
+                }),
+            "deform_key_animated" => app
+                .document
+                .instance
+                .current_animation
+                .and_then(|i| app.document.skeleton.animations.get(i))
+                .is_some_and(|a| {
+                    a.deform_tracks.iter().any(|t| {
+                        if t.keys.len() < 2 {
+                            return false;
+                        }
+                        let (mut min_t, mut max_t) = (f32::INFINITY, f32::NEG_INFINITY);
+                        for k in &t.keys {
+                            min_t = min_t.min(k.time);
+                            max_t = max_t.max(k.time);
+                        }
+                        (max_t - min_t) >= 0.08
+                    })
+                }),
+            "audio_loaded" => {
+                !app.document.skeleton.audio_tracks.is_empty()
+                    || events.iter().any(|e| e == "audio_loaded")
+            }
+            _ => events.iter().any(|e| e == event),
+        },
     }
 }
 
@@ -265,13 +356,19 @@ fn count_all_keyframes(app: &SericApp) -> usize {
                 .sum();
             let ik: usize = a.ik_tracks.iter().map(|t| t.keys.len()).sum();
             let phy: usize = a.physics_tracks.iter().map(|t| t.keys.len()).sum();
+            let path: usize = a
+                .path_tracks
+                .iter()
+                .map(|t| t.position.len() + t.spacing.len() + t.mix.len())
+                .sum();
+            let tr: usize = a.transform_tracks.iter().map(|t| t.keys.len()).sum();
             let slot: usize = a
                 .slot_tracks
                 .iter()
                 .map(|t| t.color.len() + t.dark_color.len() + t.visible.len() + t.attachment.len())
                 .sum();
             let def: usize = a.deform_tracks.iter().map(|t| t.keys.len()).sum();
-            bt + ik + phy + slot + def + a.draw_order.len()
+            bt + ik + phy + path + tr + slot + def + a.draw_order.len()
         })
         .sum()
 }

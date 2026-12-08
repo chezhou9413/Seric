@@ -377,7 +377,9 @@ impl SericApp {
         }
         match self.view.mode {
             EditorMode::Setup => {
-                let old_worlds = self.view.compensate_images.then(|| self.compute_setup_worlds());
+                let need_worlds = self.view.compensate_images || self.view.compensate_bones;
+                let old_worlds = need_worlds.then(|| self.compute_setup_worlds());
+                let edited_indices: Vec<usize> = edits.iter().map(|&(idx, _)| idx).collect();
                 for &(idx, pose) in edits {
                     if idx < self.document.skeleton.bones.len() {
                         let old = self.document.skeleton.bones[idx].setup;
@@ -386,8 +388,18 @@ impl SericApp {
                     }
                 }
                 if let Some(old_worlds) = old_worlds {
-                    let new_worlds = self.compute_setup_worlds();
-                    self.compensate_attachments_after_bone_edit(&old_worlds, &new_worlds);
+                    if self.view.compensate_bones {
+                        let after_bone_worlds = self.compute_setup_worlds();
+                        self.compensate_child_bones_after_edit(
+                            &edited_indices,
+                            &old_worlds,
+                            &after_bone_worlds,
+                        );
+                    }
+                    if self.view.compensate_images {
+                        let new_worlds = self.compute_setup_worlds();
+                        self.compensate_attachments_after_bone_edit(&old_worlds, &new_worlds);
+                    }
                 }
                 self.refresh_pose();
             }

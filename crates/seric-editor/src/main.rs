@@ -16,8 +16,9 @@ use ui::theme;
 fn main() -> eframe::Result<()> {
     let startup_path = std::env::args().nth(1).map(std::path::PathBuf::from);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1120.0, 660.0])
+        .with_inner_size([1280.0, 760.0])
         .with_min_inner_size([840.0, 520.0])
+        .with_maximized(true)
         .with_active(true)
         .with_title("丝线 · Seric 2D 动效编辑器");
     if let Some(icon) = load_app_icon() {
@@ -25,6 +26,7 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport,
+        persist_window: false,
         ..Default::default()
     };
 
@@ -32,6 +34,7 @@ fn main() -> eframe::Result<()> {
         "Seric Editor",
         options,
         Box::new(move |cc| {
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             setup_international_fonts(&cc.egui_ctx);
             theme::apply_default_theme(&cc.egui_ctx);
             Ok(Box::new(SericApp::new_with_startup(

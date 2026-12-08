@@ -107,6 +107,7 @@ fn build_blank(lang: Language) -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };
@@ -219,6 +220,7 @@ fn build_humanoid_ik(lang: Language, bound: bool) -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };
@@ -298,6 +300,7 @@ fn build_physics_portrait(lang: Language) -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };
@@ -382,6 +385,7 @@ fn build_mesh_practice(lang: Language, bound: bool) -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };
@@ -609,6 +613,7 @@ fn build_pro_studio(lang: Language) -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };

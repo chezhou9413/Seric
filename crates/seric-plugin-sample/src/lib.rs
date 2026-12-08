@@ -1,8 +1,8 @@
 // 官方示范插件：演示如何通过 seric-plugin-api 扩展丝线编辑器
 
 use seric_core::{
-    Animation, BoneData, BonePose, BoneTrack, Curve, KeyframeF32, KeyframeVec2, compile_skeleton,
-    from_json_str, to_json_string,
+    Animation, BoneTrack, Curve, KeyframeF32, KeyframeVec2, compile_skeleton, from_json_str,
+    to_json_string,
 };
 use seric_plugin_api::{
     PluginAction, PluginManifest, PluginRequest, PluginResponse, PluginUiMount, PluginUiNode,
@@ -20,19 +20,13 @@ impl SericPlugin for SampleUtilityPlugin {
             name: "官方示范工具集 / Sample Toolkit".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             author: "Seric Team".to_string(),
-            description: "演示读写工程数据：生成悬浮动画、镜像骨骼与骨架性能体检".to_string(),
+            description: "演示读写工程数据：生成悬浮动画与骨架性能体检".to_string(),
             actions: vec![
                 PluginAction {
                     id: "add_float_anim".to_string(),
                     label_zh: "生成悬浮律动动画".to_string(),
                     label_en: "Generate Float Animation".to_string(),
                     description: "自动新增一段 2 秒平滑起伏悬浮动画".to_string(),
-                },
-                PluginAction {
-                    id: "mirror_bone".to_string(),
-                    label_zh: "镜像复制选中骨骼".to_string(),
-                    label_en: "Mirror Selected Bone".to_string(),
-                    description: "按 Y 轴水平镜像复制当前选中的非根骨骼".to_string(),
                 },
                 PluginAction {
                     id: "audit_report".to_string(),
@@ -58,7 +52,7 @@ impl SericPlugin for SampleUtilityPlugin {
                     PluginUiNode::slider("step_deg", "旋转步进", -90.0, 90.0, 15.0),
                     PluginUiNode::row(vec![
                         PluginUiNode::icon_button("rotate_step", "应用旋转", "rotate"),
-                        PluginUiNode::icon_button("mirror_bone", "镜像骨骼", "copy"),
+                        PluginUiNode::icon_button("audit_report", "资产体检", "check"),
                     ]),
                 ],
             }],
@@ -68,34 +62,56 @@ impl SericPlugin for SampleUtilityPlugin {
                 difficulty: TutorialDifficulty::Intermediate,
                 order: 90,
                 icon: Some("plugin".to_string()),
-                title: "示范插件：用扩展面板快调骨骼".to_string(),
-                summary: "由示例插件自动注册的练习章节，看看插件怎么把自定义面板挂进编辑器并附带教学。".to_string(),
+                title: "示范插件：实战扩展面板与插件浮窗".to_string(),
+                summary: "由官方示范插件自动注册的实战章节：亲手调用插件嵌入式面板、独立交互浮窗与一键动画生成。".to_string(),
                 sandbox: SandboxPreset::HumanoidIk,
                 steps: vec![
                     TutorialStep {
                         id: "open_bone_tab".to_string(),
-                        title: "找到插件挂到骨骼面板里的控件".to_string(),
-                        instruction: "点右侧属性栏里的「骨骼」页签，往下滚一点就能看到示范插件追加的旋转滑条和快捷按钮。".to_string(),
-                        hint: Some("插件可以把控件挂到骨骼、图像、IK、物理面板，也可以自己弹独立浮窗。".to_string()),
-                        shortcut: None,
+                        title: "第一步：打开「骨骼」页签找到插件面板".to_string(),
+                        instruction: "点右侧属性栏左缘竖排图标里的「骨骼」页签，向下滚动到底部就能看到「示范插件 · 骨骼快调」卡片。".to_string(),
+                        hint: Some("插件可以把自定义控件直接挂进骨骼、图像、IK、物理等属性页，与原生控件无缝融合。".to_string()),
+                        shortcut: Some("点击「骨骼」页签".to_string()),
                         highlight_target: Some("prop_tab_bone".to_string()),
                         demo: Some(TutorialDemo::ClickTarget),
                         goal: TutorialGoal::OpenPropertyTab { tab: "bone".to_string() },
-                        cheer: "找到了，插件控件就稳稳嵌在属性面板底下。".to_string(),
+                        cheer: "已切到骨骼页签，向下滚即可看到插件嵌入的快调面板。".to_string(),
                     },
                     TutorialStep {
-                        id: "rotate_bone".to_string(),
-                        title: "用插件按钮或旋转工具转一下骨骼".to_string(),
-                        instruction: "点一下插件里的「应用旋转」按钮，或者按 R 键转动当前选中的骨骼。".to_string(),
-                        hint: Some("按 R 在画布拖，或者点底部旋转步进按钮都可以。".to_string()),
-                        shortcut: Some("R".to_string()),
-                        highlight_target: Some("viewport_canvas".to_string()),
-                        demo: Some(TutorialDemo::DragRotate),
-                        goal: TutorialGoal::BoneTransformed { channel: Some("rotate".to_string()) },
-                        cheer: "漂亮，插件功能和原生工具配合得很顺手。".to_string(),
+                        id: "run_plugin_rotate".to_string(),
+                        title: "第二步：用插件面板的「应用旋转」按钮".to_string(),
+                        instruction: "在右侧骨骼页签底部找到「示范插件 · 骨骼快调」，可先拖动「旋转步进」滑条，再点击插件按钮「应用旋转」直接转动当前骨骼。".to_string(),
+                        hint: Some("这一步必须点击插件里的「应用旋转」按钮才会触发；插件修改同样写入撤销栈，随时可按 Ctrl+Z 撤回。".to_string()),
+                        shortcut: Some("点插件卡片「应用旋转」".to_string()),
+                        highlight_target: Some("plugin_panel_bone".to_string()),
+                        demo: Some(TutorialDemo::ClickTarget),
+                        goal: TutorialGoal::ActionEvent { event: "plugin_action:rotate_step".to_string() },
+                        cheer: "插件成功旋转了当前骨骼，并自动记入撤销历史。".to_string(),
+                    },
+                    TutorialStep {
+                        id: "open_plugin_toolkit".to_string(),
+                        title: "第三步：从「插件」菜单打开独立浮窗".to_string(),
+                        instruction: "点顶栏左上角的「插件 → 官方示范工具集 / Sample Toolkit → 打开示范浮窗工具箱」，弹出插件动态创建的悬浮窗口。".to_string(),
+                        hint: Some("插件既可以嵌在属性栏里，也可以通过 PluginUiOp 随时弹出自己的独立交互浮窗。".to_string()),
+                        shortcut: Some("插件 → 打开示范浮窗工具箱".to_string()),
+                        highlight_target: Some("topbar_plugins".to_string()),
+                        demo: Some(TutorialDemo::ClickTarget),
+                        goal: TutorialGoal::ActionEvent { event: "plugin_action:open_toolkit_window".to_string() },
+                        cheer: "插件独立浮窗已弹出。".to_string(),
+                    },
+                    TutorialStep {
+                        id: "run_plugin_anim".to_string(),
+                        title: "第四步：在插件浮窗一键生成动画".to_string(),
+                        instruction: "在刚弹出的「示范插件 · 交互工具箱」浮窗里点击「悬浮动画」，让插件自动为当前角色生成一段 2 秒起伏动画（也可顺手点「执行资产体检」看统计）。".to_string(),
+                        hint: Some("生成的「插件悬浮」动画会自动加入动画列表，切到动画模式按空格即可直接播放预览。".to_string()),
+                        shortcut: Some("浮窗点击「悬浮动画」".to_string()),
+                        highlight_target: Some("plugin_floating_window".to_string()),
+                        demo: Some(TutorialDemo::ClickTarget),
+                        goal: TutorialGoal::ActionEvent { event: "plugin_action:add_float_anim".to_string() },
+                        cheer: "插件已自动生成新的悬浮律动动画片段！".to_string(),
                     },
                 ],
-                complete_cheer: "示例插件课程完成。以后装了新插件，作者附带的上手教程也会自动出现在目录里。".to_string(),
+                complete_cheer: "示范插件实战完成！以后安装第三方或自制插件，都会按同样方式出现在属性页与「插件」菜单中。".to_string(),
             }],
         }
     }
@@ -157,49 +173,6 @@ impl SericPlugin for SampleUtilityPlugin {
                             format!("Created animation '{anim_name}'")
                         } else {
                             format!("已生成动画片段 '{anim_name}'")
-                        },
-                        json,
-                    ),
-                    Err(err) => PluginResponse::err(err),
-                }
-            }
-            "mirror_bone" => {
-                let idx = req.selected_bone;
-                if idx == 0 || idx >= skeleton.bones.len() {
-                    return PluginResponse::err(if is_en {
-                        "Please select a non-root bone first"
-                    } else {
-                        "请先选中一根非根骨骼再执行镜像"
-                    });
-                }
-                let src = skeleton.bones[idx].clone();
-                let mirrored = BoneData {
-                    name: format!("{}_镜像", src.name),
-                    parent: src.parent,
-                    length: src.length,
-                    inherit: src.inherit,
-                    setup: BonePose {
-                        x: -src.setup.x,
-                        y: src.setup.y,
-                        rotation: 180.0 - src.setup.rotation,
-                        scale_x: src.setup.scale_x,
-                        scale_y: src.setup.scale_y,
-                        shear_x: -src.setup.shear_x,
-                        shear_y: -src.setup.shear_y,
-                    },
-                    control: src.control.clone(),
-                };
-                let new_name = mirrored.name.clone();
-                skeleton.bones.push(mirrored);
-                if let Err(err) = compile_skeleton(&mut skeleton) {
-                    return PluginResponse::err(err);
-                }
-                match to_json_string(&skeleton) {
-                    Ok(json) => PluginResponse::updated(
-                        if is_en {
-                            format!("Mirrored bone '{new_name}'")
-                        } else {
-                            format!("已镜像生成骨骼 '{new_name}'")
                         },
                         json,
                     ),

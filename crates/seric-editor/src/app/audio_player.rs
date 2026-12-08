@@ -2,9 +2,10 @@
 
 use super::SericApp;
 use seric_core::AudioClipTrack;
-use seric_pipeline::{DecodedAudio, load_wav_audio};
+use seric_pipeline::{DecodedAudio, LipSyncAnalysis, LipSyncConfig, analyze_audio_lipsync, load_wav_audio};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 #[cfg(windows)]
 #[path = "wave_output.rs"]
 mod wave_output;
@@ -14,7 +15,8 @@ mod wave_output;
 
 // 编辑器音频波形与节拍对拍状态
 pub struct AudioRuntime {
-    pub waveforms: HashMap<String, DecodedAudio>,
+    waveforms: HashMap<String, DecodedAudio>,
+    lipsync: Option<CachedLipSync>,
     pub load_errors: HashMap<String, String>,
     output: Option<wave_output::WaveOutput>,
     playback_key: Option<u64>,
@@ -23,10 +25,18 @@ pub struct AudioRuntime {
     pub beat_snap: bool,
 }
 
+//预览和写帧共用当前音源的分析结果，换源或换参数时重算。
+struct CachedLipSync {
+    path: String,
+    config: LipSyncConfig,
+    analysis: Arc<LipSyncAnalysis>,
+}
+
 impl Default for AudioRuntime {
     fn default() -> Self {
         Self {
             waveforms: HashMap::new(),
+            lipsync: None,
             load_errors: HashMap::new(),
             output: None,
             playback_key: None,
@@ -38,6 +48,34 @@ impl Default for AudioRuntime {
 }
 
 impl AudioRuntime {
+    //绘制波形时直接借用已解码的音频。
+    pub fn waveform(&self, path: &str) -> Option<&DecodedAudio> {
+        self.waveforms.get(path)
+    }
+
+    //重新导入同一路径时，让播放队列和口型预览使用新的采样数据。
+    pub(super) fn store_waveform(&mut self, path: String, audio: DecodedAudio) {
+        self.load_errors.remove(&path);
+        if self.lipsync.as_ref().is_some_and(|cache| cache.path == path) {
+            self.lipsync = None;
+        }
+        if self.waveforms.insert(path, audio).is_some() {
+            self.playback_key = None;
+        }
+    }
+
+    //仅在音源或参数变化时分析，调用者共享同一份逐帧结果。
+    pub(super) fn lipsync_analysis(&mut self, path: &str, config: LipSyncConfig) -> Option<Arc<LipSyncAnalysis>> {
+        if let Some(cached) = &self.lipsync
+            && cached.path == path && cached.config == config
+        {
+            return Some(Arc::clone(&cached.analysis));
+        }
+        let analysis = Arc::new(analyze_audio_lipsync(self.ensure_waveform(path)?, config));
+        self.lipsync = Some(CachedLipSync { path: path.to_owned(), config, analysis: Arc::clone(&analysis) });
+        Some(analysis)
+    }
+
     // 按路径懒加载并缓存 WAV 波形峰值，避免时间轴每帧重复读盘
     pub fn ensure_waveform(&mut self, path: &str) -> Option<&DecodedAudio> {
         if path.is_empty() {
@@ -46,7 +84,7 @@ impl AudioRuntime {
         if !self.waveforms.contains_key(path) && !self.load_errors.contains_key(path) {
             match load_wav_audio(Path::new(path)) {
                 Ok(decoded) => {
-                    self.waveforms.insert(path.to_string(), decoded);
+                    self.store_waveform(path.to_owned(), decoded);
                 }
                 Err(err) => {
                     self.load_errors.insert(path.to_string(), err);
@@ -68,11 +106,12 @@ impl AudioRuntime {
 
 impl SericApp {
     // 弹窗导入本地 WAV 参考音频轨道
-    pub fn import_audio_clip_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+    pub fn import_audio_clip_dialog(&mut self, ctx: &eframe::egui::Context) {
+        let picked = rfd::FileDialog::new()
             .add_filter("WAV 音频文件", &["wav"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(path) = picked else {
             return;
         };
         let path_str = path.to_string_lossy().into_owned();
@@ -92,11 +131,60 @@ impl SericApp {
                     muted: false,
                     bpm: 120.0,
                 });
-                self.audio.waveforms.insert(path_str, decoded);
+                self.audio.store_waveform(path_str, decoded);
+                self.tutorial.push_event("audio_loaded");
                 self.status_message = format!("已导入参考音频 '{name}'（{dur:.2}s）");
             }
             Err(err) => self.status_message = err,
         }
+    }
+
+    // 载入内置合成的 AIUEO 示范测试音频（无需本地 WAV 即可直接测试波形、节拍与自动口型）
+    pub fn load_builtin_demo_audio(&mut self) {
+        let wav_path = std::env::temp_dir().join("seric_demo_voice_aiueo.wav");
+        let wav_bytes = seric_pipeline::synthesize_demo_voice_wav();
+        if let Err(err) = seric_pipeline::write_file_atomic(&wav_path, &wav_bytes) {
+            self.status_message = format!("写入内置测试音频失败: {err}");
+            return;
+        }
+        let path_str = wav_path.to_string_lossy().into_owned();
+        let decoded = match seric_pipeline::decode_wav_bytes(&wav_bytes) {
+            Ok(d) => d,
+            Err(err) => {
+                self.status_message = format!("解码内置测试音频失败: {err}");
+                return;
+            }
+        };
+        let dur = decoded.duration_sec;
+        let track_name = "内置测试音频 (AIUEO)".to_string();
+        self.push_history_snapshot();
+        let track_idx = if let Some(existing) = self
+            .document
+            .skeleton
+            .audio_tracks
+            .iter_mut()
+            .position(|t| t.path == path_str || t.name == track_name)
+        {
+            self.document.skeleton.audio_tracks[existing].path = path_str.clone();
+            self.document.skeleton.audio_tracks[existing].muted = false;
+            self.document.skeleton.audio_tracks[existing].bpm = 120.0;
+            existing
+        } else {
+            self.document.skeleton.audio_tracks.push(AudioClipTrack {
+                name: track_name.clone(),
+                path: path_str.clone(),
+                start_time: 0.0,
+                volume: 1.0,
+                muted: false,
+                bpm: 120.0,
+            });
+            self.document.skeleton.audio_tracks.len() - 1
+        };
+        self.audio.store_waveform(path_str, decoded);
+        self.audio.show_beats = true;
+        self.panels.lipsync.audio_track_idx = track_idx;
+        self.tutorial.push_event("audio_loaded");
+        self.status_message = format!("已载入内置测试音频（AIUEO 五元音 · {dur:.2}s · 120 BPM）");
     }
 
     //按当前时间、起点、音量和静音状态混合并流式预览全部音轨。

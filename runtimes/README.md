@@ -26,7 +26,7 @@ Unity 的 GameObject、Godot 的 Node2D、UE5 的 Actor 和 Cocos Creator 的角
 | --- | --- | --- |
 | Windows x64 | `seric_ffi.dll` | 桌面便携包内含 C 头文件、MSVC 与 MinGW 导入库和 Win64 Godot 4.3 扩展。 |
 | Linux x86_64 | `libseric_ffi.so` | 桌面压缩包内含 C 头文件和 Linux x86_64 Godot 4.3 扩展。 |
-| Linux ARM64 | `libseric_ffi.so` | 0.0.2 SDK 包含 glibc 原生库及 Godot 4.3 ARM64 扩展。 |
+| Linux ARM64 | `libseric_ffi.so` | 0.0.3 SDK 包含 glibc 原生库及 Godot 4.3 ARM64 扩展。 |
 | macOS Apple Silicon 和 Intel | `libseric_ffi.dylib` | 通用运行时包的同一份库含 arm64、x86_64 两种架构，最低目标 macOS 11。完整编辑器与 Godot 扩展可在装有 Xcode 命令行工具的 Mac 上从源码生成。 |
 | 浏览器 | `seric_ffi.wasm` | Web 目录附 JavaScript 模块和 TypeScript 声明。网页提供 WebAssembly 与 WebGL 2 后可播放，单文件 HTML 导出已内嵌播放器。 |
 

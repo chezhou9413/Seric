@@ -1,10 +1,13 @@
 // 五大骨骼约束数学求解器：IK（单/双骨解析）、Transform、Path、Physics 弹簧物理、Slider 滑块
 
-use crate::curve::{eval_cubic_scalar, sample_curve};
+mod path;
+pub(crate) use path::PathScratch;
+
+use crate::curve::sample_curve;
 use crate::math::{Vec2, shortest_angle_diff};
 use crate::model::{
-    Attachment, Constraint, DriverSource, IkConstraint, InheritMode, PathConstraint,
-    PathSpacingMode, PhysicsConstraint, PropertyTargetKind, SkeletonData, SliderConstraint,
+    Constraint, DriverSource, IkConstraint, InheritMode, PhysicsConstraint,
+    PropertyTargetKind, SkeletonData, SliderConstraint,
     TransformConstraint,
 };
 use crate::runtime::{
@@ -61,7 +64,11 @@ pub fn apply_world_constraints(data: &SkeletonData, instance: &mut SkeletonInsta
             Constraint::Slider(_) => {}
             Constraint::Ik(ik) if active => apply_ik(data, instance, ik, c_idx),
             Constraint::Transform(tc) if active => apply_transform(data, instance, tc, c_idx),
-            Constraint::Path(pc) if active => apply_path(data, instance, pc, c_idx),
+            Constraint::Path(pc) if active => {
+                let mut scratch = std::mem::take(&mut instance.path_scratch);
+                path::apply_path(data, instance, pc, c_idx, &mut scratch);
+                instance.path_scratch = scratch;
+            }
             Constraint::Physics(phy) => {
                 if phys_idx >= instance.physics_states.len() {
                     instance.physics_states.resize(phys_idx + 1, PhysicsState::default());
@@ -576,142 +583,6 @@ fn wrap_rad(rad: f32) -> f32 {
     r
 }
 
-fn apply_path(
-    data: &SkeletonData,
-    instance: &mut SkeletonInstance,
-    pc: &PathConstraint,
-    constraint_idx: usize,
-) {
-    let Some(slot) = data.slots.get(pc.path_slot) else {
-        return;
-    };
-    let Some(Attachment::Path(path)) = &slot.attachment else {
-        return;
-    };
-    if path.points.len() < 2 || slot.bone_index >= instance.world_transforms.len() {
-        return;
-    }
-
-    let ov = instance
-        .path_overrides
-        .get(constraint_idx)
-        .and_then(|o| *o)
-        .unwrap_or_default();
-    let eff_position = ov.position.unwrap_or(pc.position);
-    let eff_spacing = ov.spacing.unwrap_or(pc.spacing);
-    let mix_p = ov.mix_position.unwrap_or(pc.mix_position).clamp(0.0, 1.0);
-    let mix_r = ov.mix_rotate.unwrap_or(pc.mix_rotate).clamp(0.0, 1.0);
-
-    let slot_world = instance.world_transforms[slot.bone_index];
-    let slot_scale = (slot_world.a * slot_world.a + slot_world.c * slot_world.c)
-        .sqrt()
-        .max(1e-4);
-    let deforms = instance.slot_deforms.get(pc.path_slot).map(Vec::as_slice).unwrap_or_default();
-    let raw_world: Vec<_> = crate::deform::world_vertices(&path.points, &path.weights, deforms, &instance.world_transforms, slot_world).collect();
-
-    // 三次贝塞尔路径（每 3 点为 [入柄, 锚点, 出柄]）细分为平滑折线采样
-    let world_pts: Vec<Vec2> = if path.is_bezier && raw_world.len() >= 6 && raw_world.len() % 3 == 0 {
-        let knots = raw_world.len() / 3;
-        let seg_count = if path.closed { knots } else { knots - 1 };
-        let steps = 8usize;
-        let mut poly = Vec::with_capacity(seg_count * steps + 1);
-        for k in 0..seg_count {
-            let next_k = (k + 1) % knots;
-            let p0 = raw_world[k * 3 + 1];
-            let p1 = raw_world[k * 3 + 2];
-            let p2 = raw_world[next_k * 3];
-            let p3 = raw_world[next_k * 3 + 1];
-            for s in 0..steps {
-                let t = s as f32 / steps as f32;
-                poly.push(eval_cubic_bezier(p0, p1, p2, p3, t));
-            }
-        }
-        let end_anchor = if path.closed { raw_world[1] } else { raw_world[(knots - 1) * 3 + 1] };
-        poly.push(end_anchor);
-        poly
-    } else {
-        let mut poly = raw_world;
-        if path.closed {
-            poly.push(poly[0]);
-        }
-        poly
-    };
-
-    let mut cum_len = vec![0.0_f32; world_pts.len()];
-    for i in 1..world_pts.len() {
-        let seg = Vec2::new(
-            world_pts[i].x - world_pts[i - 1].x,
-            world_pts[i].y - world_pts[i - 1].y,
-        )
-        .length();
-        cum_len[i] = cum_len[i - 1] + seg;
-    }
-    let total_len = *cum_len.last().unwrap_or(&0.0);
-    if total_len < 1e-4 {
-        return;
-    }
-
-    let mut cur_d = if pc.position_percent {
-        eff_position * total_len
-    } else {
-        eff_position * slot_scale
-    };
-
-    for (order_i, &bone_idx) in pc.bones.iter().enumerate() {
-        if bone_idx >= data.bones.len() {
-            continue;
-        }
-        if order_i > 0 {
-            cur_d += match pc.spacing_mode {
-                PathSpacingMode::Percent => eff_spacing * total_len,
-                PathSpacingMode::Fixed => eff_spacing * slot_scale,
-                PathSpacingMode::Length => {
-                    let prev_b = pc.bones[order_i - 1];
-                    let prev_w = instance.world_transforms[prev_b];
-                    let prev_s = (prev_w.a * prev_w.a + prev_w.c * prev_w.c).sqrt().max(1e-4);
-                    data.bones[prev_b].length * prev_s + eff_spacing * slot_scale
-                }
-            };
-        }
-        let d = if path.closed {
-            cur_d.rem_euclid(total_len)
-        } else {
-            cur_d.clamp(0.0, total_len)
-        };
-        let (pos, tangent_deg) = sample_polyline(&world_pts, &cum_len, d);
-        let cur_w = instance.world_transforms[bone_idx];
-        let nx = cur_w.tx + (pos.x - cur_w.tx) * mix_p;
-        let ny = cur_w.ty + (pos.y - cur_w.ty) * mix_p;
-        let cur_rot = cur_w.world_rotation_deg();
-        let nrot = cur_rot + shortest_angle_diff(cur_rot, tangent_deg + pc.offset_rotation) * mix_r;
-
-        // 写回局部姿态并刷新子树世界矩阵，严格保留父骨骼缩放与子骨联动
-        if let Some(par) = data.bones[bone_idx].parent {
-            let par_w = instance.world_transforms[par];
-            if let Some(inv) = par_w.inverse() {
-                let loc = inv.transform_point(Vec2::new(nx, ny));
-                instance.local_poses[bone_idx].x = loc.x;
-                instance.local_poses[bone_idx].y = loc.y;
-                instance.local_poses[bone_idx].rotation = nrot - par_w.world_rotation_deg();
-                update_bone_subtree_world(data, instance, bone_idx);
-            }
-        } else {
-            instance.local_poses[bone_idx].x = nx;
-            instance.local_poses[bone_idx].y = ny;
-            instance.local_poses[bone_idx].rotation = nrot;
-            update_bone_subtree_world(data, instance, bone_idx);
-        }
-    }
-}
-
-#[inline]
-fn eval_cubic_bezier(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> Vec2 {
-    Vec2::new(
-        eval_cubic_scalar(p0.x, p1.x, p2.x, p3.x, t),
-        eval_cubic_scalar(p0.y, p1.y, p2.y, p3.y, t),
-    )
-}
-
 fn apply_physics(
     data: &SkeletonData,
     instance: &mut SkeletonInstance,
@@ -881,15 +752,4 @@ fn apply_physics(
         instance.local_poses[b].shear_x += dshear;
     }
     update_bone_subtree_world(data, instance, b);
-}
-
-fn sample_polyline(pts: &[Vec2], cum: &[f32], dist: f32) -> (Vec2, f32) {
-    let idx = cum.partition_point(|&c| c <= dist).clamp(1, pts.len() - 1);
-    let a = pts[idx - 1];
-    let b = pts[idx];
-    let span = (cum[idx] - cum[idx - 1]).max(1e-5);
-    let t = ((dist - cum[idx - 1]) / span).clamp(0.0, 1.0);
-    let pos = a.lerp(b, t);
-    let deg = (b.y - a.y).atan2(b.x - a.x).to_degrees();
-    (pos, deg)
 }

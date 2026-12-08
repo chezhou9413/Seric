@@ -1,11 +1,11 @@
-// 首次启动迎新弹窗与板块化教程中心（严格分层防遮挡、自适应居中、防重叠卡片布局）
+// 板块化教程中心窗口（严格分层防遮挡、自适应居中、防重叠卡片布局）
 
 use crate::config::i18n::localized;
 use super::engine::{CatalogChapter, TutorialSource, start_chapter};
 use crate::app::SericApp;
 use crate::ui::svg_icons::{SvgIcon, paint_svg, svg_chip_btn, svg_inline};
 use crate::ui::theme;
-use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Margin, Order, Pos2, RichText, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Id, Margin, Order, Pos2, RichText, Sense, Stroke, StrokeKind, Vec2};
 use seric_plugin_api::{SandboxPreset, TutorialDifficulty};
 
 // 绘制柔和模态遮罩层，阻挡底层误点且绝不盖住上层弹窗
@@ -25,165 +25,6 @@ fn show_modal_scrim(ctx: &egui::Context, id: &str, is_light: bool) {
             let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(rect, 0.0, scrim);
         });
-}
-
-// 首次进入编辑器时的友好迎新弹窗（严格位于遮罩之上、完全居中、高度自适应不裁切）
-pub fn show_onboarding_modal(app: &mut SericApp, ctx: &egui::Context) {
-    if !app.tutorial.show_onboarding_modal {
-        return;
-    }
-    let pal = theme::palette();
-    show_modal_scrim(ctx, "seric_onboarding_scrim", pal.is_light);
-    let modal = egui::LayerId::new(Order::Tooltip, Id::new("seric_onboarding_modal"));
-    ctx.memory_mut(|memory| memory.set_modal_layer(modal));
-    let available = (ctx.screen_rect().size() - Vec2::splat(40.0)).max(Vec2::splat(1.0));
-
-    let mut action_start_first = false;
-    let mut action_open_hub = false;
-    let mut action_skip = false;
-
-    egui::Window::new(localized("欢迎使用丝线"))
-        .id(Id::new("seric_onboarding_modal"))
-        .order(Order::Tooltip)
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .default_size(Vec2::new(442.0_f32.min(available.x), available.y))
-        .max_size(available)
-        .frame(
-            egui::Frame::new()
-                .fill(pal.bg_subpanel)
-                .stroke(Stroke::new(1.2_f32, pal.border_subtle))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::symmetric(24, 22))
-                .shadow(egui::epaint::Shadow {
-                    offset: [0, 10],
-                    blur: 28,
-                    spread: 0,
-                    color: Color32::from_rgba_unmultiplied(0, 0, 0, if pal.is_light { 50 } else { 150 }),
-                }),
-        )
-        .show(ctx, |ui| {
-            ui.set_width(442.0_f32.min(ui.available_width()));
-            egui::ScrollArea::vertical().max_height((available.y - 12.0).max(1.0)).auto_shrink([false, true]).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (badge_rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
-                ui.painter().rect_filled(
-                    badge_rect,
-                    CornerRadius::same(10),
-                    Color32::from_rgba_unmultiplied(pal.accent_warm.r(), pal.accent_warm.g(), pal.accent_warm.b(), 32),
-                );
-                paint_svg(ui.painter(), badge_rect.shrink(9.0), SvgIcon::Animate, pal.accent_warm);
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(localized("欢迎来到丝线 · 2D 骨骼动画工作室"))
-                            .strong()
-                            .size(17.5)
-                            .color(pal.text_primary),
-                    );
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(localized("初次见面，要不要花几分钟在练习沙箱里逛一圈？"))
-                            .size(12.5)
-                            .color(pal.text_muted),
-                    );
-                });
-            });
-
-            ui.add_space(14.0);
-            egui::Frame::new()
-                .fill(pal.bg_panel)
-                .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::symmetric(14, 12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let items = [
-                        (SvgIcon::Setup, pal.accent_primary, localized("独立练习沙箱：随便拆骨、改网格都没关系，退出后自动恢复你原来的工程。")),
-                        (SvgIcon::Keyboard, pal.accent_warm, localized("边操作边熟悉快捷键：从镜头移动、打关键帧到网格权重、IK 与物理，循序渐进。")),
-                        (SvgIcon::Plugin, Color32::from_rgb(112, 206, 168), localized("课程完全可配置：可以在 tutorials 目录自己写 JSON 教程，也支持插件扩展。")),
-                    ];
-                    for (idx, (ic, col, txt)) in items.iter().enumerate() {
-                        if idx > 0 {
-                            ui.add_space(8.0);
-                        }
-                        ui.horizontal(|ui| {
-                            svg_inline(ui, *ic, 14.0, *col);
-                            ui.add_space(4.0);
-                            ui.add(
-                                egui::Label::new(RichText::new(*txt).size(12.0).color(pal.text_primary))
-                                    .wrap(),
-                            );
-                        });
-                    }
-                });
-
-            ui.add_space(16.0);
-            let start_fg = if pal.is_light { Color32::WHITE } else { Color32::from_rgb(20, 22, 28) };
-            let start_btn = egui::Button::new(
-                RichText::new(localized("从第 1 课开始练习"))
-                    .strong()
-                    .size(13.5)
-                    .color(start_fg),
-            )
-            .fill(pal.accent_warm)
-            .corner_radius(CornerRadius::same(7));
-            if ui.add_sized([ui.available_width(), 34.0], start_btn).clicked() {
-                action_start_first = true;
-            }
-
-            ui.add_space(8.0);
-            let half = ((ui.available_width() - 8.0) * 0.5).max(120.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let hub_btn = egui::Button::new(RichText::new(localized("先挑想学的章节")).size(12.5))
-                    .fill(pal.bg_elevated)
-                    .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                    .corner_radius(CornerRadius::same(7));
-                if ui.add_sized([half, 30.0], hub_btn).clicked() {
-                    action_open_hub = true;
-                }
-                let skip_btn = egui::Button::new(
-                    RichText::new(localized("跳过，直接进入画布")).size(12.5).color(pal.text_muted),
-                )
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                .corner_radius(CornerRadius::same(7));
-                if ui.add_sized([half, 30.0], skip_btn).clicked() {
-                    action_skip = true;
-                }
-            });
-
-            ui.add_space(10.0);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(localized("之后随时可以从首页或顶栏右上角的问号按钮再次打开教程。"))
-                        .size(11.0)
-                        .color(pal.text_muted),
-                );
-            });
-            });
-        });
-
-    if action_start_first {
-        if let Some(first_id) = app.tutorial.catalog.first().map(|c| c.chapter.id.clone()) {
-            start_chapter(app, ctx, &first_id);
-        } else {
-            app.tutorial.show_onboarding_modal = false;
-            app.tutorial.show_hub = true;
-        }
-    } else if action_open_hub {
-        app.config.onboarding_seen = true;
-        app.save_config();
-        app.tutorial.show_onboarding_modal = false;
-        app.tutorial.show_hub = true;
-    } else if action_skip {
-        app.config.onboarding_seen = true;
-        app.save_config();
-        app.tutorial.show_onboarding_modal = false;
-    }
 }
 
 // 板块化互动教程中心窗口（居中定位、位于遮罩之上、卡片宽松防重叠）

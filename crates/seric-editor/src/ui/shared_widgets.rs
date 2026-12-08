@@ -1,10 +1,8 @@
 //跨面板复用的控件、撤销快照辅助与几何标记。
 
-use crate::app::EditorMode;
 use crate::config::history::History;
 use crate::config::i18n::Language;
 use crate::config::settings::{EditorConfig, OnionSkinLayer};
-use crate::config::workspace::WorkspacePage;
 use crate::ui::theme;
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke};
 use seric_core::{BoneWeight, Constraint, SkeletonData, Vec2 as CoreVec2};
@@ -120,76 +118,6 @@ impl UndoCapture {
             history.end_drag(true);
         }
     }
-}
-
-// 渲染工作区页面的名称、默认模式与面板显隐组合配置项
-pub fn workspace_page_editor_ui(
-    ui: &mut egui::Ui,
-    page: &mut WorkspacePage,
-    lang: Language,
-) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(lang.text("页面名称", "Page Name"));
-        let w = (ui.available_width() - 8.0).max(110.0);
-        changed |= ui.add(egui::TextEdit::singleline(&mut page.name).desired_width(w)).changed();
-    });
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(lang.text("默认模式", "Default Mode"));
-        if ui
-            .selectable_label(page.mode == EditorMode::Setup, lang.text("装配 Setup", "Setup"))
-            .clicked()
-        {
-            page.mode = EditorMode::Setup;
-            changed = true;
-        }
-        if ui
-            .selectable_label(page.mode == EditorMode::Animate, lang.text("动画 Animate", "Animate"))
-            .clicked()
-        {
-            page.mode = EditorMode::Animate;
-            changed = true;
-        }
-    });
-    ui.add_space(4.0);
-    ui.separator();
-    ui.add_space(4.0);
-    if ui.checkbox(&mut page.show_outliner, lang.text("层级树 (Outliner)", "Outliner")).changed() {
-        let show = page.show_outliner;
-        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Outliner, show);
-        changed = true;
-    }
-    if ui.checkbox(&mut page.show_properties, lang.text("属性编辑器 (Properties)", "Properties")).changed() {
-        let show = page.show_properties;
-        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Properties, show);
-        changed = true;
-    }
-    if ui.checkbox(&mut page.show_timeline, lang.text("底部时间轴 (Timeline)", "Timeline")).changed() {
-        let show = page.show_timeline;
-        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Timeline, show);
-        changed = true;
-    }
-    changed |= ui.checkbox(&mut page.show_toolbar, lang.text("视口左侧工具栏", "Viewport Toolbar")).changed();
-    if ui.checkbox(&mut page.show_plugins, lang.text("插件侧边栏 (Plugins)", "Plugins Panel")).changed() {
-        let show = page.show_plugins;
-        page.ensure_dock_layout().toggle_kind(crate::config::dock::EditorAreaKind::Plugins, show);
-        changed = true;
-    }
-    changed |= ui.checkbox(&mut page.show_bones, lang.text("视口骨骼与操纵杆", "Bones & Gizmos")).changed();
-    changed |= ui.checkbox(&mut page.show_grid, lang.text("视口背景网格", "Viewport Grid")).changed();
-    changed |= ui.checkbox(&mut page.show_onion_skin, lang.text("洋葱皮残影", "Onion Skin")).changed();
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(lang.text("快速布局：", "Preset:")).color(theme::palette().text_muted));
-        for preset in crate::config::dock::DockPreset::ALL {
-            if ui.small_button(preset.label(lang)).clicked() {
-                page.apply_dock_preset(preset);
-                changed = true;
-            }
-        }
-    });
-    changed
 }
 
 // 渲染洋葱皮层级、步长、透明度与双色染色配置控件

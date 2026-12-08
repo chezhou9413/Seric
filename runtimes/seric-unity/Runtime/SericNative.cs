@@ -38,6 +38,9 @@ namespace Seric.Unity
         [DllImport(Dll)] public static extern uint* seric_instance_indices(IntPtr inst, out uint count);
         [DllImport(Dll)] public static extern Command* seric_instance_commands(IntPtr inst, out uint count);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_command_dark_color(IntPtr inst, uint cmdIndex, out float r, out float g, out float b);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_set_slot_material(IntPtr inst, uint slotIndex, uint materialId);
+        [DllImport(Dll)] public static extern void seric_instance_clear_slot_materials(IntPtr inst);
+        [DllImport(Dll)] public static extern uint seric_instance_command_material(IntPtr inst, uint cmdIndex);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_point_world(IntPtr inst, IntPtr skel, uint slotIndex, out float x, out float y, out float rotDeg);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool seric_instance_bounding_box_hit_test(IntPtr inst, IntPtr skel, uint slotIndex, float wx, float wy);
 

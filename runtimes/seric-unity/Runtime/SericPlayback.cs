@@ -8,9 +8,20 @@ using UnityEngine;
 
 namespace Seric.Unity
 {
+    // 在 Inspector 中按插槽原名绑定自定义材质（火焰/溶解/噪声置换等）
+    [Serializable]
+    public struct SlotMaterialOverride
+    {
+        public string slotName;
+        public Material material;
+    }
+
     //为游戏逻辑提供动作、挂点、碰撞轮廓和物理控制。
     public partial class SericSkeletonRenderer
     {
+        private readonly Dictionary<uint, Material> _customMaterialById = new Dictionary<uint, Material>();
+        private readonly Dictionary<Material, uint> _customMaterialIds = new Dictionary<Material, uint>();
+        private uint _nextCustomMaterialId = 1;
         private TextAsset _indexedSource;
         private SericSkeletonInfo _legacyInfo;
         public bool IsInitialized => _instance != IntPtr.Zero;
@@ -146,6 +157,84 @@ namespace Seric.Unity
             texture = _properties.GetTexture(MainTexId);
             dark = _properties.GetColor(DarkColorId);
             return true;
+        }
+
+        //按插槽原名替换为自定义材质，传 null 恢复默认合批材质；同一材质复用于相邻插槽时自动合批。
+        public bool SetSlotMaterial(string slotName, Material material)
+        {
+            int index = string.IsNullOrEmpty(slotName) ? -1 : (Info?.FindSlot(slotName) ?? -1);
+            return IsInitialized && index >= 0 && SetSlotMaterial((uint)index, material);
+        }
+
+        //按插槽编号替换为自定义材质，传 null 恢复默认合批材质。
+        public bool SetSlotMaterial(uint slotIndex, Material material)
+        {
+            if (!IsInitialized) return false;
+            uint matId = RegisterCustomMaterial(material);
+            if (!SericNative.seric_instance_set_slot_material(_instance, slotIndex, matId)) return false;
+            SubmitPose();
+            return true;
+        }
+
+        //清除单个插槽的自定义材质覆盖并恢复默认合批。
+        public bool ClearSlotMaterial(string slotName) => SetSlotMaterial(slotName, null);
+
+        //清除全部插槽的自定义材质覆盖并恢复默认合批。
+        public void ClearSlotMaterials()
+        {
+            ResetCustomSlotMaterialTable();
+            if (!IsInitialized) return;
+            SericNative.seric_instance_clear_slot_materials(_instance);
+            SubmitPose();
+        }
+
+        //读取指定批次对应的自定义材质；未覆盖时返回 null，由调用方使用默认混合材质。
+        public Material GetBatchCustomMaterial(int index)
+        {
+            if (!IsInitialized || index < 0) return null;
+            uint matId = SericNative.seric_instance_command_material(_instance, (uint)index);
+            return matId != 0 && _customMaterialById.TryGetValue(matId, out var custom) && custom ? custom : null;
+        }
+
+        //将 Inspector 配置的插槽材质覆盖应用到刚创建的原生实例。
+        private void ApplyConfiguredSlotMaterials()
+        {
+            ResetCustomSlotMaterialTable();
+            if (!IsInitialized || customSlotMaterials == null || customSlotMaterials.Count == 0 || Info == null) return;
+            foreach (var entry in customSlotMaterials)
+            {
+                if (string.IsNullOrEmpty(entry.slotName) || !entry.material) continue;
+                int index = Info.FindSlot(entry.slotName);
+                if (index < 0)
+                {
+                    Debug.LogWarning($"Seric 自定义材质找不到插槽 {entry.slotName}", this);
+                    continue;
+                }
+                SericNative.seric_instance_set_slot_material(_instance, (uint)index, RegisterCustomMaterial(entry.material));
+            }
+        }
+
+        //按材质对象分配稳定非零 ID，相同材质复用同一 ID 以保留相邻插槽合批。
+        private uint RegisterCustomMaterial(Material material)
+        {
+            if (!material) return 0;
+            if (_customMaterialIds.TryGetValue(material, out uint existing)) return existing;
+            uint id = _nextCustomMaterialId++;
+            _customMaterialIds[material] = id;
+            _customMaterialById[id] = material;
+            return id;
+        }
+
+        private Material ResolveCommandMaterial(uint materialId, uint blendMode) =>
+            materialId != 0 && _customMaterialById.TryGetValue(materialId, out var custom) && custom
+                ? custom
+                : ResolveMaterial(blendMode);
+
+        private void ResetCustomSlotMaterialTable()
+        {
+            _customMaterialById.Clear();
+            _customMaterialIds.Clear();
+            _nextCustomMaterialId = 1;
         }
 
         //读取以角色为坐标系的骨骼仿射矩阵，平移已换算为 Unity 单位。

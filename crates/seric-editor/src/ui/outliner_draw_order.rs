@@ -253,6 +253,7 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut pending_toggle_hide: Option<usize> = None;
     let mut pending_step: Option<(usize, bool)> = None;
     let mut pending_extreme: Option<(usize, bool)> = None;
+    let mut pending_slot_ctx: Option<(usize, super::context_menus::SlotContextAction)> = None;
     let mut pending_start_drag: Option<usize> = None;
     let mut hovered_drop_rank: Option<usize> = None;
 
@@ -415,6 +416,18 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                         pending_extreme = Some((slot_idx, false));
                         ui.close_menu();
                     }
+                    ui.separator();
+                    let in_grp = app
+                        .document
+                        .skeleton
+                        .hierarchy_groups
+                        .iter()
+                        .any(|g| g.slots.contains(&slot_idx));
+                    if let Some(act) =
+                        super::context_menus::show_slot_context_items(app, ui, slot_idx, in_grp)
+                    {
+                        pending_slot_ctx = Some((slot_idx, act));
+                    }
                 });
 
                 // 左侧拖拽握点 + 层序号 + 附件图标 + 插槽名 + 归属骨骼名
@@ -532,5 +545,9 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     }
     if let Some((si, front)) = pending_extreme {
         app.move_slot_draw_order_extreme(si, front);
+    }
+    if let Some((si, act)) = pending_slot_ctx {
+        let ctx = ui.ctx().clone();
+        super::context_menus::apply_slot_context_action(app, &ctx, si, act);
     }
 }

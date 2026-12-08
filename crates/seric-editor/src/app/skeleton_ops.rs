@@ -2,13 +2,13 @@
 
 use super::{EditorMode, KeyChannels, MeshEditTool, SericApp, WorkMode};
 use seric_core::{
-    Affine2D, Attachment, BlendMode, BoneData, BonePose, BoundingBoxAttachment, ClippingAttachment,
-    Color, DeformTrack, DrawOrderGroup, DrawOrderKeyframe, InheritMode,
-    LinkedMeshRef, PathAttachment, PointAttachment, RegionAttachment, SkeletonData,
+    Affine2D, Attachment, AutoMeshSettings, BlendMode, BoneData, BonePose, BoundingBoxAttachment,
+    ClippingAttachment, Color, DeformTrack, DrawOrderGroup, DrawOrderKeyframe, InheritMode,
+    LinkedMeshRef, MeshAttachment, PointAttachment, RegionAttachment, SkeletonData,
     SkeletonInstance, SlotData, Vec2, WeightBrushOp, auto_bind_mesh_weights_opts,
-    auto_bind_vertices_weights, autofit_existing_mesh, autofit_region_to_mesh, compile_skeleton,
-    paint_vertex_weight, region_to_mesh, remove_bone, remove_mesh_vertex, smooth_mesh_weights,
-    subdivide_mesh_uniform, unsubdivide_mesh,
+    auto_bind_vertices_weights, autofit_existing_mesh_with_settings, autofit_region_to_mesh,
+    autofit_region_to_mesh_with_settings, compile_skeleton, paint_vertex_weight, region_to_mesh,
+    remove_bone, remove_mesh_vertex, smooth_mesh_weights, subdivide_mesh_uniform, unsubdivide_mesh,
 };
 use std::collections::HashSet;
 
@@ -174,7 +174,8 @@ impl SericApp {
         self.status_message = format!("已在底层新建裁剪遮罩 '裁剪遮罩_{n}'");
     }
 
-    // 为当前骨骼新建路径附件插槽
+    // 为当前骨骼新建默认路径附件插槽（仅用于单元测试快速构造路径）
+    #[cfg(test)]
     pub fn add_path_slot_to_selected_bone(&mut self) {
         let bone_idx = self.selection.selected_bone.min(self.document.skeleton.bones.len().saturating_sub(1));
         self.push_history_snapshot();
@@ -186,7 +187,7 @@ impl SericApp {
             dark_color: Color::BLACK_ZERO,
             blend_mode: BlendMode::Normal,
             visible: true,
-            attachment: Some(Attachment::Path(PathAttachment {
+            attachment: Some(Attachment::Path(seric_core::PathAttachment {
                 name: format!("路径_{n}"),
                 points: super::path_ops::anchors_to_bezier_points(
                     &[
@@ -807,48 +808,155 @@ impl SericApp {
         }
     }
 
-    // 依据贴图真实 Alpha 轮廓自动适应生成紧凑网格（剔除纯透明边角与空单元格）
-    pub fn autofit_selected_mesh(&mut self) {
-        let Some(slot_idx) = self.selection.selected_slot.filter(|&i| i < self.document.skeleton.slots.len()) else {
+    // 打开自动网格详细设置面板（载入当前工程上次保存的参数，并在视口实时预览）
+    pub fn open_auto_mesh_dialog(&mut self) -> bool {
+        let Some(slot_idx) = self
+            .selection
+            .selected_slot
+            .filter(|&i| i < self.document.skeleton.slots.len())
+        else {
             self.status_message = "请先选中一个图像或网格插槽".to_string();
-            return;
+            return false;
         };
-        let cols = self.mesh.mesh_subdiv_cols.clamp(2, 24);
-        let rows = self.mesh.mesh_subdiv_rows.clamp(2, 24);
-        let tex_id = match self.document.attachment(slot_idx) {
-            Some(Attachment::Region(r)) => r.texture_id,
-            Some(Attachment::Mesh(m)) => m.texture_id,
-            _ => {
-                self.status_message = "当前插槽不是图像或网格，无法自动适应轮廓".to_string();
-                return;
-            }
-        };
-        let Some(pix) = self.document.textures.get_pixels(tex_id).cloned() else {
-            self.status_message = "无法读取贴图像素，请先检查图像路径".to_string();
-            return;
-        };
-        let (img_w, img_h, rgba) = (pix.0, pix.1, pix.2.as_slice());
-        let before = self.document.skeleton.clone();
-        match self.document.attachment(slot_idx).cloned() {
-            Some(Attachment::Region(reg)) => {
-                let mesh = autofit_region_to_mesh(&reg, img_w, img_h, rgba, cols, rows, 8);
-                let vc = mesh.vertices.len();
-                let tc = mesh.indices.len() / 3;
-                if let Some(att) = self.document.attachment_mut(slot_idx) { *att = Attachment::Mesh(mesh); }
-                self.complete_mesh_topology_op(slot_idx, before, true);
-                self.status_message = format!("已按轮廓描边扩补生成网格：{vc} 顶点 / {tc} 面");
-            }
-            Some(Attachment::Mesh(mut mesh)) => {
-                if autofit_existing_mesh(&mut mesh, img_w, img_h, rgba, cols, rows, 8) {
-                    let vc = mesh.vertices.len();
-                    let tc = mesh.indices.len() / 3;
-                    if let Some(att) = self.document.attachment_mut(slot_idx) { *att = Attachment::Mesh(mesh); }
-                    self.complete_mesh_topology_op(slot_idx, before, true);
-                    self.status_message = format!("已重新按轮廓描边扩补网格：{vc} 顶点 / {tc} 面");
-                }
-            }
-            _ => {}
+        if !matches!(
+            self.document.attachment(slot_idx),
+            Some(Attachment::Region(_) | Attachment::Mesh(_))
+        ) {
+            self.status_message = "当前插槽不是图像或网格，无法生成自动网格".to_string();
+            return false;
         }
+        self.view.modal_transform = None;
+        self.view.bone_extrude = None;
+        self.view.bone_subdivide = None;
+        self.view.mesh_subdivide = None;
+        self.view.viewport_context_menu = None;
+        self.view.auto_mesh = Some(super::session::AutoMeshDraft {
+            slot_idx,
+            settings: self.document.skeleton.auto_mesh_settings,
+        });
+        self.status_message = "自动网格设置：调整参数可实时预览，Enter 确认并保存到工程，Esc 取消".to_string();
+        true
+    }
+
+    // 取消自动网格设置面板（不改动当前工程与网格）
+    pub fn cancel_auto_mesh_dialog(&mut self) {
+        if self.view.auto_mesh.take().is_some() {
+            self.status_message = "已取消自动网格设置".to_string();
+        }
+    }
+
+    // 确认自动网格设置面板：保存参数到当前工程并立即生成网格
+    pub fn commit_auto_mesh_dialog(&mut self) -> bool {
+        let Some(draft) = self.view.auto_mesh.take() else {
+            return false;
+        };
+        self.selection.selected_slot = Some(draft.slot_idx);
+        self.apply_auto_mesh_settings(draft.settings) > 0
+    }
+
+    // 无副作用计算指定插槽在给定参数下的实时预览网格（供视口叠加绘制）
+    pub fn preview_auto_mesh_for_slot(
+        &self,
+        slot_idx: usize,
+        settings: AutoMeshSettings,
+    ) -> Option<MeshAttachment> {
+        let att = self.document.attachment(slot_idx)?;
+        let tex_id = match att {
+            Attachment::Region(r) => r.texture_id,
+            Attachment::Mesh(m) => m.texture_id,
+            _ => return None,
+        };
+        let pix = self.document.textures.get_pixels(tex_id)?;
+        let (img_w, img_h, rgba) = (pix.0, pix.1, pix.2.as_slice());
+        match att {
+            Attachment::Region(reg) => Some(autofit_region_to_mesh_with_settings(
+                reg, img_w, img_h, rgba, settings,
+            )),
+            Attachment::Mesh(mesh) => seric_core::mesh_advanced::refit_mesh_geometry(mesh, img_w, img_h, rgba, settings),
+            _ => None,
+        }
+    }
+
+    // 快捷键入口：直接按当前工程上次保存的自动网格参数对选中插槽执行自动构网（不弹设置窗）
+    pub fn autofit_selected_mesh(&mut self) {
+        let settings = self.document.skeleton.auto_mesh_settings;
+        self.apply_auto_mesh_settings(settings);
+    }
+
+    // 按指定详细参数为当前选中的一个或多个图像/网格插槽生成紧凑轮廓网格，并记住该参数到工程
+    pub fn apply_auto_mesh_settings(&mut self, settings: AutoMeshSettings) -> usize {
+        let mut targets = self.active_selected_slots();
+        if targets.is_empty()
+            && let Some(si) = self
+                .selection
+                .selected_slot
+                .filter(|&i| i < self.document.skeleton.slots.len())
+        {
+            targets.push(si);
+        }
+        if targets.is_empty() {
+            self.status_message = "请先选中一个图像或网格插槽".to_string();
+            return 0;
+        }
+
+        let before = self.document.skeleton.clone();
+        let mut built_count = 0usize;
+        let mut total_verts = 0usize;
+        let mut total_tris = 0usize;
+        let mut last_slot = targets[0];
+
+        for &slot_idx in &targets {
+            let tex_id = match self.document.attachment(slot_idx) {
+                Some(Attachment::Region(r)) => r.texture_id,
+                Some(Attachment::Mesh(m)) => m.texture_id,
+                _ => continue,
+            };
+            let Some(pix) = self.document.textures.get_pixels(tex_id).cloned() else {
+                continue;
+            };
+            let (img_w, img_h, rgba) = (pix.0, pix.1, pix.2.as_slice());
+            let Some(att) = self.document.attachment_mut(slot_idx) else {
+                continue;
+            };
+            let (vertices, triangles) = match att {
+                Attachment::Region(reg) => {
+                    let mesh = autofit_region_to_mesh_with_settings(reg, img_w, img_h, rgba, settings);
+                    let counts = (mesh.vertices.len(), mesh.indices.len() / 3);
+                    *att = Attachment::Mesh(mesh);
+                    counts
+                }
+                Attachment::Mesh(mesh) => {
+                    if !autofit_existing_mesh_with_settings(mesh, img_w, img_h, rgba, settings) {
+                        continue;
+                    }
+                    (mesh.vertices.len(), mesh.indices.len() / 3)
+                }
+                _ => continue,
+            };
+            built_count += 1;
+            total_verts += vertices;
+            total_tris += triangles;
+            last_slot = slot_idx;
+        }
+
+        if built_count == 0 {
+            self.document.skeleton = before;
+            self.status_message = "无法读取贴图像素或所选插槽不支持自动构网".to_string();
+            return 0;
+        }
+        self.document.skeleton.auto_mesh_settings = settings;
+        self.complete_mesh_topology_op(last_slot, before, true);
+        self.status_message = if built_count == 1 {
+            format!(
+                "已按自动网格参数生成：{total_verts} 顶点 / {total_tris} 面（密度 {:.1} · 外边 {:.0}px · 内边 {:.0}px）",
+                settings.interior_density, settings.outer_margin_px, settings.inner_margin_px
+            )
+        } else {
+            format!(
+                "已为 {built_count} 个图像批量生成自动网格（共 {total_verts} 顶点 / {total_tris} 面）"
+            )
+        };
+        built_count
     }
 
     // 对当前网格执行拓扑安全反细分（边坍缩降面，保留外轮廓、UV 与蒙皮权重）
@@ -1257,7 +1365,7 @@ impl SericApp {
 }
 
 // 按局部变换矩阵换算刚性附件坐标（保持世界视觉位置、旋转与尺寸不变）
-fn transform_rigid_attachment(att: &mut Attachment, rel: Affine2D) {
+pub(crate) fn transform_rigid_attachment(att: &mut Attachment, rel: Affine2D) {
     match att {
         Attachment::Region(r) => {
             let local = Affine2D::from_trs(r.x, r.y, r.rotation, 1.0, 1.0);
@@ -1617,5 +1725,52 @@ mod tests {
         assert!((app.slot_editor_alpha_scale(reg_slot) - 0.24).abs() < 1e-4);
         app.rebuild_render_data();
         assert!((app.document.instance.slot_states[reg_slot].color.a - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn auto_mesh_panel_remembers_project_settings_and_shortcut_reuses_them() {
+        let mut app = SericApp::new();
+        let png_path = std::env::temp_dir().join(format!(
+            "seric_auto_mesh_panel_test_{}.png",
+            std::process::id()
+        ));
+        let mut img = image::RgbaImage::new(96, 96);
+        for y in 16..80 {
+            for x in 16..80 {
+                img.put_pixel(x, y, image::Rgba([180, 210, 240, 255]));
+            }
+        }
+        img.save(&png_path).expect("应能写出测试 PNG");
+        assert!(app.import_png_path(&png_path));
+        let slot_idx = app.selection.selected_slot.unwrap();
+
+        // 打开面板修改详细参数并确认生成
+        assert!(app.open_auto_mesh_dialog());
+        let custom = AutoMeshSettings {
+            interior_density: 1.45,
+            outer_margin_px: 7.5,
+            inner_margin_px: 12.0,
+            contour_spacing_px: 16.0,
+            alpha_threshold: 24,
+        };
+        app.view.auto_mesh.as_mut().unwrap().settings = custom;
+        assert!(app.commit_auto_mesh_dialog());
+        assert!(app.view.auto_mesh.is_none());
+        assert_eq!(app.document.skeleton.auto_mesh_settings, custom);
+        assert!(matches!(app.document.attachment(slot_idx), Some(Attachment::Mesh(_))));
+
+        // 工程 JSON 序列化应完整保留上次参数
+        let json = seric_core::to_json_string(&app.document.skeleton).unwrap();
+        let reloaded = seric_core::from_json_str(&json).unwrap();
+        assert_eq!(reloaded.auto_mesh_settings, custom);
+
+        // 再次打开面板应自动回显上次参数；快捷键入口应直接使用该参数生成
+        assert!(app.open_auto_mesh_dialog());
+        assert_eq!(app.view.auto_mesh.as_ref().unwrap().settings, custom);
+        app.cancel_auto_mesh_dialog();
+        app.autofit_selected_mesh();
+        assert_eq!(app.document.skeleton.auto_mesh_settings, custom);
+
+        let _ = std::fs::remove_file(&png_path);
     }
 }

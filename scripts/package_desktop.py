@@ -2,6 +2,7 @@
 import argparse
 import json
 import plistlib
+import re
 import subprocess
 import sys
 import tarfile
@@ -91,13 +92,19 @@ def stage(args, base, system, arch, version, metadata):
         file.chmod(0o755)
     copy_sources(ROOT / "locales", resources / "locales", ("README.md", "??-??.json"))
     copy_sources(ROOT / "tutorials", resources / "tutorials", ("README.md", "0[1-8]_*.json"))
-    for plugin, entry in (("js_bounce_anim", "main.js"), ("lua_pose_tools", "main.lua"), ("py_rig_helper", "main.py")):
+    for plugin, entry in (("js_bounce_anim", "main.js"), ("lua_pose_tools", "main.lua")):
         copy_sources(ROOT / "plugins" / plugin, resources / "plugins" / plugin, ("plugin.json", entry))
     plugin = "seric_plugin_sample.dll" if win else "libseric_plugin_sample." + ("dylib" if mac else "so")
     copy(args.artifacts / plugin, resources / "plugins" / plugin)
     for doc in ("plugin-dev-guide.md", "ai-mcp-guide.md"):
         copy(ROOT / "docs" / doc, base / "docs" / doc)
-    copy(ROOT / "README.md", base / "README.md")
+    images = set()
+    for name in ("README.md", "README.en.md"):
+        readme = ROOT / name
+        copy(readme, base / name)
+        images.update(re.findall(r'<img\s+src="(site/assets/[^"]+)"', readme.read_text(encoding="utf-8")))
+    for image in sorted(images):
+        copy(ROOT / image, base / image)
     copy(ROOT / "LICENSE.txt", base / "LICENSE.txt")
     notices(metadata, base / "licenses")
     runtime_files(args, base, system, arch)

@@ -330,6 +330,7 @@ impl SericApp {
         let msg = format!("● 已写入网格 FFD 变形帧 @ {time:.2}s → {sname}");
         self.document.auto_key_feedback = Some((msg.clone(), 2.0));
         self.status_message = msg;
+        self.tutorial.push_event("key_mesh_deform");
     }
 
     // 将当前时间点的网格 FFD 变形归零（一键复原拉伸/弯曲状态并记录关键帧）
@@ -368,19 +369,23 @@ impl SericApp {
         false
     }
 
-    // 确认当前钢笔描边草稿并自动生成三角网格（保留原网格权重与 FFD 变形轨道）
-    pub fn commit_pen_contour_mesh(&mut self, slot_idx: usize) -> bool {
-        if self.mesh.pen_trace_contour.len() < 3 {
-            self.status_message = "请至少点击 3 个轮廓点围成区域，再生成网格".to_string();
-            return false;
+    // 按当前钢笔轮廓与内部点生成预览网格（不改动文档状态，供描边过程实时线框预览与最终提交复用）
+    pub fn preview_pen_contour_mesh(
+        &self,
+        slot_idx: usize,
+        contour: &[Vec2],
+        interior: &[Vec2],
+    ) -> Result<MeshAttachment, String> {
+        if contour.len() < 3 {
+            return Err("请至少点击 3 个轮廓点围成区域，再生成网格".to_string());
         }
-        let Some(att_snap) = self.document.attachment(slot_idx).cloned() else {
-            return false;
+        let Some(att) = self.document.attachment(slot_idx) else {
+            return Err("当前插槽无可用图像附件".to_string());
         };
-        let result = match &att_snap {
+        match att {
             Attachment::Region(r) => build_mesh_from_contour(
-                &self.mesh.pen_trace_contour,
-                &self.mesh.pen_trace_interior,
+                contour,
+                interior,
                 self.mesh.pen_trace_density,
                 ContourUvSource::Region(r),
                 r.name.clone(),
@@ -388,8 +393,8 @@ impl SericApp {
                 r.texture_id,
             ),
             Attachment::Mesh(m) => build_mesh_from_contour(
-                &self.mesh.pen_trace_contour,
-                &self.mesh.pen_trace_interior,
+                contour,
+                interior,
                 self.mesh.pen_trace_density,
                 ContourUvSource::Mesh(m),
                 m.name.clone(),
@@ -397,7 +402,20 @@ impl SericApp {
                 m.texture_id,
             ),
             _ => Err("仅支持对图像或网格附件执行钢笔描边构网".to_string()),
-        };
+        }
+    }
+
+    // 确认当前钢笔描边草稿并自动生成三角网格（保留原网格权重与 FFD 变形轨道）
+    pub fn commit_pen_contour_mesh(&mut self, slot_idx: usize) -> bool {
+        if self.mesh.pen_trace_contour.len() < 3 {
+            self.status_message = "请至少点击 3 个轮廓点围成区域，再生成网格".to_string();
+            return false;
+        }
+        let result = self.preview_pen_contour_mesh(
+            slot_idx,
+            &self.mesh.pen_trace_contour,
+            &self.mesh.pen_trace_interior,
+        );
 
         match result {
             Ok(new_mesh) => {
@@ -598,6 +616,7 @@ impl SericApp {
         self.refresh_pose();
         let sname = self.document.skeleton.slots[slot_idx].name.clone();
         self.status_message = format!("动画 · 变形帧模式 · '{sname}'（V 顶点 / L 晶格 / C 控制点 · 按 I 写变形帧 · Esc 回骨骼）");
+        self.tutorial.push_event("enter_animate_deform");
     }
 
     // 在动画模式内退出变形帧子模式，立即切回骨骼姿态 K 帧
@@ -632,7 +651,7 @@ mod tests {
             .position(|s| matches!(s.attachment, Some(Attachment::Region(_) | Attachment::Mesh(_))))
             .expect("演示工程应含可编辑图像插槽");
 
-        // 1. 钢笔描边自动构网
+        // 1. 钢笔描边实时预览与自动构网（预览与提交拓扑完全一致且不提前改动附件）
         app.mesh.pen_trace_contour = vec![
             Vec2::new(-30.0, -30.0),
             Vec2::new(30.0, -30.0),
@@ -640,11 +659,16 @@ mod tests {
             Vec2::new(-25.0, 30.0),
         ];
         app.mesh.pen_trace_density = 1.0;
+        let preview = app
+            .preview_pen_contour_mesh(slot_idx, &app.mesh.pen_trace_contour, &app.mesh.pen_trace_interior)
+            .expect("钢笔轮廓预览应成功生成三角网格");
         assert!(app.commit_pen_contour_mesh(slot_idx));
-        let vert_count = match app.document.attachment(slot_idx) {
-            Some(Attachment::Mesh(m)) => m.vertices.len(),
+        let (vert_count, idx_count) = match app.document.attachment(slot_idx) {
+            Some(Attachment::Mesh(m)) => (m.vertices.len(), m.indices.len()),
             _ => panic!("钢笔构网后应为 MeshAttachment"),
         };
+        assert_eq!(vert_count, preview.vertices.len());
+        assert_eq!(idx_count, preview.indices.len());
         assert!(vert_count >= 5);
 
         // 2. 切入动画模式并拉动晶格顶行录制 FFD 关键帧

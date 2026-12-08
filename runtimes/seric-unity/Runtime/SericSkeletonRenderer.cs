@@ -23,6 +23,8 @@ namespace Seric.Unity
         public Material additiveMaterial;
         public Material multiplyMaterial;
         public Material screenMaterial;
+        // 按插槽原名覆盖运行时自定义材质（如火焰、溶解、置换 Shader），未配置的插槽继续走默认合批。
+        public List<SlotMaterialOverride> customSlotMaterials = new List<SlotMaterialOverride>();
 
         public event Action<string> OnSericEvent;
 
@@ -98,6 +100,7 @@ namespace Seric.Unity
                 SericNative.seric_instance_set_track(_instance, _skeleton, 0, defaultAnimation, looping, 1f, 0f);
                 if (TryGetComponent<SericAnimation>(out var driver) && !string.IsNullOrEmpty(driver.initialSkin) && !SetSkin(driver.initialSkin))
                     Debug.LogWarning("Seric 找不到初始皮肤 " + driver.initialSkin, this);
+                ApplyConfiguredSlotMaterials();
             }
             else Debug.LogError("无法读取 Seric 骨架：" + Marshal.PtrToStringUTF8(SericNative.seric_last_error()), this);
         }
@@ -237,7 +240,8 @@ namespace Seric.Unity
                     _subIndices.Add((int)iPtr[cmd.indexOffset + k]);
                 }
                 _mesh.SetTriangles(_subIndices, c, false);
-                Material material = ResolveMaterial(cmd.blendMode);
+                uint matId = SericNative.seric_instance_command_material(_instance, (uint)c);
+                Material material = ResolveCommandMaterial(matId, cmd.blendMode);
                 if (_assigned[c] != material) { _assigned[c] = material; changed = true; }
             }
             _mesh.RecalculateBounds();
@@ -290,6 +294,7 @@ namespace Seric.Unity
             if (_skeleton != IntPtr.Zero) SericNative.seric_skeleton_free(_skeleton);
             _instance = _skeleton = IntPtr.Zero;
             ReleaseRuntimePages();
+            ResetCustomSlotMaterialTable();
             _texturePages.Clear();
             _missingPage = null;
         }

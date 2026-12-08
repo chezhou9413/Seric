@@ -14,7 +14,7 @@ use crate::ui::timeline_key_inspector::{
 };
 use crate::ui::timeline_ops::{
     BoneChannelKind, DopeDragMode, DopeKeyId, DopeKeyTarget, DopesheetState, apply_batch_retime,
-    collect_summary_times, collect_target_times, copy_selected_keys, delete_selected_dope_keys,
+    collect_target_times, index_selected_times, quantize_ms, copy_selected_keys, delete_selected_dope_keys,
     offset_cycle_tracks, paste_clipboard_keys, repeat_selected_to_end,
 };
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Vec2};
@@ -446,9 +446,10 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         InspectorAction::None => {}
     }
 
-    // 音频轨道存在时在标尺上方提供紧凑 BPM / 起始偏移 / 静音 / 删除微调条
+    // 音频轨道存在时在标尺上方提供紧凑 BPM / 起始偏移 / 静音 / 自动口型 / 删除微调条
     if !app.document.skeleton.audio_tracks.is_empty() {
         let mut remove_audio: Option<usize> = None;
+        let mut open_lipsync_track: Option<usize> = None;
         egui::Frame::new()
             .fill(pal.bg_panel)
             .stroke(Stroke::new(1.0_f32, pal.border_dark))
@@ -491,12 +492,29 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                                 app.stop_audio_playback();
                             }
                         }
+                        if ui
+                            .small_button(
+                                egui::RichText::new(lang.text("自动口型", "Lip Sync"))
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(106, 224, 248)),
+                            )
+                            .on_hover_text(lang.text(
+                                "根据当前音轨自动生成嘴部插槽附件帧或下巴/滑块控制骨口型帧",
+                                "Generate slot attachment or bone lip-sync keyframes from this audio track",
+                            ))
+                            .clicked()
+                        {
+                            open_lipsync_track = Some(ti);
+                        }
                         if ui.small_button("×").clicked() {
                             remove_audio = Some(ti);
                         }
                     }
                 });
             });
+        if let Some(ti) = open_lipsync_track {
+            app.open_lipsync_window(Some(ti));
+        }
         if let Some(ti) = remove_audio {
             app.push_history_snapshot();
             app.document.skeleton.audio_tracks.remove(ti);
@@ -1289,10 +1307,20 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                 // 音频参考与次级动画工具下拉菜单（收拢低频操作，保持主工具条清爽不拥挤）
                 let audio_resp = ui
                     .small_button(egui::RichText::new(lang.text("+ 音频", "+ Audio")).size(10.5))
-                    .on_hover_text(lang.text("导入本地 WAV 音频并在时间轴显示波形与节拍线", "Import WAV audio waveform for lip-sync & beat timing"));
+                    .on_hover_text(lang.text("导入本地 WAV 音频（也可在「工具」或「自动口型」载入内置测试音频）", "Import WAV audio waveform (or load built-in test audio from Tools / Lip Sync)"));
                 app.record_tutorial_target("btn_add_audio", audio_resp.rect);
                 if audio_resp.clicked() {
-                    app.import_audio_clip_dialog();
+                    app.import_audio_clip_dialog(ui.ctx());
+                }
+                let lip_resp = ui
+                    .small_button(egui::RichText::new(lang.text("自动口型", "Lip Sync")).size(10.5))
+                    .on_hover_text(lang.text(
+                        "根据 WAV 配音自动生成口型关键帧（支持嘴部插槽换图、下巴/控制骨驱动与内置测试音频）",
+                        "Generate lip-sync keyframes from WAV audio (slot attachments, jaw/slider bone, or built-in test voice)",
+                    ));
+                app.record_tutorial_target("btn_lipsync", lip_resp.rect);
+                if lip_resp.clicked() {
+                    app.open_lipsync_window(None);
                 }
                 if !app.document.skeleton.audio_tracks.is_empty() {
                     if ui
@@ -1312,7 +1340,10 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                 }
 
                 let step_1f = 1.0 / fps as f32;
-                ui.menu_button(egui::RichText::new(lang.text("工具 ▾", "Tools ▾")).size(10.5), |ui| {
+                let tools_menu_resp = ui.menu_button(
+                    egui::RichText::new(format!("{}   ", lang.text("工具", "Tools"))).size(10.5),
+                    |ui| {
+                    app.tutorial.any_menu_open = true;
                     ui.set_min_width(196.0);
                     if ui.add_enabled(sel_cnt > 1, egui::Button::new(lang.text("循环关键帧到动画末尾", "Repeat Keys to Animation End")))
                         .on_hover_text(lang.text("用前两个时间点的间隔衔接下一轮，保留已有关键帧。", "Repeat with the first spacing between cycles, preserving existing keys."))
@@ -1330,6 +1361,30 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                     .clicked()
                     {
                         app.key_current_draw_order();
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::Play,
+                        Color32::from_rgb(106, 224, 248),
+                        lang.text("音频自动口型...", "Audio Auto Lip-Sync..."),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.open_lipsync_window(None);
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(
+                        ui,
+                        SvgIcon::Play,
+                        pal.accent_warm,
+                        lang.text("载入内置测试音频 (AIUEO)", "Load Built-in Test Audio (AIUEO)"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        app.load_builtin_demo_audio();
                         ui.close_menu();
                     }
                     ui.separator();
@@ -1422,6 +1477,15 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                         ui.close_menu();
                     }
                 });
+                // 用矢量下拉箭头替代字体缺字符号，避免显示为方块
+                let chevron_rect = egui::Rect::from_center_size(
+                    egui::Pos2::new(
+                        tools_menu_resp.response.rect.right() - 8.5,
+                        tools_menu_resp.response.rect.center().y + 0.5,
+                    ),
+                    egui::Vec2::splat(9.5),
+                );
+                svg_icons::paint_svg(ui.painter(), chevron_rect, SvgIcon::ChevronDown, pal.text_muted);
 
                 ui.separator();
                 // 时间轴横向缩放组（内联流式排列，任何宽度下都不会与左侧按钮重叠）
@@ -1617,7 +1681,7 @@ fn handle_dopesheet_shortcuts(
         && let Some(ai) = app.document.instance.current_animation
         && let Some(anim) = app.document.skeleton.animations.get(ai)
     {
-        app.document.dopesheet.selected_keys = collect_summary_times(anim)
+        app.document.dopesheet.selected_keys = collect_target_times(anim, DopeKeyTarget::Summary, f32::NEG_INFINITY..=f32::INFINITY)
             .into_iter()
             .map(|t| DopeKeyId::new(DopeKeyTarget::Summary, t))
             .collect();
@@ -1736,6 +1800,10 @@ fn collect_box_selected_keys(
     } else {
         Vec::new()
     };
+    let dope = &app.document.dopesheet;
+    let min_t = dope.x_to_time(sel_rect.left() - 4.0, track_left, track_w, anim.duration);
+    let max_t = dope.x_to_time(sel_rect.right() + 4.0, track_left, track_w, anim.duration);
+    let mut seen = index_selected_times(&picked);
     let summary_only = sel_rect.bottom() <= body_rect.top() + ROW_H + 2.0;
     for (r, row) in rows.iter().enumerate() {
         let y_mid = body_rect.top() + r as f32 * ROW_H + ROW_H * 0.5;
@@ -1748,11 +1816,11 @@ fn collect_box_selected_keys(
         if target == DopeKeyTarget::Summary && !summary_only {
             continue;
         }
-        for t in collect_target_times(anim, target) {
+        for t in collect_target_times(anim, target, min_t..=max_t) {
             let x = app.document.dopesheet.time_to_x(t, track_left, track_w);
             if x >= sel_rect.left() - 4.0 && x <= sel_rect.right() + 4.0 {
                 let id = DopeKeyId::new(target, t);
-                if !picked.contains(&id) {
+                if seen.entry(target).or_default().insert(id.time_ms) {
                     picked.push(id);
                 }
             }
@@ -2036,25 +2104,25 @@ fn paint_dopesheet_body(
             .or_else(|| app.document.skeleton.audio_tracks.first())
     {
         let bpm = track.bpm.clamp(30.0, 300.0);
-        let beat_sec = 60.0 / bpm;
-        let mut idx = 0usize;
-        let mut t = track.start_time.rem_euclid(beat_sec);
-        while t <= duration + 1e-4 && idx < 400 {
+        let beat_sec = 60.0 / f64::from(bpm);
+        let origin = f64::from(track.start_time);
+        let span = f64::from(dope.view_t_max - dope.view_t_min);
+        let pixels_per_beat = beat_sec * f64::from(track_w.max(1.0)) / span.max(1e-4);
+        //缩小时只保留间距足够的整小节，放大时从当前可见的第一拍开始绘制。
+        let step = if pixels_per_beat >= 4.0 { 1.0 } else { (1.0 / pixels_per_beat).ceil() * 4.0 };
+        let interval = beat_sec * step;
+        let first = ((f64::from(dope.view_t_min) - origin) / interval).ceil() as i64;
+        let last = ((f64::from(dope.view_t_max.min(duration)) - origin) / interval).floor() as i64;
+        for index in first..=last {
+            let t = (origin + index as f64 * interval) as f32;
             let x = dope.time_to_x(t, track_left, track_w);
-            if x >= track_left && x <= track_left + track_w {
-                let strong = idx.is_multiple_of(4);
-                let col = if strong {
-                    Color32::from_rgba_unmultiplied(112, 224, 178, 86)
-                } else {
-                    Color32::from_rgba_unmultiplied(112, 224, 178, 36)
-                };
-                painter.line_segment(
-                    [Pos2::new(x, body_rect.top()), Pos2::new(x, body_rect.bottom())],
-                    Stroke::new(if strong { 1.2_f32 } else { 0.8_f32 }, col),
-                );
-            }
-            t += beat_sec;
-            idx += 1;
+            let strong = step >= 4.0 || index.rem_euclid(4) == 0;
+            let alpha = if strong { 86 } else { 36 };
+            let color = Color32::from_rgba_unmultiplied(112, 224, 178, alpha);
+            painter.line_segment(
+                [Pos2::new(x, body_rect.top()), Pos2::new(x, body_rect.bottom())],
+                Stroke::new(if strong { 1.2_f32 } else { 0.8_f32 }, color),
+            );
         }
     }
 
@@ -2072,6 +2140,9 @@ fn paint_dopesheet_body(
     let last_row = (((clip.bottom() - body_rect.top()) / ROW_H).ceil().max(0.0) as usize)
         .min(rows.len());
 
+    let selected = index_selected_times(&dope.selected_keys);
+    let edge_time = (dope.view_t_max - dope.view_t_min) * 6.0 / track_w.max(1.0);
+    let visible = (dope.view_t_min - edge_time)..=(dope.view_t_max + edge_time);
     for (r, row) in rows.iter().enumerate().skip(first_row).take(last_row.saturating_sub(first_row)) {
         let y_top = body_rect.top() + r as f32 * ROW_H;
         let y_mid = y_top + ROW_H * 0.5;
@@ -2091,6 +2162,17 @@ fn paint_dopesheet_body(
             Stroke::new(1.0_f32, pal.border_dark),
         );
 
+        let draw_keys = |color| {
+            if let Some(anim) = anim && let Some(target) = row_to_key_target(row) {
+                let times = collect_target_times(anim, target, visible.clone());
+                draw_row_keys(&painter, selected.get(&target), &times, track_left, track_w, y_mid, dope, app.document.instance.time, color);
+            }
+        };
+        let draw_labeled_track = |label: &str, color| {
+            label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, color);
+            label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), color);
+            draw_keys(color);
+        };
         match row {
             DopeRow::Summary => {
                 painter.rect_filled(
@@ -2105,20 +2187,7 @@ fn paint_dopesheet_body(
                     egui::FontId::proportional(11.0),
                     pal.text_primary,
                 );
-                if let Some(a) = anim {
-                    let times = collect_summary_times(a);
-                    draw_row_keys(
-                        &painter,
-                        DopeKeyTarget::Summary,
-                        &times,
-                        track_left,
-                        track_w,
-                        y_mid,
-                        dope,
-                        app.document.instance.time,
-                        theme::palette().text_primary,
-                    );
-                }
+                draw_keys(pal.text_primary);
             }
             DopeRow::BoneHeader { bone_idx, tag, tag_col, is_primary } => {
                 if *is_primary {
@@ -2155,11 +2224,7 @@ fn paint_dopesheet_body(
                     egui::FontId::proportional(11.0),
                     if *is_primary { Color32::WHITE } else { theme::palette().text_primary },
                 );
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::BoneHeader { bone_idx: *bone_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, theme::KEY_YELLOW);
-                }
+                draw_keys(theme::KEY_YELLOW);
             }
             DopeRow::BoneChannel { bone_idx, channel, label, dot_col } => {
                 let dirty_ch = app
@@ -2182,108 +2247,17 @@ fn paint_dopesheet_body(
                     egui::FontId::proportional(10.5),
                     if dirty_ch { theme::AUTO_KEY_RED } else { theme::palette().text_muted },
                 );
-                if let Some(a) = anim
-                    && let Some(target) = row_to_key_target(row)
-                {
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, theme::KEY_YELLOW);
-                }
+                draw_keys(theme::KEY_YELLOW);
             }
-            DopeRow::IkTrack { constraint_idx, label } => {
-                let col = Color32::from_rgb(76, 224, 198);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::IkTrack { constraint_idx: *constraint_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::TransformTrack { constraint_idx, label } => {
-                let col = theme::palette().accent_warm;
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::TransformTrack { constraint_idx: *constraint_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::PathTrack { constraint_idx, label } => {
-                let col = Color32::from_rgb(196, 152, 255);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::PathTrack { constraint_idx: *constraint_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::PhysicsTrack { constraint_idx, label } => {
-                let col = Color32::from_rgb(106, 178, 255);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::PhysicsTrack { constraint_idx: *constraint_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::SlotColor { slot_idx, label } => {
-                let col = Color32::from_rgb(245, 162, 112);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::SlotColor { slot_idx: *slot_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::SlotVisible { slot_idx, label } => {
-                let col = Color32::from_rgb(138, 210, 152);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::SlotVisible { slot_idx: *slot_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::SlotAttachment { slot_idx, label } => {
-                let col = Color32::from_rgb(236, 198, 96);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::SlotAttachment { slot_idx: *slot_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::DeformTrack { slot_idx, label } => {
-                let col = Color32::from_rgb(92, 224, 212);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(Pos2::new(body_rect.left() + 18.0, y_mid), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(10.5), col);
-                if let Some(a) = anim {
-                    let target = DopeKeyTarget::DeformTrack { slot_idx: *slot_idx };
-                    let times = collect_target_times(a, target);
-                    draw_row_keys(&painter, target, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
-            DopeRow::DrawOrder => {
-                let col = Color32::from_rgb(218, 138, 255);
-                label_painter.circle_filled(Pos2::new(body_rect.left() + 10.0, y_mid), 3.0, col);
-                label_painter.text(
-                    Pos2::new(body_rect.left() + 18.0, y_mid),
-                    egui::Align2::LEFT_CENTER,
-                    lang.text("[绘制顺序] DrawOrder", "[DrawOrder]"),
-                    egui::FontId::proportional(10.5),
-                    col,
-                );
-                if let Some(a) = anim {
-                    let times = collect_target_times(a, DopeKeyTarget::DrawOrder);
-                    draw_row_keys(&painter, DopeKeyTarget::DrawOrder, &times, track_left, track_w, y_mid, dope, app.document.instance.time, col);
-                }
-            }
+            DopeRow::IkTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(76, 224, 198)),
+            DopeRow::TransformTrack { label, .. } => draw_labeled_track(label, theme::palette().accent_warm),
+            DopeRow::PathTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(196, 152, 255)),
+            DopeRow::PhysicsTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(106, 178, 255)),
+            DopeRow::SlotColor { label, .. } => draw_labeled_track(label, Color32::from_rgb(245, 162, 112)),
+            DopeRow::SlotVisible { label, .. } => draw_labeled_track(label, Color32::from_rgb(138, 210, 152)),
+            DopeRow::SlotAttachment { label, .. } => draw_labeled_track(label, Color32::from_rgb(236, 198, 96)),
+            DopeRow::DeformTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(92, 224, 212)),
+            DopeRow::DrawOrder => draw_labeled_track(lang.text("[绘制顺序] DrawOrder", "[DrawOrder]"), Color32::from_rgb(218, 138, 255)),
             DopeRow::AudioTrack { track_idx, label } => {
                 if let Some(tr) = app.document.skeleton.audio_tracks.get(*track_idx) {
                     let col = if tr.muted {
@@ -2298,7 +2272,7 @@ fn paint_dopesheet_body(
                         egui::FontId::proportional(10.5),
                         col,
                     );
-                    if let Some(wav) = app.audio.waveforms.get(&tr.path) {
+                    if let Some(wav) = app.audio.waveform(&tr.path) {
                         let start_x = dope.time_to_x(tr.start_time, track_left, track_w);
                         let end_x = dope.time_to_x(tr.start_time + wav.duration_sec, track_left, track_w);
                         let clip_l = start_x.max(track_left);
@@ -2612,7 +2586,7 @@ fn channel_intersects(a: KeyChannels, b: KeyChannels) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn draw_row_keys(
     painter: &egui::Painter,
-    target: DopeKeyTarget,
+    selected_times: Option<&std::collections::HashSet<i64>>,
     times: &[f32],
     track_left: f32,
     track_w: f32,
@@ -2632,7 +2606,7 @@ fn draw_row_keys(
         if x < left_limit || x > right_limit {
             continue;
         }
-        let selected = dope.is_key_selected(target, t);
+        let selected = selected_times.is_some_and(|keys| keys.contains(&quantize_ms(t)));
         let near = (t - now).abs() < 0.025;
         let (radius, fill, border) = if selected {
             (5.3, selected_fill, border_selected)
@@ -2688,7 +2662,9 @@ fn find_hit_key_time(
     track_w: f32,
     dope: &DopesheetState,
 ) -> Option<f32> {
-    collect_target_times(anim, target)
+    let min_t = dope.x_to_time(cursor_x - 8.5, track_left, track_w, anim.duration);
+    let max_t = dope.x_to_time(cursor_x + 8.5, track_left, track_w, anim.duration);
+    collect_target_times(anim, target, min_t..=max_t)
         .into_iter()
         .filter_map(|t| {
             let x = dope.time_to_x(t, track_left, track_w);

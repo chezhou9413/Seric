@@ -10,11 +10,20 @@ TArray<FString> USericComponent::GetPreviewSlotOptions() const
 }
 
 #if WITH_EDITOR
-//在编辑器里切换选择时立刻刷新当前网格。
+//在编辑器里切换选择或自定义插槽材质时立刻刷新当前网格。
 void USericComponent::PostEditChangeProperty(FPropertyChangedEvent& Event)
 {
-    if (Event.GetPropertyName() == GET_MEMBER_NAME_CHECKED(USericComponent, HighlightedSlot))
+    const FName Prop = Event.GetPropertyName();
+    if (Prop == GET_MEMBER_NAME_CHECKED(USericComponent, HighlightedSlot))
+    {
         HighlightSlot(HighlightedSlot);
+    }
+    else if (Prop == GET_MEMBER_NAME_CHECKED(USericComponent, CustomSlotMaterials) && Instance && Skeleton)
+    {
+        ApplyConfiguredSlotMaterials();
+        seric_instance_build_render(Instance, Skeleton);
+        RebuildProceduralMesh();
+    }
     Super::PostEditChangeProperty(Event);
 }
 #endif
@@ -88,4 +97,62 @@ void USericComponent::ResetSericPhysics()
 bool USericComponent::TranslatePhysics(float Dx, float Dy)
 {
     return Instance && seric_instance_translate_physics(Instance, Dx, Dy);
+}
+
+//按材质对象分配稳定非零 ID，同一材质复用于相邻插槽时自动合批。
+uint32 USericComponent::RegisterCustomMaterial(UMaterialInterface* Material)
+{
+    if (!Material) return 0;
+    for (const TPair<uint32, TObjectPtr<UMaterialInterface>>& Pair : CustomMaterialById)
+    {
+        if (Pair.Value.Get() == Material) return Pair.Key;
+    }
+    const uint32 Id = NextCustomMaterialId++;
+    CustomMaterialById.Add(Id, Material);
+    return Id;
+}
+
+//将组件上配置的 CustomSlotMaterials 同步到原生实例。
+void USericComponent::ApplyConfiguredSlotMaterials()
+{
+    CustomMaterialById.Reset();
+    NextCustomMaterialId = 1;
+    if (!Instance) return;
+    seric_instance_clear_slot_materials(Instance);
+    if (!Character) return;
+    for (const TPair<FName, TObjectPtr<UMaterialInterface>>& Pair : CustomSlotMaterials)
+    {
+        if (Pair.Key.IsNone() || !Pair.Value) continue;
+        const int32 SlotIndex = Character->Slots.IndexOfByKey(Pair.Key.ToString());
+        if (SlotIndex == INDEX_NONE) continue;
+        seric_instance_set_slot_material(Instance, static_cast<uint32>(SlotIndex), RegisterCustomMaterial(Pair.Value.Get()));
+    }
+}
+
+//按插槽原名替换为自定义材质，传空指针恢复默认合批。
+bool USericComponent::SetSlotMaterial(FName SlotName, UMaterialInterface* Material)
+{
+    if (SlotName.IsNone()) return false;
+    if (Material) CustomSlotMaterials.Add(SlotName, Material);
+    else CustomSlotMaterials.Remove(SlotName);
+    if (!Instance || !Skeleton || !Character) return false;
+    const int32 SlotIndex = Character->Slots.IndexOfByKey(SlotName.ToString());
+    if (SlotIndex == INDEX_NONE) return false;
+    if (!seric_instance_set_slot_material(Instance, static_cast<uint32>(SlotIndex), RegisterCustomMaterial(Material)))
+        return false;
+    seric_instance_build_render(Instance, Skeleton);
+    RebuildProceduralMesh();
+    return true;
+}
+
+//清除全部插槽的自定义材质覆盖并恢复默认合批。
+void USericComponent::ClearSlotMaterials()
+{
+    CustomSlotMaterials.Reset();
+    CustomMaterialById.Reset();
+    NextCustomMaterialId = 1;
+    if (!Instance || !Skeleton) return;
+    seric_instance_clear_slot_materials(Instance);
+    seric_instance_build_render(Instance, Skeleton);
+    RebuildProceduralMesh();
 }

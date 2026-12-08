@@ -142,6 +142,7 @@ pub fn tool_create_project(args: &Value) -> Result<Value, String> {
             hierarchy_groups: Vec::new(),
             control_pins: Vec::new(),
             audio_tracks: Vec::new(),
+            auto_mesh_settings: Default::default(),
             update_order: vec![0],
             topology_revision: 0,
         }

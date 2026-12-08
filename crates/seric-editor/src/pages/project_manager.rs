@@ -126,10 +126,10 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                 if ui.button(lang.text("打开工程 (.seric)...", "Open Project (.seric)...")).clicked() {
                     app.open_seric_dialog(ui.ctx());
                 }
-                if ui.button(lang.text("导入 Spine...", "Import Spine...")).clicked() {
+                if ui.button(lang.text("导入骨骼 (.json/.skel)...", "Import Skeleton (.json/.skel)...")).clicked() {
                     app.import_spine_dialog(ui.ctx());
                 }
-                if ui.button(lang.text("导入 Live2D...", "Import Live2D...")).clicked() {
+                if ui.button(lang.text("导入立绘模型 (.model3)...", "Import Model (.model3)...")).clicked() {
                     app.import_live2d_dialog(ui.ctx());
                 }
                 if ui.button(lang.text("导入 PSD...", "Import PSD...")).clicked() {

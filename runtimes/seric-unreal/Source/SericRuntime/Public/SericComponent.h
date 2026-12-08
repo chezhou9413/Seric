@@ -155,6 +155,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Seric|Rendering")
     TObjectPtr<UMaterialInterface> ScreenMaterial;
 
+    // 按插槽原名绑定的自定义材质覆盖（如火焰/溶解/噪声置换材质），未配置插槽继续走默认合批。
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Seric|Rendering")
+    TMap<FName, TObjectPtr<UMaterialInterface>> CustomSlotMaterials;
+
     UPROPERTY(BlueprintAssignable, Category="Seric")
     FOnSericEventSignature OnSericEvent;
 
@@ -179,6 +183,14 @@ public:
     UFUNCTION(BlueprintCallable, Category="Seric")
     bool HitTestBoundingBox(int32 SlotIndex, FVector WorldLocation) const;
 
+    // 按插槽原名替换为自定义材质，传入空指针恢复默认合批。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rendering")
+    bool SetSlotMaterial(FName SlotName, UMaterialInterface* Material);
+
+    // 清除全部插槽的自定义材质覆盖并恢复默认合批。
+    UFUNCTION(BlueprintCallable, Category="Seric|Rendering")
+    void ClearSlotMaterials();
+
 protected:
 #if WITH_EDITOR
     virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
@@ -194,8 +206,10 @@ private:
     int32 FindSocketBone(FName Socket) const;
     void ReleasePose();
     void RebuildProceduralMesh();
-    UMaterialInstanceDynamic* ResolveBatchMaterial(int32 Section, uint32 TextureId, uint32 BlendMode, const FLinearColor& DarkColor);
+    UMaterialInstanceDynamic* ResolveBatchMaterial(int32 Section, uint32 TextureId, uint32 BlendMode, uint32 MaterialId, const FLinearColor& DarkColor);
     void IndexTexturePages();
+    uint32 RegisterCustomMaterial(UMaterialInterface* Material);
+    void ApplyConfiguredSlotMaterials();
 
     SericSkeleton* Skeleton = nullptr;
     SericInstance* Instance = nullptr;
@@ -207,5 +221,8 @@ private:
     TMap<uint32, int32> TexturePages;
     UPROPERTY(Transient)
     TMap<int64, TObjectPtr<UTexture2D>> RuntimePages;
+    UPROPERTY(Transient)
+    TMap<uint32, TObjectPtr<UMaterialInterface>> CustomMaterialById;
+    uint32 NextCustomMaterialId = 1;
     TArray<FSericPlaybackEvent> ReadPlaybackEvents() const;
 };

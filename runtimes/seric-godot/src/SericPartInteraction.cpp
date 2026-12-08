@@ -1,5 +1,6 @@
 #include "SericNode2D.h"
 #include <cmath>
+#include <string>
 
 using namespace godot;
 
@@ -40,6 +41,57 @@ bool SericNode2D::highlight_slot(int32_t slot) {
     seric_instance_build_render(instance, skeleton);
     queue_redraw();
     return true;
+}
+
+//按骨架导出的原始插槽名查找索引，未命中返回 -1。
+int32_t SericNode2D::find_slot_index(const String& slot_name) const {
+    if (!skeleton) return -1;
+    const uint32_t count = seric_skeleton_slot_count(skeleton);
+    std::string buf;
+    for (uint32_t i = 0; i < count; ++i) {
+        const size_t len = seric_skeleton_name(skeleton, SERIC_SLOT, i, nullptr, 0);
+        buf.resize(len + 1);
+        seric_skeleton_name(skeleton, SERIC_SLOT, i, buf.data(), buf.size());
+        if (String::utf8(buf.c_str(), static_cast<int64_t>(len)) == slot_name) {
+            return static_cast<int32_t>(i);
+        }
+    }
+    return -1;
+}
+
+//按插槽原名替换自定义 CanvasItem 材质（传空恢复默认材质，同材质复用于相邻插槽时自动合批）。
+bool SericNode2D::set_slot_material(const String& slot_name, const Ref<Material>& material) {
+    const int32_t idx = find_slot_index(slot_name);
+    return idx >= 0 && set_slot_material_index(idx, material);
+}
+
+//按插槽编号替换自定义 CanvasItem 材质（传空恢复默认材质）。
+bool SericNode2D::set_slot_material_index(int32_t slot_idx, const Ref<Material>& material) {
+    if (!instance || !skeleton || slot_idx < 0) return false;
+    uint32_t mat_id = 0;
+    if (material.is_valid()) {
+        for (const auto& kv : custom_materials) {
+            if (kv.second == material) { mat_id = kv.first; break; }
+        }
+        if (mat_id == 0) {
+            mat_id = next_custom_material_id++;
+            custom_materials[mat_id] = material;
+        }
+    }
+    if (!seric_instance_set_slot_material(instance, static_cast<uint32_t>(slot_idx), mat_id)) return false;
+    seric_instance_build_render(instance, skeleton);
+    queue_redraw();
+    return true;
+}
+
+//清除全部插槽的自定义材质覆盖并恢复默认合批。
+void SericNode2D::clear_slot_materials() {
+    custom_materials.clear();
+    next_custom_material_id = 1;
+    if (!instance || !skeleton) return;
+    seric_instance_clear_slot_materials(instance);
+    seric_instance_build_render(instance, skeleton);
+    queue_redraw();
 }
 
 //设置角色物理约束的风力偏移和重力倍数。

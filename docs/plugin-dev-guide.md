@@ -26,9 +26,6 @@ plugins/
 ├─ js_bounce_anim/
 │  ├─ plugin.json
 │  └─ main.js
-├─ py_rig_helper/
-│  ├─ plugin.json
-│  └─ main.py
 └─ lua_pose_tools/
    ├─ plugin.json
    └─ main.lua
@@ -147,7 +144,7 @@ print(json.dumps({
 }, ensure_ascii=False))
 ```
 
-完整参考示例见仓库内置的 `plugins/js_bounce_anim/` 与 `plugins/py_rig_helper/`。
+完整参考示例见仓库内置的 `plugins/js_bounce_anim/` 与 `plugins/lua_pose_tools/`。
 
 ---
 

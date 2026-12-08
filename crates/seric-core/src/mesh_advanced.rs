@@ -124,6 +124,17 @@ pub fn autofit_region_to_mesh(
     )
 }
 
+// 按详细自动网格参数（内部密度/外边缘/内边缘/轮廓点距/透明阈值）将区域附件生成贴合轮廓网格
+pub fn autofit_region_to_mesh_with_settings(
+    region: &RegionAttachment,
+    img_w: u32,
+    img_h: u32,
+    rgba: &[u8],
+    settings: crate::mesh_autofit::AutoMeshSettings,
+) -> MeshAttachment {
+    crate::mesh_autofit::trace_region_to_mesh_with_settings(region, img_w, img_h, rgba, settings)
+}
+
 // 对已有网格按贴图 Alpha 轮廓重新自动适配（保持外包矩形方位与材质，若无有效贴图则返回 false）
 pub fn autofit_existing_mesh(
     mesh: &mut MeshAttachment,
@@ -134,8 +145,44 @@ pub fn autofit_existing_mesh(
     rows: usize,
     alpha_threshold: u8,
 ) -> bool {
-    if mesh.vertices.len() < 3 || mesh.uvs.len() != mesh.vertices.len() {
+    autofit_existing_mesh_with_settings(
+        mesh,
+        img_w,
+        img_h,
+        rgba,
+        crate::mesh_autofit::AutoMeshSettings::from_grid_dims(cols, rows, alpha_threshold),
+    )
+}
+
+// 按详细自动网格参数重新适配已有网格（并自动传递既有蒙皮权重）
+pub fn autofit_existing_mesh_with_settings(
+    mesh: &mut MeshAttachment,
+    img_w: u32,
+    img_h: u32,
+    rgba: &[u8],
+    settings: crate::mesh_autofit::AutoMeshSettings,
+) -> bool {
+    let Some(mut fitted) = refit_mesh_geometry(mesh, img_w, img_h, rgba, settings) else {
         return false;
+    };
+    if !mesh.weights.is_empty() {
+        let transfer = crate::mesh_transfer::MeshTransfer::new(mesh, &fitted);
+        transfer.weights(mesh, &mut fitted);
+    }
+    *mesh = fitted;
+    true
+}
+
+//从现有网格的局部边界和 UV 生成轮廓，预览时只需要几何数据。
+pub fn refit_mesh_geometry(
+    mesh: &MeshAttachment,
+    img_w: u32,
+    img_h: u32,
+    rgba: &[u8],
+    settings: crate::mesh_autofit::AutoMeshSettings,
+) -> Option<MeshAttachment> {
+    if mesh.vertices.len() < 3 || mesh.uvs.len() != mesh.vertices.len() {
+        return None;
     }
     let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
     let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -152,7 +199,7 @@ pub fn autofit_existing_mesh(
         max_v = max_v.max(uv.y);
     }
     if (max_x - min_x) < 2.0 || (max_y - min_y) < 2.0 {
-        return false;
+        return None;
     }
     let synthetic = RegionAttachment {
         name: mesh.name.clone(),
@@ -166,13 +213,7 @@ pub fn autofit_existing_mesh(
         uv: [min_u, min_v, max_u, max_v],
         sequence: None,
     };
-    let mut fitted = autofit_region_to_mesh(&synthetic, img_w, img_h, rgba, cols, rows, alpha_threshold);
-    if !mesh.weights.is_empty() {
-        let transfer = crate::mesh_transfer::MeshTransfer::new(mesh, &fitted);
-        transfer.weights(mesh, &mut fitted);
-    }
-    *mesh = fitted;
-    true
+    Some(autofit_region_to_mesh_with_settings(&synthetic, img_w, img_h, rgba, settings))
 }
 
 // 拓扑安全反细分（迭代边坍缩降面：优先合并内部短边与共线边界点，不翻面、不毁外轮廓，同步混合 UV 与权重）

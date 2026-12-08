@@ -1,6 +1,10 @@
 //三次贝塞尔路径附件的几何采样、折线/贝塞尔互转、切线联动拖拽与 De Casteljau 细分插点。
-use super::{EditorMode, SericApp};
-use seric_core::{Attachment, PathAttachment, Vec2};
+use super::session::{PathDrawDraft, PathDrawKnot};
+use super::{EditorMode, PropertyTab, SericApp};
+use seric_core::{
+    Attachment, BlendMode, Color, Constraint, DriverSource, IkConstraint, PathAttachment,
+    PathConstraint, PhysicsConstraint, SliderConstraint, SlotData, TransformConstraint, Vec2,
+};
 
 //手柄拖拽联动模式：对齐保长（默认）、镜像等长（Shift）、自由折角（Alt）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,6 +386,304 @@ impl SericApp {
         self.status_message = format!("已删除贝塞尔路径节点 K{knot_idx}");
         true
     }
+
+    // 进入画布交互式点画路径模式（若 bind_constraint_bones 非空，画完后一步自动绑定路径约束）
+    pub fn begin_path_draw(&mut self, owner_bone: usize, bind_constraint_bones: Vec<usize>) {
+        if self.document.skeleton.bones.is_empty() {
+            return;
+        }
+        let owner = owner_bone.min(self.document.skeleton.bones.len() - 1);
+        if self.view.modal_transform.is_some() {
+            crate::ui::viewport::modal_transform::cancel_modal_transform(self);
+        }
+        if self.mesh.mesh_edit_mode {
+            self.mesh.mesh_edit_mode = false;
+            self.clear_mesh_interactive_drafts();
+            self.rebuild_render_data();
+        }
+        let binding = !bind_constraint_bones.is_empty();
+        self.view.path_draw = Some(PathDrawDraft {
+            owner_bone: owner,
+            bind_constraint_bones,
+            knots: Vec::new(),
+            closed: false,
+            dragging_handle: false,
+        });
+        let owner_name = self.document.skeleton.bones[owner].name.as_str();
+        self.status_message = if binding {
+            format!("画布绘制路径并绑定约束（归属 '{owner_name}'）：左键点加锚点，拖出贝塞尔手柄，Enter/右键完成，Esc 取消")
+        } else {
+            format!("画布绘制路径（归属 '{owner_name}'）：左键点加锚点，按住拖拽拉出贝塞尔手柄，Enter/右键完成，Esc 取消")
+        };
+    }
+
+    // 取消当前画布点画路径草稿
+    pub fn cancel_path_draw(&mut self) {
+        if self.view.path_draw.take().is_some() {
+            self.status_message = "已取消路径绘制".to_string();
+        }
+    }
+
+    // 提交当前画布点画路径草稿：将世界坐标点列精确换算到归属骨骼局部空间，必要时同步创建路径约束
+    pub fn commit_path_draw(&mut self) -> Option<usize> {
+        let draft = self.view.path_draw.take()?;
+        if draft.knots.len() < 2 {
+            self.status_message = "路径至少需要 2 个锚点，已取消".to_string();
+            return None;
+        }
+        let owner = draft
+            .owner_bone
+            .min(self.document.skeleton.bones.len().saturating_sub(1));
+        let inv_world = self
+            .document
+            .instance
+            .world_transforms
+            .get(owner)
+            .and_then(|w| w.inverse())
+            .unwrap_or(seric_core::Affine2D::IDENTITY);
+
+        let local_knots: Vec<PathDrawKnot> = draft
+            .knots
+            .iter()
+            .map(|k| {
+                let anchor_local = inv_world.transform_point(k.anchor);
+                let out_world = Vec2::new(k.anchor.x + k.handle_out.x, k.anchor.y + k.handle_out.y);
+                let out_local = inv_world.transform_point(out_world);
+                PathDrawKnot {
+                    anchor: anchor_local,
+                    handle_out: Vec2::new(out_local.x - anchor_local.x, out_local.y - anchor_local.y),
+                    has_custom_handle: k.has_custom_handle,
+                }
+            })
+            .collect();
+        let bezier_points = draft_knots_to_bezier_points(&local_knots, draft.closed);
+
+        self.push_history_snapshot();
+        let n = self.document.skeleton.slots.len() + 1;
+        let slot_name = format!("路径_{n}");
+        self.document.skeleton.slots.push(SlotData {
+            name: slot_name.clone(),
+            bone_index: owner,
+            color: Color::WHITE,
+            dark_color: Color::BLACK_ZERO,
+            blend_mode: BlendMode::Normal,
+            visible: true,
+            attachment: Some(Attachment::Path(PathAttachment {
+                name: slot_name.clone(),
+                points: bezier_points,
+                closed: draft.closed,
+                weights: Vec::new(),
+                is_bezier: true,
+            })),
+            extra_attachments: Vec::new(),
+        });
+        let slot_idx = self.document.skeleton.slots.len() - 1;
+
+        if !draft.bind_constraint_bones.is_empty() {
+            let bones = self.resolve_path_constraint_target_bones(owner, &draft.bind_constraint_bones);
+            let count = bones.len();
+            self.document.skeleton.constraints.push(Constraint::Path(PathConstraint {
+                name: format!("路径约束_{}", self.document.skeleton.constraints.len() + 1),
+                path_slot: slot_idx,
+                bones,
+                position: 0.0,
+                spacing: 32.0,
+                mix_position: 1.0,
+                mix_rotate: 1.0,
+                position_percent: true,
+                spacing_mode: seric_core::PathSpacingMode::Length,
+                offset_rotation: 0.0,
+            }));
+            self.selection.selected_slot = Some(slot_idx);
+            self.selection.selected_slots = vec![slot_idx];
+            self.panels.prop_tab = PropertyTab::Rig;
+            self.refresh_pose();
+            self.status_message = format!("已绘制路径 '{slot_name}' 并一步绑定 {count} 根骨骼的路径约束");
+        } else {
+            self.selection.selected_slot = Some(slot_idx);
+            self.selection.selected_slots = vec![slot_idx];
+            self.mesh.special_selected_point = Some((slot_idx, 1));
+            self.panels.prop_tab = PropertyTab::Slot;
+            self.refresh_pose();
+            self.status_message = format!("已创建路径 '{slot_name}'（可直接在画布拖动锚点与贝塞尔手柄微调）");
+        }
+        Some(slot_idx)
+    }
+
+    // 一步将当前选中骨骼绑定到指定已有路径插槽
+    pub fn add_path_constraint_for_slot(&mut self, path_slot: usize) {
+        let Some(slot) = self.document.skeleton.slots.get(path_slot) else {
+            return;
+        };
+        if !matches!(slot.attachment, Some(Attachment::Path(_))) {
+            return;
+        }
+        let owner = slot.bone_index;
+        let path_name = slot.name.clone();
+        let selected: Vec<usize> = if self.selection.selected_bones.is_empty() {
+            vec![self.selection.selected_bone]
+        } else {
+            self.selection.selected_bones.clone()
+        };
+        let target_bones = self.resolve_path_constraint_target_bones(owner, &selected);
+        self.push_history_snapshot();
+        self.document.skeleton.constraints.push(Constraint::Path(PathConstraint {
+            name: format!("路径约束_{}", self.document.skeleton.constraints.len() + 1),
+            path_slot,
+            bones: target_bones.clone(),
+            position: 0.0,
+            spacing: 32.0,
+            mix_position: 1.0,
+            mix_rotate: 1.0,
+            position_percent: true,
+            spacing_mode: seric_core::PathSpacingMode::Length,
+            offset_rotation: 0.0,
+        }));
+        self.panels.prop_tab = PropertyTab::Rig;
+        self.refresh_pose();
+        self.status_message = format!("已将 {} 根骨骼绑定到路径 '{path_name}'", target_bones.len());
+    }
+
+    // 为当前选中骨骼手动创建一条 IK 约束并聚焦到 IK 面板
+    pub fn add_manual_ik_for_selected(&mut self) {
+        if self.document.skeleton.bones.is_empty() {
+            return;
+        }
+        let sel = self.selection.selected_bone.min(self.document.skeleton.bones.len() - 1);
+        self.push_history_snapshot();
+        let bones = match self.document.skeleton.bones[sel].parent {
+            Some(p) if p > 0 => vec![p, sel],
+            _ => vec![sel],
+        };
+        self.document.skeleton.constraints.push(Constraint::Ik(IkConstraint {
+            name: format!("IK_{}", self.document.skeleton.bones[sel].name),
+            bones,
+            target_bone: 0,
+            mix: 0.8,
+            bend_positive: true,
+            softness: 4.0,
+            compress: false,
+            stretch: false,
+            uniform: false,
+            enabled: true,
+        }));
+        self.physics.active_ik_constraint = self.document.skeleton.constraints.len().checked_sub(1);
+        self.panels.prop_tab = PropertyTab::Ik;
+        self.refresh_pose();
+        self.status_message = format!("已为 '{}' 添加手动 IK 约束", self.document.skeleton.bones[sel].name);
+    }
+
+    // 仅为当前选中骨骼添加单骨物理约束并聚焦到物理面板
+    pub fn add_single_physics_for_selected(&mut self) {
+        if self.document.skeleton.bones.is_empty() {
+            return;
+        }
+        let sel = self.selection.selected_bone.min(self.document.skeleton.bones.len() - 1);
+        if self.has_physics_on_bone(sel) {
+            return;
+        }
+        self.push_history_snapshot();
+        let bone_name = self.document.skeleton.bones[sel].name.clone();
+        self.document.skeleton.constraints.push(Constraint::Physics(
+            PhysicsConstraint::new_default(format!("物理_{bone_name}"), sel),
+        ));
+        self.physics.active_physics_constraint =
+            self.document.skeleton.constraints.len().checked_sub(1);
+        self.panels.prop_tab = PropertyTab::Physics;
+        self.document.instance.reset_physics();
+        self.refresh_pose();
+        self.status_message = format!("已为 '{bone_name}' 添加物理弹簧约束");
+    }
+
+    // 为当前选中骨骼添加变换约束并切到约束面板
+    pub fn add_transform_constraint_for_selected(&mut self) {
+        if self.document.skeleton.bones.is_empty() {
+            return;
+        }
+        let sel = self.selection.selected_bone.min(self.document.skeleton.bones.len() - 1);
+        self.push_history_snapshot();
+        self.document
+            .skeleton
+            .constraints
+            .push(Constraint::Transform(TransformConstraint {
+                name: format!("变换_{}", self.document.skeleton.bones[sel].name),
+                source_bone: 1.min(self.document.skeleton.bones.len() - 1),
+                target_bones: vec![sel],
+                translate_mix: 0.0,
+                rotate_mix: 0.5,
+                scale_mix: 0.0,
+                shear_mix: 0.0,
+                translate_x_to_rotate: 0.0,
+                offset_rotation: 0.0,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                offset_scale_x: 0.0,
+                offset_scale_y: 0.0,
+                offset_shear_y: 0.0,
+                local: true,
+                relative: true,
+            }));
+        self.panels.prop_tab = PropertyTab::Rig;
+        self.refresh_pose();
+    }
+
+    // 添加滑块与通用属性驱动约束并切到约束面板
+    pub fn add_slider_constraint_for_selected(&mut self) {
+        self.push_history_snapshot();
+        let anim_idx = self.document.instance.current_animation.unwrap_or(0);
+        self.document
+            .skeleton
+            .constraints
+            .push(Constraint::Slider(SliderConstraint {
+                name: format!("驱动_{}", self.document.skeleton.constraints.len() + 1),
+                animation_index: anim_idx,
+                value: 0.0,
+                mix: 1.0,
+                driver_bone: None,
+                driver_min_x: -60.0,
+                driver_max_x: 60.0,
+                driver_source: DriverSource::Manual,
+                drive_properties_only: false,
+                targets: Vec::new(),
+            }));
+        self.panels.prop_tab = PropertyTab::Rig;
+        self.refresh_pose();
+    }
+
+    // 解析路径约束的目标跟随骨骼（避开路径自身所属骨以免循环依赖）
+    fn resolve_path_constraint_target_bones(&self, owner_bone: usize, candidates: &[usize]) -> Vec<usize> {
+        let bone_count = self.document.skeleton.bones.len();
+        let mut out: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|&b| b < bone_count && b != owner_bone)
+            .collect();
+        if out.is_empty() {
+            let sel = self.selection.selected_bone.min(bone_count.saturating_sub(1));
+            if sel != owner_bone {
+                out.push(sel);
+            } else if bone_count > 1 {
+                out.push(if owner_bone == 0 { 1 } else { 0 });
+            } else if bone_count == 1 {
+                out.push(0);
+            }
+        }
+        out
+    }
+}
+
+// 将点画草稿锚点序列转为标准三次贝塞尔 [入柄, 锚点, 出柄] 点列（保留手工拖出的切线手柄，未拖拽锚点自动平滑）
+pub fn draft_knots_to_bezier_points(knots: &[PathDrawKnot], closed: bool) -> Vec<Vec2> {
+    let anchors: Vec<Vec2> = knots.iter().map(|k| k.anchor).collect();
+    let mut pts = anchors_to_bezier_points(&anchors, closed);
+    for (i, k) in knots.iter().enumerate() {
+        if k.has_custom_handle && i * 3 + 2 < pts.len() {
+            pts[i * 3] = Vec2::new(k.anchor.x - k.handle_out.x, k.anchor.y - k.handle_out.y);
+            pts[i * 3 + 1] = k.anchor;
+            pts[i * 3 + 2] = Vec2::new(k.anchor.x + k.handle_out.x, k.anchor.y + k.handle_out.y);
+        }
+    }
+    pts
 }
 
 #[cfg(test)]
@@ -502,5 +804,51 @@ mod tests {
             Some(Attachment::Path(p)) => assert_eq!(p.points.len(), 9),
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn canvas_path_draw_commits_exact_world_anchors_and_binds_constraint_in_one_step() {
+        let mut app = SericApp::new();
+        app.switch_editor_mode(EditorMode::Setup);
+        let target_bone = 1.min(app.document.skeleton.bones.len() - 1);
+        app.select_single_bone(target_bone);
+
+        // 在根骨骼下点画 3 个世界坐标点，并要求完成后一步绑定 target_bone
+        app.begin_path_draw(0, vec![target_bone]);
+        let before_constraints = app.document.skeleton.constraints.len();
+        {
+            let draft = app.view.path_draw.as_mut().unwrap();
+            draft.knots.push(PathDrawKnot {
+                anchor: Vec2::new(-80.0, 20.0),
+                handle_out: Vec2::new(25.0, 15.0),
+                has_custom_handle: true,
+            });
+            draft.knots.push(PathDrawKnot {
+                anchor: Vec2::new(0.0, 90.0),
+                handle_out: Vec2::ZERO,
+                has_custom_handle: false,
+            });
+            draft.knots.push(PathDrawKnot {
+                anchor: Vec2::new(85.0, 10.0),
+                handle_out: Vec2::ZERO,
+                has_custom_handle: false,
+            });
+        }
+        let slot_idx = app.commit_path_draw().expect("应成功提交画布绘制路径");
+        assert!(app.view.path_draw.is_none());
+        assert_eq!(app.document.skeleton.constraints.len(), before_constraints + 1);
+        match app.document.skeleton.constraints.last() {
+            Some(Constraint::Path(pc)) => {
+                assert_eq!(pc.path_slot, slot_idx);
+                assert_eq!(pc.bones, vec![target_bone]);
+            }
+            _ => panic!("应自动创建路径约束"),
+        }
+        let wpts = app.special_attachment_world_points(slot_idx).unwrap();
+        assert_eq!(wpts.len(), 9);
+        assert!(approx(wpts[1], Vec2::new(-80.0, 20.0), 1e-2));
+        assert!(approx(wpts[2], Vec2::new(-55.0, 35.0), 1e-2));
+        assert!(approx(wpts[4], Vec2::new(0.0, 90.0), 1e-2));
+        assert!(approx(wpts[7], Vec2::new(85.0, 10.0), 1e-2));
     }
 }

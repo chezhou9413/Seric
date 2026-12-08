@@ -569,6 +569,7 @@ pub fn import_dragonbones_to_package(
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
     };

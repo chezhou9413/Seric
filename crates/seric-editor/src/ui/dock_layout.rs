@@ -428,14 +428,14 @@ fn render_pane_header(
     }
     if act_ui
         .small_button(egui::RichText::new("⬓").size(10.5))
-        .on_hover_text(lang.text("上下拆分此区域（Blender 风格分栏）", "Split area top/bottom"))
+        .on_hover_text(lang.text("上下拆分此区域", "Split area top/bottom"))
         .clicked()
     {
         actions.push(DockAction::SplitPane(pane_id, SplitAxis::Vertical, companion));
     }
     if act_ui
         .small_button(egui::RichText::new("◫").size(10.5))
-        .on_hover_text(lang.text("左右拆分此区域（Blender 风格分栏）", "Split area left/right"))
+        .on_hover_text(lang.text("左右拆分此区域", "Split area left/right"))
         .clicked()
     {
         actions.push(DockAction::SplitPane(pane_id, SplitAxis::Horizontal, companion));

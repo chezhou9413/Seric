@@ -74,11 +74,12 @@ impl SericApp {
     }
 
     //从单文件 .seric 工程导入附加角色（自动解包内嵌贴图）
-    pub fn import_secondary_skeleton_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+    pub fn import_secondary_skeleton_dialog(&mut self, ctx: &eframe::egui::Context) {
+        let picked = rfd::FileDialog::new()
             .add_filter("Seric 骨架工程", &["seric", "json"])
-            .pick_file()
-        else {
+            .pick_file();
+        Self::reset_focus_after_dialog(ctx);
+        let Some(path) = picked else {
             return;
         };
         match self.read_document(&path) {

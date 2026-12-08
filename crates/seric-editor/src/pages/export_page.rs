@@ -61,7 +61,7 @@ impl ExportTarget {
             ),
             Self::SpineJson => (
                 SvgIcon::Spine,
-                lang.text("Spine 4.3 开放格式", "Spine 4.3 JSON / .skel"),
+                lang.text("通用骨骼 4.3 (.json / .skel)", "Standard Skeleton 4.3 (.json / .skel)"),
                 lang.text("导出标准 .json、可选 .skel 二进制与 .atlas", "Interchange JSON, .skel binary & atlas"),
             ),
             Self::TextureAtlas => (
@@ -639,8 +639,8 @@ fn show_spine_params(app: &mut SericApp, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     ui.checkbox(
         &mut app.panels.export_state.spine_export_skel,
-        lang.text("同时导出 .skel（需要 spine-converter）", "Also Export Binary (.skel)"),
-    ).on_hover_text(lang.text("将 spine-converter 加入 PATH，或用 SERIC_SPINE_CONVERTER 指定可执行文件。", "Add spine-converter to PATH or set SERIC_SPINE_CONVERTER to its executable."));
+        lang.text("同时导出二进制 .skel（需要外部转换工具）", "Also Export Binary (.skel)"),
+    ).on_hover_text(lang.text("将外部二进制转换工具加入 PATH，或通过环境变量指定可执行文件路径。", "Add the binary converter to PATH or configure its executable path via environment variable."));
     ui.checkbox(
         &mut app.panels.export_state.spine_pretty_json,
         lang.text("美化缩进 JSON（关闭以输出最小体积压缩 JSON）", "Pretty-Print JSON (off = minified)"),

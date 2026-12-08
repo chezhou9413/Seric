@@ -22,6 +22,9 @@ void SericNode2D::_bind_methods() {
     ClassDB::bind_method(D_METHOD("translate_physics", "dx", "dy"), &SericNode2D::translate_physics);
     ClassDB::bind_method(D_METHOD("pick_slots", "local_position"), &SericNode2D::pick_slots);
     ClassDB::bind_method(D_METHOD("highlight_slot", "slot"), &SericNode2D::highlight_slot);
+    ClassDB::bind_method(D_METHOD("set_slot_material", "slot_name", "material"), &SericNode2D::set_slot_material);
+    ClassDB::bind_method(D_METHOD("set_slot_material_index", "slot_idx", "material"), &SericNode2D::set_slot_material_index);
+    ClassDB::bind_method(D_METHOD("clear_slot_materials"), &SericNode2D::clear_slot_materials);
     ClassDB::bind_method(D_METHOD("set_skin", "skin_idx"), &SericNode2D::set_skin);
     ClassDB::bind_method(D_METHOD("set_skins", "skin_indices"), &SericNode2D::set_skins);
     ClassDB::bind_method(D_METHOD("set_atlas_texture", "texture"), &SericNode2D::set_atlas_texture);
@@ -74,6 +77,8 @@ bool SericNode2D::load_srb_bytes(const PackedByteArray& bytes) {
     instance = pose;
     if (is_inside_tree()) previous_physics_position = get_global_position();
     runtime_pages.clear();
+    custom_materials.clear();
+    next_custom_material_id = 1;
     index_texture_pages();
     play_animation(animation_index, looping, 0.0f);
     seric_instance_evaluate(instance, skeleton, 0.0f);
@@ -253,12 +258,20 @@ void SericNode2D::_draw() {
             if (t.is_null() && page->second == 0) t = atlas_texture;
             if (t.is_valid()) texture = t->get_rid();
         }
-        const uint32_t blend = std::min(cmd.blend_mode,3u);
-        if (batch.material->get_shader() != shader_for(blend)) batch.material->set_shader(shaders[blend]);
-        float r=0, g=0, b=0;
-        seric_instance_command_dark_color(instance,c,&r,&g,&b);
-        batch.material->set_shader_parameter("dark", Vector3(r,g,b));
-        rs->canvas_item_set_copy_to_backbuffer(batch.item, blend >= 2, Rect2());
+        const uint32_t mat_id = seric_instance_command_material(instance, c);
+        auto custom_it = mat_id != 0 ? custom_materials.find(mat_id) : custom_materials.end();
+        if (custom_it != custom_materials.end() && custom_it->second.is_valid()) {
+            rs->canvas_item_set_material(batch.item, custom_it->second->get_rid());
+            rs->canvas_item_set_copy_to_backbuffer(batch.item, false, Rect2());
+        } else {
+            const uint32_t blend = std::min(cmd.blend_mode, 3u);
+            if (batch.material->get_shader() != shader_for(blend)) batch.material->set_shader(shaders[blend]);
+            float r = 0, g = 0, b = 0;
+            seric_instance_command_dark_color(instance, c, &r, &g, &b);
+            batch.material->set_shader_parameter("dark", Vector3(r, g, b));
+            rs->canvas_item_set_material(batch.item, batch.material->get_rid());
+            rs->canvas_item_set_copy_to_backbuffer(batch.item, blend >= 2, Rect2());
+        }
         rs->canvas_item_add_triangle_array(batch.item,tris,pts,cols,uvs,PackedInt32Array(),PackedFloat32Array(),texture);
     }
 }

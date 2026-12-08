@@ -3,6 +3,7 @@
 pub mod diagnostics_ui;
 pub mod export_page;
 pub mod keymap_ui;
+pub mod onboarding;
 pub mod preferences;
 pub mod project_manager;
 pub mod start_page;

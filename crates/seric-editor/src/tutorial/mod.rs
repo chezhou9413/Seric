@@ -11,5 +11,5 @@ pub mod overlay;
 mod text;
 
 pub use engine::{TutorialSystem, exit_tutorial, tick_tutorial};
-pub use hub_ui::{show_onboarding_modal, show_tutorial_hub_window};
+pub use hub_ui::show_tutorial_hub_window;
 pub use overlay::show_tutorial_overlays;

@@ -64,7 +64,7 @@ pub fn show_plugin_floating_windows(app: &mut SericApp, ctx: &egui::Context) {
             let def_h = panel.height.unwrap_or(240.0).clamp(120.0, 760.0);
             let win_id = egui::Id::new(("seric_plugin_win", &plugin_id, &panel.id));
 
-            egui::Window::new(&panel.title)
+            let win_resp = egui::Window::new(&panel.title)
                 .id(win_id)
                 .open(&mut open)
                 .resizable(true)
@@ -87,6 +87,9 @@ pub fn show_plugin_floating_windows(app: &mut SericApp, ctx: &egui::Context) {
                             render_nodes(ui, p_idx, &panel.id, &panel.widgets, values, &mut pending);
                         });
                 });
+            if let Some(resp) = win_resp {
+                app.record_tutorial_target("plugin_floating_window", resp.response.rect);
+            }
 
             app.plugin_host.plugins[p_idx].ui_panels[u_idx].open = open;
         }
@@ -109,10 +112,21 @@ pub fn show_plugin_mounted_panels(app: &mut SericApp, ui: &mut egui::Ui, mount: 
                 continue;
             }
             let panel = app.plugin_host.plugins[p_idx].ui_panels[u_idx].clone();
-            theme::sub_panel(ui, &panel.title, true, |ui| {
-                let values = &mut app.plugin_host.plugins[p_idx].ui_values;
-                render_nodes(ui, p_idx, &panel.id, &panel.widgets, values, &mut pending);
-            });
+            let panel_rect = ui
+                .scope(|ui| {
+                    theme::sub_panel(ui, &panel.title, true, |ui| {
+                        let values = &mut app.plugin_host.plugins[p_idx].ui_values;
+                        render_nodes(ui, p_idx, &panel.id, &panel.widgets, values, &mut pending);
+                    });
+                })
+                .response
+                .rect;
+            if mount == PluginUiMount::PropertiesBone {
+                let visible = panel_rect.intersect(ui.clip_rect());
+                if visible.height() > 12.0 {
+                    app.record_tutorial_target("plugin_panel_bone", visible);
+                }
+            }
         }
     }
 

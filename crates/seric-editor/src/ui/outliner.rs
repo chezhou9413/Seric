@@ -30,9 +30,6 @@ enum PendingGroupAction {
     AssignSlot(usize, usize),
     RemoveBone(usize),
     RemoveSlot(usize),
-    CreateGroupWithBone(usize),
-    CreateGroupWithSlot(usize),
-    SelectBoneChain(usize),
     ReparentBone(usize, usize),
     RebindSlot(usize, usize),
     ReorderGroup(usize, usize),
@@ -66,6 +63,15 @@ enum OutlinerRow {
 pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let pal = theme::palette();
+
+    // 底部固定 Spine 风格「+ 新建...」统一创建入口（层级树与绘制顺序页签下始终可见）
+    egui::TopBottomPanel::bottom("seric_outliner_create_footer")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE)
+        .show_inside(ui, |ui| {
+            super::create_menu::show_outliner_create_footer(app, ui);
+        });
 
     // 顶部面板标题条（含一键全部显影提示胶囊）
     egui::Frame::new()
@@ -115,17 +121,6 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if svg_icons::svg_icon_btn(
                         ui,
-                        SvgIcon::ImageAdd,
-                        13.5,
-                        Color32::from_rgb(132, 198, 148),
-                        lang.text("导入本地 PNG 并挂接到当前骨骼", "Import PNG onto selected bone"),
-                    )
-                    .clicked()
-                    {
-                        app.import_png_dialog(ui.ctx());
-                    }
-                    if svg_icons::svg_icon_btn(
-                        ui,
                         SvgIcon::Trash,
                         13.5,
                         theme::palette().text_muted,
@@ -134,17 +129,6 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     .clicked()
                     {
                         app.delete_selected_bone();
-                    }
-                    if svg_icons::svg_icon_btn(
-                        ui,
-                        SvgIcon::BoneAdd,
-                        13.5,
-                        theme::palette().accent_warm,
-                        lang.text("在当前骨骼下新建子骨骼", "Add child bone"),
-                    )
-                    .clicked()
-                    {
-                        app.add_child_bone();
                     }
                 });
             });
@@ -268,7 +252,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                 lang.text("多骨架场景", "Scene Skeletons"),
                 app.scene.secondary.len() + 1
             );
-            egui::CollapsingHeader::new(egui::RichText::new(scene_title).size(11.5).strong())
+            let scene_coll = egui::CollapsingHeader::new(egui::RichText::new(scene_title).size(11.5).strong())
                 .id_salt("outliner_multi_skeleton")
                 .default_open(!app.scene.secondary.is_empty())
                 .show(ui, |ui| {
@@ -279,7 +263,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                             app.duplicate_active_as_secondary();
                         }
                         if ui.small_button(lang.text("+ 导入骨架", "+ Import")).clicked() {
-                            app.import_secondary_skeleton_dialog();
+                            app.import_secondary_skeleton_dialog(ui.ctx());
                         }
                     });
                     ui.horizontal(|ui| {
@@ -326,6 +310,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         app.remove_secondary_skeleton(si);
                     }
                 });
+            app.record_tutorial_target("outliner_scene_header", scene_coll.header_response.rect);
         });
 
     // 大纲双视图切换条：「层级树（支持拖拽改父子与分组）」 / 「绘制顺序（支持拖拽改图层前后）」
@@ -356,6 +341,11 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     let fill = if active { pal.accent_primary } else { pal.bg_input };
                     let txt_col = if active { theme::text_on_fill(fill) } else { pal.text_primary };
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(half_w, 22.0), egui::Sense::click());
+                    let tab_tid = match tab {
+                        OutlinerTab::Hierarchy => "outliner_tab_hierarchy",
+                        OutlinerTab::DrawOrder => "outliner_tab_draw_order",
+                    };
+                    app.record_tutorial_target(tab_tid, r);
                     ui.painter().rect_filled(r, CornerRadius::same(4), fill);
                     ui.painter().rect_stroke(
                         r,
@@ -542,6 +532,8 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut pending_toggle_bone_hide: Option<usize> = None;
     let mut pending_toggle_slot_hide: Option<usize> = None;
     let mut pending_group_action: Option<PendingGroupAction> = None;
+    let mut pending_bone_ctx: Option<(usize, super::context_menus::BoneContextAction)> = None;
+    let mut pending_slot_ctx: Option<(usize, super::context_menus::SlotContextAction)> = None;
     let mut pending_finish_rename = false;
     let mut group_name_edit: Option<(usize, String)> = None;
     let mut pending_start_drag: Option<OutlinerDragItem> = None;
@@ -1081,7 +1073,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     let is_ik_chain = (role & ROLE_IK_CHAIN) != 0;
                     let is_phys = (role & ROLE_PHYS) != 0;
                     let is_dirty = app.document.dirty_bones.contains_key(&bone_idx);
-                    let bone_name = &app.document.skeleton.bones[bone_idx].name;
+                    let bone_name = app.document.skeleton.bones[bone_idx].name.clone();
 
                     let self_col = (depth as usize).min(MAX_GUIDE_DEPTH - 1);
                     let x_col = tree_col_x(block_rect.left(), self_col);
@@ -1235,24 +1227,9 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         pending_select_bone = Some((bone_idx, additive));
                     }
                     body_resp.context_menu(|ui| {
-                        ui.set_min_width(164.0);
-                        if ui.button(lang.text("选中整条子链", "Select Bone Subtree")).clicked() {
-                            pending_group_action = Some(PendingGroupAction::SelectBoneChain(bone_idx));
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button(lang.text("+ 新建分组并加入", "+ New Group with Bone")).clicked() {
-                            pending_group_action = Some(PendingGroupAction::CreateGroupWithBone(bone_idx));
-                            ui.close_menu();
-                        }
-                        if let Some(group) = pick_group(ui, &app.document.skeleton.hierarchy_groups, lang) {
-                            pending_group_action = Some(PendingGroupAction::AssignBone(bone_idx, group));
-                        }
-                        if bone_to_group.get(bone_idx).copied().flatten().is_some()
-                            && ui.button(lang.text("移出当前分组", "Remove from Group")).clicked()
-                        {
-                            pending_group_action = Some(PendingGroupAction::RemoveBone(bone_idx));
-                            ui.close_menu();
+                        let in_grp = bone_to_group.get(bone_idx).copied().flatten().is_some();
+                        if let Some(act) = super::context_menus::show_bone_context_items(app, ui, bone_idx, in_grp) {
+                            pending_bone_ctx = Some((bone_idx, act));
                         }
                     });
 
@@ -1413,19 +1390,9 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         pending_select_slot = Some((slot_idx, additive));
                     }
                     slot_resp.context_menu(|ui| {
-                        ui.set_min_width(164.0);
-                        if ui.button(lang.text("+ 新建分组并加入", "+ New Group with Slot")).clicked() {
-                            pending_group_action = Some(PendingGroupAction::CreateGroupWithSlot(slot_idx));
-                            ui.close_menu();
-                        }
-                        if let Some(group) = pick_group(ui, &app.document.skeleton.hierarchy_groups, lang) {
-                            pending_group_action = Some(PendingGroupAction::AssignSlot(slot_idx, group));
-                        }
-                        if slot_to_group.get(slot_idx).copied().flatten().is_some()
-                            && ui.button(lang.text("移出当前分组", "Remove from Group")).clicked()
-                        {
-                            pending_group_action = Some(PendingGroupAction::RemoveSlot(slot_idx));
-                            ui.close_menu();
+                        let in_grp = slot_to_group.get(slot_idx).copied().flatten().is_some();
+                        if let Some(act) = super::context_menus::show_slot_context_items(app, ui, slot_idx, in_grp) {
+                            pending_slot_ctx = Some((slot_idx, act));
                         }
                     });
 
@@ -1595,17 +1562,6 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
             PendingGroupAction::AssignSlot(si, gi) => app.assign_slot_to_hierarchy_group(si, gi),
             PendingGroupAction::RemoveBone(bi) => app.remove_bone_from_hierarchy_groups(bi),
             PendingGroupAction::RemoveSlot(si) => app.remove_slot_from_hierarchy_groups(si),
-            PendingGroupAction::CreateGroupWithBone(bi) => {
-                app.select_single_bone(bi);
-                app.panels.prop_tab = PropertyTab::Bone;
-                app.create_hierarchy_group_from_selection();
-            }
-            PendingGroupAction::CreateGroupWithSlot(si) => {
-                app.select_single_slot(si, false);
-                app.panels.prop_tab = PropertyTab::Slot;
-                app.create_hierarchy_group_from_selection();
-            }
-            PendingGroupAction::SelectBoneChain(bi) => app.select_bone_chain(bi),
             PendingGroupAction::ReparentBone(src_b, dst_b) => {
                 if app.reparent_bone(src_b, Some(dst_b)) {
                     // 若源骨此前归属其他分组，同步调整归属并展开目标骨，确保立即嵌套在目标骨下方可见
@@ -1635,24 +1591,14 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
             }
         }
     }
-}
-
-//右键菜单打开时才读取分组名称和颜色。
-fn pick_group(ui: &mut egui::Ui, groups: &[seric_core::HierarchyGroup], lang: crate::config::i18n::Language) -> Option<usize> {
-    let mut selected = None;
-    if !groups.is_empty() {
-        ui.menu_button(lang.text("加入已有分组", "Add to Group"), |ui| {
-            for (i, group) in groups.iter().enumerate() {
-                let [r, g, b] = group.color;
-                let name = egui::RichText::new(format!("● {}", group.name)).color(Color32::from_rgb(r, g, b));
-                if ui.button(name).clicked() {
-                    selected = Some(i);
-                    ui.close_menu();
-                }
-            }
-        });
+    if let Some((bone_idx, act)) = pending_bone_ctx {
+        let ctx = ui.ctx().clone();
+        super::context_menus::apply_bone_context_action(app, &ctx, bone_idx, act);
     }
-    selected
+    if let Some((slot_idx, act)) = pending_slot_ctx {
+        let ctx = ui.ctx().clone();
+        super::context_menus::apply_slot_context_action(app, &ctx, slot_idx, act);
+    }
 }
 
 // 查找当前选中插槽或骨骼在大纲行表中的索引位置

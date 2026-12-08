@@ -43,7 +43,6 @@ pub(super) fn show_control_bone_panel(app: &mut SericApp, ui: &mut egui::Ui, idx
     let mut instant_changed = false;
     let mut drag_changed = false;
     let mut pending_reset_pose = false;
-    let mut pending_wrap_transform = false;
 
     theme::sub_panel(
         ui,
@@ -268,31 +267,20 @@ pub(super) fn show_control_bone_panel(app: &mut SericApp, ui: &mut egui::Ui, idx
                 });
             });
 
-            // 5. 快捷操作
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+            // 5. 快捷复位
+            if app.view.mode == EditorMode::Animate {
+                ui.add_space(4.0);
                 if ui
-                    .small_button(lang.text("+ 生成总控骨", "+ Wrap Control"))
+                    .small_button(lang.text("复位至装配位", "Reset to Setup"))
                     .on_hover_text(lang.text(
-                        "为当前选中的骨骼一键生成圆环控制骨并自动绑定 Transform 约束",
-                        "Create a Circle control bone driving selected bone(s) via Transform constraint",
+                        "将控制骨姿态一键归零到 Setup 装配位",
+                        "Reset bone pose to Setup rest pose",
                     ))
                     .clicked()
                 {
-                    pending_wrap_transform = true;
-                }
-                if app.view.mode == EditorMode::Animate
-                    && ui
-                        .small_button(lang.text("复位至装配位", "Reset to Setup"))
-                        .on_hover_text(lang.text(
-                            "将控制骨姿态一键归零到 Setup 装配位",
-                            "Reset bone pose to Setup rest pose",
-                        ))
-                        .clicked()
-                {
                     pending_reset_pose = true;
                 }
-            });
+            }
         },
     );
 
@@ -309,9 +297,6 @@ pub(super) fn show_control_bone_panel(app: &mut SericApp, ui: &mut egui::Ui, idx
         undo.finish(ui, &mut app.document.history);
     }
 
-    if pending_wrap_transform {
-        app.add_transform_control_bone_for_selected();
-    }
     if pending_reset_pose {
         app.reset_control_bone_to_setup(idx);
     }

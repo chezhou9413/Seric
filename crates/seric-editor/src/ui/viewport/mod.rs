@@ -1,5 +1,8 @@
 // 中央 2D 视口主调度、HUD 信息胶囊、右上叠加层快切栏与左侧悬浮工具条
 
+mod auto_mesh_ui;
+mod bone_extrude_ui;
+mod bone_subdivide_ui;
 mod control_bone_draw;
 mod draw_util;
 pub mod gl_batch;
@@ -9,9 +12,11 @@ mod interaction;
 mod mesh_lattice_ui;
 mod mesh_pen_ui;
 mod mesh_pins_ui;
+mod mesh_subdivide_ui;
 mod mesh_tools;
 pub(crate) mod modal_transform;
 mod mode_hud;
+mod path_draw_ui;
 mod render;
 mod special_points_ui;
 
@@ -122,7 +127,16 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
         mesh_tools::draw_mesh_and_weight_overlay(&painter, rect, app, response.hover_pos());
     }
     draw_special_overlays(&painter, rect, app, response.hover_pos());
+    path_draw_ui::draw_path_draw_overlay(&painter, rect, app, response.hover_pos());
+    bone_extrude_ui::draw_bone_extrude_overlay(&painter, rect, app, response.hover_pos(), ui);
+    bone_subdivide_ui::draw_bone_subdivide_overlay(&painter, rect, app);
+    mesh_subdivide_ui::draw_mesh_subdivide_overlay(&painter, rect, app);
+    auto_mesh_ui::draw_auto_mesh_overlay(&painter, rect, app);
 
+    let path_drawing = app.view.path_draw.is_some();
+    let bone_extruding = app.view.bone_extrude.is_some();
+    let bone_subdividing = app.view.bone_subdivide.is_some();
+    let mesh_subdividing = app.view.mesh_subdivide.is_some();
     if modal_active {
         modal_transform::handle_modal_transform_input(app, rect, ui);
         modal_transform::draw_modal_transform_overlay(
@@ -131,17 +145,40 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
             app,
             ui.input(|i| i.pointer.latest_pos()),
         );
+    } else if bone_subdividing {
+        // 细分骨骼预览期间滚轮专用于调整段数，不触发画布缩放
+        bone_subdivide_ui::handle_bone_subdivide_interaction(app, rect, &response, ui);
+    } else if mesh_subdividing {
+        // 细分网格预览期间滚轮专用于调整行列密度，不触发画布缩放
+        mesh_subdivide_ui::handle_mesh_subdivide_interaction(app, rect, &response, ui);
+    } else if bone_extruding {
+        // 挤出骨骼期间滚轮专用于微调骨长，不触发画布缩放
+        bone_extrude_ui::handle_bone_extrude_interaction(app, rect, &response, ui);
     } else {
         handle_camera_input(app, rect, &response, ui);
-        if mesh_vp {
+        if path_draw_ui::handle_path_draw_interaction(app, rect, &response, ui) {
+            // 画布路径点画模式已接管交互
+        } else if mesh_vp {
             mesh_tools::handle_mesh_and_weight_interaction(app, rect, &response, ui);
+            if response.secondary_clicked()
+                && let Some(si) = app.selection.selected_slot
+                && app.work_mode() == WorkMode::MeshEdit
+            {
+                app.view.viewport_context_menu =
+                    Some(crate::app::session::ViewportContextTarget::Slot(si));
+            }
         } else if !special_points_ui::handle_special_attachment_points(app, rect, &response, ui) {
             handle_transform_interaction(app, rect, &response, ui);
+            if response.secondary_clicked()
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                open_viewport_context_menu_at(app, rect, pos, page.show_bones);
+            }
         }
     }
 
-    // 根据交互状态提供直观鼠标指针反馈（模态变换期间保持模态专属指针）
-    if !modal_active {
+    // 根据交互状态提供直观鼠标指针反馈（模态变换、路径点画、挤出与细分期间保持专属指针）
+    if !modal_active && !path_drawing && !bone_extruding && !bone_subdividing && !mesh_subdividing {
         if response.dragged_by(egui::PointerButton::Middle)
             || response.dragged_by(egui::PointerButton::Secondary)
         {
@@ -206,9 +243,64 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
     if app.view.show_onion_popover {
         show_onion_skin_popover(app, ui, rect);
     }
-    mode_hud::show_mode_context_hud(app, ui, rect);
+    if app.view.path_draw.is_some() {
+        path_draw_ui::show_path_draw_hud(app, ui, rect);
+    } else if app.view.bone_subdivide.is_some() {
+        bone_subdivide_ui::show_bone_subdivide_hud(app, ui, rect);
+    } else if app.view.mesh_subdivide.is_some() {
+        mesh_subdivide_ui::show_mesh_subdivide_hud(app, ui, rect);
+    } else if app.view.auto_mesh.is_some() {
+        auto_mesh_ui::show_auto_mesh_panel(app, ui, rect);
+    } else if app.view.bone_extrude.is_some() {
+        bone_extrude_ui::show_bone_extrude_hud(app, ui, rect);
+    } else {
+        mode_hud::show_mode_context_hud(app, ui, rect);
+    }
+    if !modal_active && !path_drawing && !bone_extruding && !bone_subdividing && !mesh_subdividing {
+        if let Some(target) = app.view.viewport_context_menu {
+            let mut menu_open = false;
+            response.context_menu(|ui| {
+                menu_open = true;
+                crate::ui::context_menus::show_viewport_context_menu_contents(app, ui, target);
+            });
+            if !menu_open {
+                app.view.viewport_context_menu = None;
+            }
+        } else if response.context_menu_opened() {
+            response.context_menu(|ui| ui.close_menu());
+        }
+    }
     crate::plugins::ui_runtime::show_plugin_viewport_hud(app, ui, rect);
     app.record_tutorial_target("viewport_canvas", rect.shrink(6.0));
+}
+
+// 干净右键点击视口时按命中对象（骨骼优先、图像其次）设置上下文菜单目标；点中空白则关闭
+fn open_viewport_context_menu_at(
+    app: &mut SericApp,
+    rect: Rect,
+    pos: Pos2,
+    show_bones: bool,
+) {
+    let allow_bones = show_bones && app.selection.select_mode != SelectMode::ImagesOnly;
+    let allow_images = app.selection.select_mode != SelectMode::BonesOnly;
+    if allow_bones && let Some(bi) = pick_bone(app, rect, pos) {
+        if !app.is_bone_selected(bi) {
+            app.select_single_bone(bi);
+        }
+        app.panels.prop_tab = crate::app::PropertyTab::Bone;
+        app.view.viewport_context_menu =
+            Some(crate::app::session::ViewportContextTarget::Bone(bi));
+        return;
+    }
+    if allow_images && let Some(si) = pick_slot(app, rect, pos) {
+        if !app.selection.selected_slots.contains(&si) {
+            app.select_single_slot(si, false);
+        }
+        app.view.viewport_context_menu =
+            Some(crate::app::session::ViewportContextTarget::Slot(si));
+        return;
+    }
+    app.view.viewport_context_menu = None;
 }
 
 pub(super) fn world_to_screen(rect: Rect, pan: Vec2, zoom: f32, x: f32, y: f32) -> Pos2 {
@@ -704,31 +796,34 @@ fn show_viewport_overlays_bar(app: &mut SericApp, ui: &mut egui::Ui, viewport_re
                         }
 
                         if app.work_mode() == WorkMode::Setup {
-                            let comp = app.view.compensate_images;
-                            let comp_tip = if comp {
-                                lang.text(
-                                    "调骨不带图（已开启）：物体模式移动/旋转/缩放骨骼时，图像保持原地不动，方便对准骨骼与贴图；点击关闭可连图一起移动",
-                                    "Image Compensation ON: moving/rotating bones keeps images fixed in place (click to move together)",
-                                )
-                            } else {
-                                lang.text(
-                                    "调骨不带图（已关闭）：当前移动/旋转骨骼会带动图像一起移动；点击开启可锁住图像原地不动",
-                                    "Image Compensation OFF: moving/rotating bones moves images with them (click to lock images)",
-                                )
-                            };
+                            let comp_img = app.view.compensate_images;
+                            let comp_img_tip = app.config.keymap.tooltip(
+                                if comp_img {
+                                    lang.text(
+                                        "调骨不带图（已开启）：物体模式移动/旋转/缩放骨骼时，图像保持原地不动",
+                                        "Image Compensation ON: bones move independently of images",
+                                    )
+                                } else {
+                                    lang.text(
+                                        "调骨不带图（已关闭）：当前移动/旋转骨骼会带动图像一起移动",
+                                        "Image Compensation OFF: images move with bones",
+                                    )
+                                },
+                                ShortcutAction::ToggleImageCompensation,
+                            );
                             if svg_icons::svg_toggle_btn(
                                 ui,
                                 SvgIcon::LockImage,
                                 btn_sz,
                                 14.5,
-                                comp,
+                                comp_img,
                                 Color32::from_rgb(235, 164, 52),
                                 theme::palette().text_muted,
-                                comp_tip,
+                                &comp_img_tip,
                             )
                             .clicked()
                             {
-                                app.view.compensate_images = !comp;
+                                app.view.compensate_images = !comp_img;
                                 app.status_message = if app.view.compensate_images {
                                     lang.text(
                                         "已开启「调骨不带图」：物体模式调整骨骼时图像原地不动",
@@ -739,6 +834,49 @@ fn show_viewport_overlays_bar(app: &mut SericApp, ui: &mut egui::Ui, viewport_re
                                     lang.text(
                                         "已关闭「调骨不带图」：物体模式调整骨骼时图像随骨移动",
                                         "Image Compensation OFF: images move with bones",
+                                    )
+                                    .to_string()
+                                };
+                            }
+
+                            let comp_bone = app.view.compensate_bones;
+                            let comp_bone_tip = app.config.keymap.tooltip(
+                                if comp_bone {
+                                    lang.text(
+                                        "骨骼补偿（已开启）：物体模式移动/旋转父骨时，子骨骼保持世界位置不动",
+                                        "Bone Compensation ON: child bones stay fixed when moving parent",
+                                    )
+                                } else {
+                                    lang.text(
+                                        "骨骼补偿（已关闭）：点击开启后，移动/旋转父骨不会带跑子骨骼",
+                                        "Bone Compensation OFF: click to keep child bones fixed",
+                                    )
+                                },
+                                ShortcutAction::ToggleBoneCompensation,
+                            );
+                            if svg_icons::svg_toggle_btn(
+                                ui,
+                                SvgIcon::Link,
+                                btn_sz,
+                                14.5,
+                                comp_bone,
+                                Color32::from_rgb(76, 214, 210),
+                                theme::palette().text_muted,
+                                &comp_bone_tip,
+                            )
+                            .clicked()
+                            {
+                                app.view.compensate_bones = !comp_bone;
+                                app.status_message = if app.view.compensate_bones {
+                                    lang.text(
+                                        "已开启「骨骼补偿」：移动/旋转父骨时子骨骼原地不动",
+                                        "Bone Compensation ON: child bones stay fixed in world space",
+                                    )
+                                    .to_string()
+                                } else {
+                                    lang.text(
+                                        "已关闭「骨骼补偿」：子骨骼随父骨联动",
+                                        "Bone Compensation OFF: child bones follow parent",
                                     )
                                     .to_string()
                                 };
@@ -1248,7 +1386,7 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                     Color32::WHITE,
                                     lang.text("骨骼姿态 K 帧模式", "Bone Pose Mode"),
                                 );
-                                if svg_icons::svg_toggle_btn(
+                                let ffd_resp = svg_icons::svg_toggle_btn(
                                     ui,
                                     SvgIcon::MeshVertex,
                                     Vec2::new(32.0, 30.0),
@@ -1260,9 +1398,9 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                         "切换至变形帧动画模式（顶点/晶格/控制点 FFD 独立 K 帧）",
                                         "Switch to Deform Keyframe Mode (FFD)",
                                     ),
-                                )
-                                .clicked()
-                                {
+                                );
+                                app.record_tutorial_target("btn_tpanel_ffd", ffd_resp.rect);
+                                if ffd_resp.clicked() {
                                     app.enter_animate_deform(app.mesh.mesh_tool);
                                 }
                                 ui.separator();
@@ -1290,40 +1428,6 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                 if resp.clicked() {
                                     app.view.tool = tool;
                                 }
-                            }
-                            ui.separator();
-                            let add_tip = app.config.keymap.tooltip(
-                                lang.text("在当前骨骼下新建子骨骼", "Add Child Bone"),
-                                ShortcutAction::AddChildBone,
-                            );
-                            let add_resp = svg_icons::svg_toggle_btn(
-                                ui,
-                                SvgIcon::BoneAdd,
-                                Vec2::new(32.0, 30.0),
-                                17.0,
-                                false,
-                                theme::palette().accent_warm,
-                                theme::palette().accent_warm,
-                                &add_tip,
-                            );
-                            app.record_tutorial_target("btn_add_bone", add_resp.rect);
-                            if add_resp.clicked() {
-                                app.add_child_bone();
-                            }
-                            if wm == WorkMode::Setup
-                                && svg_icons::svg_toggle_btn(
-                                    ui,
-                                    SvgIcon::ImageAdd,
-                                    Vec2::new(32.0, 30.0),
-                                    16.5,
-                                    false,
-                                    Color32::from_rgb(76, 212, 192),
-                                    Color32::from_rgb(94, 214, 168),
-                                    lang.text("导入 PNG 图像并绑定到当前骨骼", "Import PNG & Bind to Bone"),
-                                )
-                                .clicked()
-                            {
-                                app.import_png_dialog(ui.ctx());
                             }
                         }
                         WorkMode::MeshEdit => {
@@ -1380,19 +1484,26 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                 app.mesh.mesh_tool = MeshEditTool::Subdivide;
                             }
                             ui.separator();
+                            let auto_mesh_tip = app.config.keymap.tooltip(
+                                lang.text(
+                                    "打开自动网格设置面板（快捷键直接按上次参数生成）",
+                                    "Open Auto Mesh Settings (Shortcut applies last settings directly)",
+                                ),
+                                ShortcutAction::AutoFitMesh,
+                            );
                             if svg_icons::svg_toggle_btn(
                                 ui,
                                 SvgIcon::MeshAutoFit,
                                 Vec2::new(32.0, 30.0),
                                 17.0,
-                                false,
+                                app.view.auto_mesh.is_some(),
                                 teal,
                                 Color32::from_rgb(108, 232, 186),
-                                lang.text("自动适应贴图 Alpha 轮廓生成紧凑网格", "Auto-Fit Mesh to Alpha Contour"),
+                                &auto_mesh_tip,
                             )
                             .clicked()
                             {
-                                app.autofit_selected_mesh();
+                                app.open_auto_mesh_dialog();
                             }
                             let sub_tip = app.config.keymap.tooltip(
                                 lang.text("整体 1 分 4 均匀细分", "Uniform 1->4 Subdivide"),
@@ -1552,19 +1663,26 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                             {
                                 app.unsubdivide_selected_mesh();
                             }
+                            let auto_mesh_tip = app.config.keymap.tooltip(
+                                lang.text(
+                                    "打开自动网格设置面板（快捷键直接按上次参数生成）",
+                                    "Open Auto Mesh Settings (Shortcut applies last settings directly)",
+                                ),
+                                ShortcutAction::AutoFitMesh,
+                            );
                             if svg_icons::svg_toggle_btn(
                                 ui,
                                 SvgIcon::MeshAutoFit,
                                 Vec2::new(32.0, 28.0),
                                 16.0,
-                                false,
+                                app.view.auto_mesh.is_some(),
                                 teal,
                                 Color32::from_rgb(108, 232, 186),
-                                lang.text("自动适应贴图轮廓生成紧凑蒙皮网格", "Auto-Fit Mesh to Alpha Contour"),
+                                &auto_mesh_tip,
                             )
                             .clicked()
                             {
-                                app.autofit_selected_mesh();
+                                app.open_auto_mesh_dialog();
                             }
                             ui.separator();
                             let multi_bones = app.selection.selected_bones.len();

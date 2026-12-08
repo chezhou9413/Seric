@@ -193,7 +193,7 @@ fn write_export(
                 let skel_note = if rep.skel_path.is_some() { " + .skel" } else { "" };
                 (
                     format!(
-                        "已导出 Spine {} JSON{skel_note}：{}（缩放 {:.2}x | 骨骼 {} | 动画 {}）",
+                        "已导出通用骨骼 {} JSON{skel_note}：{}（缩放 {:.2}x | 骨骼 {} | 动画 {}）",
                         options.spine_version,
                         rep.json_path.display(),
                         options.spine_scale,

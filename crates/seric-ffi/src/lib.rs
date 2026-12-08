@@ -507,6 +507,39 @@ pub unsafe extern "C" fn seric_instance_command_dark_color(
     true
 }
 
+// 为指定插槽绑定自定义材质 ID（0 恢复默认材质；非零值在下次 build_render 时自动打断合批）
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_set_slot_material(
+    instance: *mut SkeletonInstance,
+    slot_index: u32,
+    material_id: u32,
+) -> bool {
+    let Some(inst) = (unsafe { instance.as_mut() }) else {
+        return false;
+    };
+    inst.set_slot_material(slot_index as usize, material_id)
+}
+
+// 清除实例上全部插槽的自定义材质覆盖（下次 build_render 恢复默认合批）
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_clear_slot_materials(instance: *mut SkeletonInstance) {
+    if let Some(inst) = unsafe { instance.as_mut() } {
+        inst.clear_slot_materials();
+    }
+}
+
+// 读取指定合批绘制命令对应的自定义材质 ID（与 seric_instance_commands 下标对齐；0 为默认材质）
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_command_material(
+    instance: *const SkeletonInstance,
+    cmd_index: u32,
+) -> u32 {
+    let Some(inst) = (unsafe { instance.as_ref() }) else {
+        return 0;
+    };
+    inst.command_material(cmd_index as usize)
+}
+
 //提交宿主平移，单位为骨架像素，正方向为右和上。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seric_instance_translate_physics(instance: *mut SkeletonInstance, dx: f32, dy: f32) -> bool {
@@ -682,6 +715,39 @@ mod tests {
             assert!(meta.contains("\"bones\"") && meta.contains("\"slots\"") && meta.contains("\"update_order\""));
             seric_instance_free(inst);
             seric_skeleton_free(s);
+        }
+    }
+
+    // 验证 C FFI 按插槽设置/清除自定义材质 ID 及查询批次材质 ID 的往返行为
+    #[test]
+    fn ffi_slot_material_override_roundtrip() {
+        let skel = create_demo_skeleton();
+        let mut inst = SkeletonInstance::new(&skel);
+        unsafe {
+            seric_instance_evaluate(&mut inst, &skel, 0.0);
+            seric_instance_build_render(&mut inst, &skel);
+            let mut base_cmds = 0u32;
+            let _ = seric_instance_commands(&inst, &mut base_cmds);
+            assert!(base_cmds >= 1);
+            assert_eq!(seric_instance_command_material(&inst, 0), 0);
+
+            assert!(!seric_instance_set_slot_material(&mut inst, 9999, 42));
+            assert!(seric_instance_set_slot_material(&mut inst, 0, 42));
+            seric_instance_build_render(&mut inst, &skel);
+            let mut split_cmds = 0u32;
+            let _ = seric_instance_commands(&inst, &mut split_cmds);
+            assert!(split_cmds >= 1);
+            assert!(
+                (0..split_cmds).any(|i| seric_instance_command_material(&inst, i) == 42),
+                "应至少存在一个材质 ID 为 42 的绘制批次"
+            );
+
+            seric_instance_clear_slot_materials(&mut inst);
+            seric_instance_build_render(&mut inst, &skel);
+            let mut restored_cmds = 0u32;
+            let _ = seric_instance_commands(&inst, &mut restored_cmds);
+            assert_eq!(restored_cmds, base_cmds);
+            assert!((0..restored_cmds).all(|i| seric_instance_command_material(&inst, i) == 0));
         }
     }
 }

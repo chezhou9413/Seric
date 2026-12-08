@@ -3,7 +3,10 @@
 use crate::config::i18n::localized;
 use super::text::{lesson_text, shortcut};
 use super::demo_stage::show_demo_stage;
-use super::engine::{advance_tutorial_step, exit_tutorial, next_chapter_id, reset_current_sandbox};
+use super::engine::{
+    advance_tutorial_step, exit_tutorial, is_window_maximized_or_fullscreen, next_chapter_id,
+    reset_current_sandbox, start_chapter_now,
+};
 use super::focus::paint_tutorial_focus;
 use crate::app::SericApp;
 use crate::ui::svg_icons::{SvgIcon, svg_chip_btn, svg_inline};
@@ -30,6 +33,20 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
         return;
     }
 
+    // 3. 进入教程前若窗口未全屏/最大化，先弹出醒目全屏提醒，全屏后再正式开始
+    if let Some(ch_id) = app.tutorial.pending_fullscreen_chapter.clone() {
+        app.tutorial.step_card_rect = None;
+        if is_window_maximized_or_fullscreen(ctx) {
+            start_chapter_now(app, ctx, &ch_id);
+        } else if app.tutorial.pending_fullscreen_wait_sec > 0.0 {
+            ctx.request_repaint();
+            return;
+        } else {
+            show_fullscreen_prompt(app, ctx, &ch_id);
+            return;
+        }
+    }
+
 
     // 4. 活跃教程的步骤引导卡（默认停靠画布左下偏上，避开右侧大纲/属性区与左侧工具栏）
     let Some(snapshot) = app.tutorial.active.as_ref().map(|a| {
@@ -45,6 +62,7 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
             app.tutorial.sandbox_backup.is_some(),
             app.tutorial.focus_mode,
             app.tutorial.show_demo_anim,
+            app.tutorial.card_collapsed,
         )
     }) else {
         app.tutorial.step_card_rect = None;
@@ -63,9 +81,12 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
         has_backup,
         mut focus_mode,
         mut show_demo_anim,
+        mut card_collapsed,
     ) = snapshot;
     let pal = theme::palette();
     let next_id = next_chapter_id(app, &ch_id);
+    let viewport_rect = app.tutorial.frame_targets.get("viewport_canvas").copied();
+    let avoid_target = super::focus::current_avoid_rect(app);
 
     let mut do_next = false;
     let mut do_skip = false;
@@ -75,18 +96,20 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
     let mut do_exit_keep = false;
     let mut do_next_chapter: Option<String> = None;
 
-    let win_resp = super::card::show(ctx, completed, |ui| {
-            // 顶部状态与关闭栏（固定高度，避免与长章节标题挤压重叠）
+    let win_resp = super::card::show(ctx, completed, viewport_rect, avoid_target, card_collapsed, |ui| {
+            // 顶部状态、折叠开关与关闭栏（可拖动卡片避免遮挡任何工作区按钮）
             ui.horizontal(|ui| {
                 let badge_col = if has_backup {
                     Color32::from_rgb(72, 188, 158)
                 } else {
                     pal.accent_primary
                 };
-                let badge_txt = if has_backup {
-                    localized("沙箱练习中 · 退出自动还原")
+                let badge_txt = if card_collapsed {
+                    localized("教程引导（拖动可移）")
+                } else if has_backup {
+                    localized("沙箱练习中 · 可拖动")
                 } else {
-                    localized("教程引导中 · 可随时退出")
+                    localized("教程引导中 · 可拖动")
                 };
                 ui.label(RichText::new(badge_txt).size(10.5).color(badge_col));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -97,6 +120,17 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
                     {
                         do_exit_restore = true;
                     }
+                    if ui
+                        .small_button(if card_collapsed { "▸" } else { "▾" })
+                        .on_hover_text(if card_collapsed {
+                            localized("展开教程卡片")
+                        } else {
+                            localized("收起为迷你条，露出完整画布")
+                        })
+                        .clicked()
+                    {
+                        card_collapsed = !card_collapsed;
+                    }
                     ui.label(
                         RichText::new(format!("{} {}/{}", localized("步骤"), (step_idx + 1).min(total_steps), total_steps))
                             .monospace()
@@ -105,6 +139,10 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
                     );
                 });
             });
+
+            if card_collapsed {
+                return;
+            }
 
             // 独立一行显示章节标题（允许换行，绝不和步骤计数重合）
             ui.add_space(4.0);
@@ -355,6 +393,7 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
 
     app.tutorial.focus_mode = focus_mode;
     app.tutorial.show_demo_anim = show_demo_anim;
+    app.tutorial.card_collapsed = card_collapsed;
     if let Some(act) = app.tutorial.active.as_mut() {
         act.hint_expanded = hint_open;
     }
@@ -388,6 +427,142 @@ fn draw_keycap(ui: &mut egui::Ui, key: &str, accent: Color32) {
     );
     ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, accent), StrokeKind::Inside);
     ui.painter().galley(rect.min + Vec2::new(7.0, 3.0), galley, accent);
+}
+
+// 进入教程前若窗口尚未全屏或最大化，弹出居中提醒，全屏后再正式进入沙箱
+fn show_fullscreen_prompt(app: &mut SericApp, ctx: &egui::Context, chapter_id: &str) {
+    let pal = theme::palette();
+    let screen = ctx.screen_rect();
+    let ch_title = app
+        .tutorial
+        .catalog
+        .iter()
+        .find(|c| c.chapter.id == chapter_id)
+        .map(|c| localized(&c.chapter.title).to_owned())
+        .unwrap_or_default();
+
+    let scrim = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("seric_tut_fs_scrim")));
+    let alpha = if pal.is_light { 100 } else { 150 };
+    scrim.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(10, 14, 20, alpha));
+
+    let mut do_maximize = false;
+    let mut do_fullscreen = false;
+    let mut do_continue_windowed = false;
+    let mut do_cancel = false;
+    let dialog_w = (screen.width() - 48.0).clamp(300.0, 440.0);
+
+    egui::Window::new(localized("建议全屏后再开始教程"))
+        .id(Id::new("seric_tut_fullscreen_prompt"))
+        .order(Order::Tooltip)
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .min_width(dialog_w)
+        .max_width(dialog_w)
+        .frame(
+            egui::Frame::window(&ctx.style())
+                .fill(pal.bg_panel)
+                .stroke(Stroke::new(1.5_f32, pal.accent_warm))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(dialog_w - 36.0);
+            ui.horizontal(|ui| {
+                svg_inline(ui, SvgIcon::FitView, 20.0, pal.accent_warm);
+                ui.label(
+                    RichText::new(localized("建议先全屏或最大化窗口再开始教程"))
+                        .size(15.0)
+                        .strong()
+                        .color(pal.text_primary),
+                );
+            });
+            if !ch_title.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("{}：{ch_title}", localized("即将开始")))
+                        .size(12.0)
+                        .color(pal.accent_primary),
+                );
+            }
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(localized(
+                    "当前窗口尚未全屏或最大化，画布、大纲、右侧属性栏、底部时间轴与教程卡片可能会显示不全或相互遮挡。请先全屏/最大化，或点下方按钮一键展开后自动开始。",
+                ))
+                .size(12.5)
+                .color(pal.text_muted),
+            );
+            ui.add_space(14.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(localized("最大化窗口并开始"))
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(pal.accent_primary)
+                        .min_size(Vec2::new(140.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    do_maximize = true;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(localized("全屏模式并开始"))
+                                .color(pal.text_primary),
+                        )
+                        .min_size(Vec2::new(120.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    do_fullscreen = true;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(localized("取消")).color(pal.text_muted),
+                        )
+                        .min_size(Vec2::new(64.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    do_cancel = true;
+                }
+            });
+            ui.add_space(6.0);
+            if ui
+                .small_button(
+                    RichText::new(localized("仍以当前窗口尺寸开始"))
+                        .size(11.0)
+                        .color(pal.text_muted),
+                )
+                .clicked()
+            {
+                do_continue_windowed = true;
+            }
+        });
+
+    if do_maximize {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        app.tutorial.pending_fullscreen_wait_sec = 0.35;
+        ctx.request_repaint();
+    } else if do_fullscreen {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        app.tutorial.pending_fullscreen_wait_sec = 0.35;
+        ctx.request_repaint();
+    } else if do_continue_windowed {
+        start_chapter_now(app, ctx, chapter_id);
+    } else if do_cancel {
+        app.tutorial.pending_fullscreen_chapter = None;
+        app.tutorial.pending_fullscreen_wait_sec = 0.0;
+        app.tutorial.show_hub = true;
+    }
 }
 
 fn paint_cheer_banner(ctx: &egui::Context, msg: &str, ttl: f32) {

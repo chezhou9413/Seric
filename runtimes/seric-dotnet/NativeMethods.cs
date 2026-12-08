@@ -67,6 +67,13 @@ internal static unsafe class NativeMethods
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
     public static extern bool seric_instance_command_dark_color(nint instance, uint command, out float r, out float g, out float b);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_set_slot_material(nint instance, uint slotIndex, uint materialId);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_clear_slot_materials(nint instance);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_instance_command_material(nint instance, uint command);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint seric_last_error();

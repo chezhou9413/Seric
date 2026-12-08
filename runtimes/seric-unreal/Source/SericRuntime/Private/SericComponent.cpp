@@ -38,6 +38,8 @@ void USericComponent::ReleasePose()
     if (Skeleton) { seric_skeleton_free(Skeleton); Skeleton = nullptr; }
     MaterialCache.Empty();
     RuntimePages.Reset();
+    CustomMaterialById.Reset();
+    NextCustomMaterialId = 1;
 }
 
 bool USericComponent::LoadSrbFromFile(const FString& AbsolutePath)
@@ -69,6 +71,7 @@ bool USericComponent::LoadSrbFromFile(const FString& AbsolutePath)
     ReadNames(SERIC_SKIN, seric_skeleton_skin_count(Skeleton), Character->Skins);
     for (int32 I = 0; I < Character->Slots.Num(); ++I)
         Character->SlotBones.Add(seric_skeleton_parent(Skeleton, SERIC_SLOT, I));
+    ApplyConfiguredSlotMaterials();
     Seek(0.f);
     return true;
 }
@@ -83,6 +86,8 @@ bool USericComponent::LoadBytes(const TArray<uint8>& Bytes)
     if (Instance) seric_instance_free(Instance);
     if (Skeleton) seric_skeleton_free(Skeleton);
     RuntimePages.Reset();
+    CustomMaterialById.Reset();
+    NextCustomMaterialId = 1;
     Skeleton = Next;
     Instance = Pose;
     PreviousPhysicsLocation = GetComponentLocation();
@@ -164,10 +169,19 @@ bool USericComponent::HitTestBoundingBox(int32 SlotIndex, FVector WorldLocation)
     return seric_instance_bounding_box_hit_test(Instance, Skeleton, static_cast<uint32>(SlotIndex), Local.X * Scale, Local.Z * Scale);
 }
 
-UMaterialInstanceDynamic* USericComponent::ResolveBatchMaterial(int32 Section, uint32 TextureId, uint32 BlendMode, const FLinearColor& DarkColor)
+UMaterialInstanceDynamic* USericComponent::ResolveBatchMaterial(int32 Section, uint32 TextureId, uint32 BlendMode, uint32 MaterialId, const FLinearColor& DarkColor)
 {
-    UMaterialInterface* Base = BlendMode == 1 ? AdditiveMaterial.Get() : BlendMode == 2 ? MultiplyMaterial.Get()
-        : BlendMode == 3 ? ScreenMaterial.Get() : NormalMaterial.Get();
+    UMaterialInterface* Base = nullptr;
+    if (MaterialId != 0)
+    {
+        if (const TObjectPtr<UMaterialInterface>* Custom = CustomMaterialById.Find(MaterialId))
+            Base = Custom->Get();
+    }
+    if (!Base)
+    {
+        Base = BlendMode == 1 ? AdditiveMaterial.Get() : BlendMode == 2 ? MultiplyMaterial.Get()
+            : BlendMode == 3 ? ScreenMaterial.Get() : NormalMaterial.Get();
+    }
     if (!Base && Character && Character->BlendMaterials.IsValidIndex(BlendMode))
         Base = Character->BlendMaterials[BlendMode].Get();
     if (!Base) Base = NormalMaterial;
@@ -246,7 +260,8 @@ void USericComponent::RebuildProceduralMesh()
         else CreateMeshSection_LinearColor(c, Positions, Tris, Normals, UVs, Colors, Tangents, false);
         float DR = 0.0f, DG = 0.0f, DB = 0.0f;
         seric_instance_command_dark_color(Instance, c, &DR, &DG, &DB);
-        UMaterialInstanceDynamic* Mid = ResolveBatchMaterial(int32(c), Cmd.texture_id, Cmd.blend_mode, FLinearColor(DR, DG, DB, 1.0f));
+        const uint32 MaterialId = seric_instance_command_material(Instance, c);
+        UMaterialInstanceDynamic* Mid = ResolveBatchMaterial(int32(c), Cmd.texture_id, Cmd.blend_mode, MaterialId, FLinearColor(DR, DG, DB, 1.0f));
         if (GetMaterial(c) != Mid) SetMaterial(c, Mid);
     }
     for (int32 old = static_cast<int32>(CCount); old < LastSectionCount; ++old)

@@ -27,6 +27,7 @@ bool USericComponent::LoadCharacter(USericCharacterAsset* Asset)
     Character = Asset;
     AtlasTextures = Asset->Pages;
     MaterialCache.Reset();
+    ApplyConfiguredSlotMaterials();
     seric_instance_evaluate(Instance, Skeleton, 0.f);
     seric_instance_build_render(Instance, Skeleton);
     RebuildProceduralMesh();

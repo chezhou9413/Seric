@@ -71,6 +71,9 @@ void seric_instance_render_slot_ranges(SericInstance* instance, const SericSkele
 uint32_t seric_instance_pick_slots(const SericInstance* instance, const SericSkeleton* skeleton, float x, float y, uint32_t* out, uint32_t capacity);
 /* 选中插槽编号，传 -1 清除。下次 build_render 应用。 */
 bool seric_instance_highlight_slot(SericInstance* instance, int32_t slot);
+/* 为插槽绑定自定义材质 ID（0 恢复默认）；非零值在下次 build_render 时自动打断合批。 */
+bool seric_instance_set_slot_material(SericInstance* instance, uint32_t slot_index, uint32_t material_id);
+void seric_instance_clear_slot_materials(SericInstance* instance);
 
 uint32_t seric_instance_event_count(const SericInstance* instance);
 size_t seric_instance_event_name(const SericInstance* instance, uint32_t event_index, char* out_buf, size_t buf_len);
@@ -79,6 +82,8 @@ const SericVertex* seric_instance_vertices(const SericInstance* instance, uint32
 const uint32_t* seric_instance_indices(const SericInstance* instance, uint32_t* out_count);
 const SericRenderCommand* seric_instance_commands(const SericInstance* instance, uint32_t* out_count);
 bool seric_instance_command_dark_color(const SericInstance* instance, uint32_t cmd_index, float* out_r, float* out_g, float* out_b);
+/* 读取绘制命令对应的自定义材质 ID（与 seric_instance_commands 下标对齐，0 表示默认材质）。 */
+uint32_t seric_instance_command_material(const SericInstance* instance, uint32_t cmd_index);
 bool seric_instance_bone_world(const SericInstance* instance, uint32_t bone_index, SericBoneTransform* out_transform);
 bool seric_instance_point_world(const SericInstance* instance, const SericSkeleton* skeleton, uint32_t slot_index, float* out_x, float* out_y, float* out_rotation_deg);
 bool seric_instance_bounding_box_hit_test(const SericInstance* instance, const SericSkeleton* skeleton, uint32_t slot_index, float world_x, float world_y);

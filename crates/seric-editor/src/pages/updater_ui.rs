@@ -28,8 +28,8 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
     let mut skip_version: Option<String> = None;
     let mut trigger_retry = false;
     let mut trigger_cancel = false;
-    let mut discard_staged: Option<std::path::PathBuf> = None;
-    let mut apply_staged: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
+    let mut discard_staged = false;
+    let mut apply_staged = false;
     let mut open_url: Option<String> = None;
 
     egui::Window::new(lang.text("软件更新 · Software Update", "Software Update"))
@@ -49,8 +49,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                 .inner_margin(Margin::symmetric(16, 14)),
         )
         .show(ctx, |ui| {
-            let phase = app.updater.phase.clone();
-            match phase {
+            match &app.updater.phase {
                 UpdatePhase::Idle => {
                     ui.label(lang.text("尚未检查更新。", "No update check performed yet."));
                     ui.add_space(10.0);
@@ -114,7 +113,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                     });
                 }
                 UpdatePhase::Available(info) => {
-                    show_release_header(ui, &info, lang, pal);
+                    show_release_header(ui, info, lang, pal);
                     ui.add_space(8.0);
                     show_release_notes_box(ui, &info.notes, lang, pal, 150.0);
                     ui.add_space(8.0);
@@ -234,12 +233,12 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                     });
                 }
                 UpdatePhase::Downloading { info, stage } => {
-                    show_release_header(ui, &info, lang, pal);
+                    show_release_header(ui, info, lang, pal);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.add_space(8.0);
-                        ui.strong(RichText::new(&stage).size(13.0).color(pal.text_primary));
+                        ui.strong(RichText::new(stage).size(13.0).color(pal.text_primary));
                     });
                     ui.add_space(8.0);
                     ui.label(
@@ -260,11 +259,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                         }
                     });
                 }
-                UpdatePhase::ReadyToRestart {
-                    info,
-                    staged_root,
-                    staging_dir,
-                } => {
+                UpdatePhase::ReadyToRestart { info, .. } => {
                     ui.horizontal(|ui| {
                         svg_icons::svg_inline(ui, SvgIcon::Check, 16.0, Color32::from_rgb(92, 214, 142));
                         ui.strong(
@@ -307,7 +302,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                             )
                             .clicked()
                         {
-                            apply_staged = Some((staged_root.clone(), staging_dir.clone()));
+                            apply_staged = true;
                         }
                         if ui
                             .add(
@@ -330,7 +325,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                             )
                             .clicked()
                         {
-                            discard_staged = Some(staging_dir.clone());
+                            discard_staged = true;
                             close_requested = true;
                         }
                     });
@@ -344,7 +339,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
                     ui.add_space(6.0);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&message)
+                            RichText::new(message)
                                 .size(11.8)
                                 .color(pal.text_primary),
                         )
@@ -382,8 +377,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
             lang.text("已跳过版本提示", "Skipped update prompt for")
         );
     }
-    if let Some(dir) = discard_staged {
-        let _ = std::fs::remove_dir_all(&dir);
+    if discard_staged {
         app.updater.phase = UpdatePhase::Idle;
     }
     if let Some(url) = open_url {
@@ -391,8 +385,8 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
             app.status_message = format!("打开浏览器失败：{e}");
         }
     }
-    if let Some((staged_root, staging_dir)) = apply_staged {
-        match updater::launch_staged_update_and_prepare_exit(&staged_root, &staging_dir) {
+    if apply_staged {
+        match app.updater.apply_staged() {
             Ok(()) => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }

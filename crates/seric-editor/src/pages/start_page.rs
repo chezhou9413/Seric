@@ -93,7 +93,7 @@ pub fn scan_case_gallery() -> Vec<CaseItem> {
             Some(m) => (
                 if m.project_name.is_empty() { fallback_name } else { m.project_name },
                 if m.source.is_empty() { "本地转换工程".to_string() } else { m.source },
-                if m.license.is_empty() { "Spine".to_string() } else { m.license },
+                if m.license.is_empty() { "2D 骨骼".to_string() } else { m.license },
                 m.bones,
                 m.slots,
                 m.animations,
@@ -132,7 +132,7 @@ pub(super) fn case_tag_color(license: &str) -> Color32 {
         "六星皮肤" | "基建" => Color32::from_rgb(46, 102, 166),
         "Boss" => Color32::from_rgb(158, 62, 62),
         "召唤物" => Color32::from_rgb(146, 104, 42),
-        "Spine" => Color32::from_rgb(156, 76, 98),
+        "2D 骨骼" => Color32::from_rgb(156, 76, 98),
         _ => Color32::from_rgb(52, 98, 72),
     }
 }
@@ -360,13 +360,13 @@ fn show_sidebar(
             if sidebar_action_row(ui, SvgIcon::Layers, lang.text("导入 PSD 图层", "Import PSD"), Color32::from_rgb(104, 174, 245), pal).clicked() {
                 app.import_psd_dialog(ui.ctx());
             }
-            if sidebar_action_row(ui, SvgIcon::Spine, lang.text("导入 Spine (.json/.skel)", "Import Spine"), Color32::from_rgb(218, 114, 134), pal).clicked() {
+            if sidebar_action_row(ui, SvgIcon::Spine, lang.text("导入骨骼 (.json/.skel)", "Import Skeleton (.json/.skel)"), Color32::from_rgb(218, 114, 134), pal).clicked() {
                 app.import_spine_dialog(ui.ctx());
             }
-            if sidebar_action_row(ui, SvgIcon::Dragon, lang.text("导入 DragonBones", "Import DragonBones"), Color32::from_rgb(232, 148, 84), pal).clicked() {
+            if sidebar_action_row(ui, SvgIcon::Dragon, lang.text("导入骨骼 (*_ske.json)", "Import Skeleton (*_ske.json)"), Color32::from_rgb(232, 148, 84), pal).clicked() {
                 app.import_dragonbones_dialog(ui.ctx());
             }
-            if sidebar_action_row(ui, SvgIcon::Layers, lang.text("导入 Live2D (.model3)", "Import Live2D"), Color32::from_rgb(112, 214, 255), pal).clicked() {
+            if sidebar_action_row(ui, SvgIcon::Layers, lang.text("导入立绘模型 (.model3)", "Import Model (.model3)"), Color32::from_rgb(112, 214, 255), pal).clicked() {
                 app.import_live2d_dialog(ui.ctx());
             }
         });

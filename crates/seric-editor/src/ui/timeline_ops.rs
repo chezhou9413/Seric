@@ -1,6 +1,8 @@
 // 摄影表时间轴状态与批量关键帧运算（多选、框选、缩放、平移、复制粘贴、整列拖动、循环偏移与帧网格）
 
 mod repeat;
+mod times;
+pub(crate) use times::collect_target_times;
 pub(crate) use repeat::repeat_selected_to_end;
 use eframe::egui::Pos2;
 use seric_core::{
@@ -272,132 +274,6 @@ impl DopesheetState {
     }
 }
 
-// 收集整段动画中所有轨道汇总的关键帧时间戳（去重排序，供总览行整列点选/拖拽）
-pub fn collect_summary_times(anim: &Animation) -> Vec<f32> {
-    let mut times = Vec::new();
-    for tr in &anim.bone_tracks {
-        times.extend(tr.translate.iter().map(|k| k.time));
-        times.extend(tr.rotate.iter().map(|k| k.time));
-        times.extend(tr.scale.iter().map(|k| k.time));
-        times.extend(tr.shear.iter().map(|k| k.time));
-    }
-    for tr in &anim.ik_tracks {
-        times.extend(tr.keys.iter().map(|k| k.time));
-    }
-    for tr in &anim.transform_tracks {
-        times.extend(tr.keys.iter().map(|k| k.time));
-    }
-    for tr in &anim.path_tracks {
-        times.extend(tr.position.iter().map(|k| k.time));
-        times.extend(tr.spacing.iter().map(|k| k.time));
-        times.extend(tr.mix.iter().map(|k| k.time));
-    }
-    for tr in &anim.physics_tracks {
-        times.extend(tr.keys.iter().map(|k| k.time));
-    }
-    for tr in &anim.slot_tracks {
-        times.extend(tr.color.iter().map(|k| k.time));
-        times.extend(tr.dark_color.iter().map(|k| k.time));
-        times.extend(tr.visible.iter().map(|k| k.time));
-        times.extend(tr.attachment.iter().map(|k| k.time));
-    }
-    for tr in &anim.deform_tracks {
-        times.extend(tr.keys.iter().map(|k| k.time));
-    }
-    times.extend(anim.draw_order.iter().map(|k| k.time));
-    times.extend(anim.events.iter().map(|k| k.time));
-    dedup_sorted_times(times)
-}
-
-fn dedup_sorted_times(mut times: Vec<f32>) -> Vec<f32> {
-    times.sort_by(|a, b| a.total_cmp(b));
-    times.dedup_by_key(|t| quantize_ms(*t));
-    times
-}
-
-// 收集单个轨道目标下的全部时间戳（供命中检测、框选与绘制）
-pub fn collect_target_times(anim: &Animation, target: DopeKeyTarget) -> Vec<f32> {
-    match target {
-        DopeKeyTarget::Summary => collect_summary_times(anim),
-        DopeKeyTarget::BoneHeader { bone_idx } => {
-            let mut times = Vec::new();
-            if let Some(tr) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) {
-                times.extend(tr.translate.iter().map(|k| k.time));
-                times.extend(tr.rotate.iter().map(|k| k.time));
-                times.extend(tr.scale.iter().map(|k| k.time));
-                times.extend(tr.shear.iter().map(|k| k.time));
-            }
-            dedup_sorted_times(times)
-        }
-        DopeKeyTarget::BoneChannel { bone_idx, channel } => {
-            let Some(tr) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) else {
-                return Vec::new();
-            };
-            match channel {
-                BoneChannelKind::Translate => tr.translate.iter().map(|k| k.time).collect(),
-                BoneChannelKind::Rotate => tr.rotate.iter().map(|k| k.time).collect(),
-                BoneChannelKind::Scale => tr.scale.iter().map(|k| k.time).collect(),
-                BoneChannelKind::Shear => tr.shear.iter().map(|k| k.time).collect(),
-            }
-        }
-        DopeKeyTarget::IkTrack { constraint_idx } => anim
-            .ik_tracks
-            .iter()
-            .find(|t| t.constraint_index == constraint_idx)
-            .map(|t| t.keys.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::TransformTrack { constraint_idx } => anim
-            .transform_tracks
-            .iter()
-            .find(|t| t.constraint_index == constraint_idx)
-            .map(|t| t.keys.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::PathTrack { constraint_idx } => {
-            let mut times = Vec::new();
-            if let Some(tr) = anim.path_tracks.iter().find(|t| t.constraint_index == constraint_idx) {
-                times.extend(tr.position.iter().map(|k| k.time));
-                times.extend(tr.spacing.iter().map(|k| k.time));
-                times.extend(tr.mix.iter().map(|k| k.time));
-            }
-            dedup_sorted_times(times)
-        }
-        DopeKeyTarget::PhysicsTrack { constraint_idx } => anim
-            .physics_tracks
-            .iter()
-            .find(|t| t.constraint_index == constraint_idx)
-            .map(|t| t.keys.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::SlotColor { slot_idx } => {
-            let mut times = Vec::new();
-            if let Some(tr) = anim.slot_tracks.iter().find(|t| t.slot_index == slot_idx) {
-                times.extend(tr.color.iter().map(|k| k.time));
-                times.extend(tr.dark_color.iter().map(|k| k.time));
-            }
-            dedup_sorted_times(times)
-        }
-        DopeKeyTarget::SlotVisible { slot_idx } => anim
-            .slot_tracks
-            .iter()
-            .find(|t| t.slot_index == slot_idx)
-            .map(|t| t.visible.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::SlotAttachment { slot_idx } => anim
-            .slot_tracks
-            .iter()
-            .find(|t| t.slot_index == slot_idx)
-            .map(|t| t.attachment.iter().map(|k| k.time).collect())
-            .unwrap_or_default(),
-        DopeKeyTarget::DeformTrack { slot_idx } => {
-            let mut times = Vec::new();
-            for tr in anim.deform_tracks.iter().filter(|t| t.slot_index == slot_idx) {
-                times.extend(tr.keys.iter().map(|k| k.time));
-            }
-            dedup_sorted_times(times)
-        }
-        DopeKeyTarget::DrawOrder => anim.draw_order.iter().map(|k| k.time).collect(),
-    }
-}
-
 // 判断给定关键帧集合是否覆盖某条叶子轨道在时间 t 处的关键帧（兼容 Summary 整列与 BoneHeader 折叠选区）
 fn matches_selection(keys: &[DopeKeyId], leaf: DopeKeyTarget, t: f32) -> bool {
     let q = quantize_ms(t);
@@ -417,9 +293,9 @@ fn matches_selection(keys: &[DopeKeyId], leaf: DopeKeyTarget, t: f32) -> bool {
 }
 
 //按轨道索引选区，批量编辑时每个关键帧只查本通道、所属骨骼和总览行。
-type SelectedTimes = HashMap<DopeKeyTarget, HashSet<i64>>;
+pub(super) type SelectedTimes = HashMap<DopeKeyTarget, HashSet<i64>>;
 
-fn index_selected_times(keys: &[DopeKeyId]) -> SelectedTimes {
+pub(super) fn index_selected_times(keys: &[DopeKeyId]) -> SelectedTimes {
     let mut times = SelectedTimes::new();
     for key in keys {
         times.entry(key.target).or_default().insert(key.time_ms);

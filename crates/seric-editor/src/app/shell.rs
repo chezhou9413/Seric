@@ -7,7 +7,7 @@ use crate::pages::{
 };
 use crate::plugins;
 use crate::tutorial;
-use crate::ui::{curve_editor, dock_layout, theme, topbar};
+use crate::ui::{curve_editor, dock_layout, lipsync_window, theme, topbar};
 use eframe::egui::{self, Stroke};
 
 impl eframe::App for SericApp {
@@ -143,7 +143,6 @@ fn show_editor_dock_layout(app: &mut SericApp, ctx: &egui::Context, pal: theme::
 
 // 统一渲染全部可拖动、可缩放的独立与悬浮工具窗口
 fn show_popup_windows(app: &mut SericApp, ctx: &egui::Context) {
-    topbar::show_page_manager_window(app, ctx);
     if app.panels.screen == AppScreen::Editor {
         curve_editor::show_curve_editor_window(app, ctx);
     }
@@ -223,9 +222,30 @@ fn show_popup_windows(app: &mut SericApp, ctx: &egui::Context) {
         app.panels.show_diagnostics_window = open;
     }
 
+    if app.panels.show_lipsync_window {
+        let mut open = app.panels.show_lipsync_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_lipsync_popup",
+            lang.text("音频自动口型", "Audio Auto Lip-Sync"),
+            &mut open,
+            [680.0, 520.0],
+            [520.0, 400.0],
+            |ui| lipsync_window::show_lipsync_window(app, ui),
+        );
+        let still_open = open && app.panels.show_lipsync_window;
+        if !still_open {
+            app.document.playing = false;
+            app.stop_audio_playback();
+        }
+        app.panels.show_lipsync_window = still_open;
+    }
+
     plugins::ui_runtime::show_plugin_floating_windows(app, ctx);
     updater_ui::show_update_window(app, ctx);
-    tutorial::show_onboarding_modal(app, ctx);
+    crate::pages::onboarding::show_onboarding_wizard(app, ctx);
     tutorial::show_tutorial_hub_window(app, ctx);
     tutorial::show_tutorial_overlays(app, ctx);
 }

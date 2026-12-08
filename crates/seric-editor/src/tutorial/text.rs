@@ -10,6 +10,8 @@ fn action(name: &str) -> Option<ShortcutAction> {
         "Ctrl+," | "OpenPreferences" => OpenPreferences,
         "Ctrl+Z" | "Undo" => Undo,
         "Ctrl+D" | "SubdivideMesh" => SubdivideMesh,
+        "Ctrl+Alt+D" | "AutoFitMesh" => AutoFitMesh,
+        "E" | "ExtrudeBone" => ExtrudeBone,
         "Shift+A" | "AddChildBone" => AddChildBone,
         "Alt+2" | "SwitchProjectsPage" => SwitchProjectsPage,
         "Shift+M" | "ToggleMeshWireframe" => ToggleMeshWireframe,

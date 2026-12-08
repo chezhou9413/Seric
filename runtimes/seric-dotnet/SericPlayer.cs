@@ -160,6 +160,33 @@ public sealed partial class SericPlayer : IDisposable
     public bool TryGetDarkColor(uint index, out float r, out float g, out float b) =>
         NativeMethods.seric_instance_command_dark_color(_instance, index, out r, out g, out b);
 
+    //按插槽编号绑定自定义材质 ID（0 恢复默认材质），并立即刷新绘制批次。
+    public bool SetSlotMaterial(uint slotIndex, uint materialId)
+    {
+        if (_instance == 0 || !NativeMethods.seric_instance_set_slot_material(_instance, slotIndex, materialId)) return false;
+        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+        return true;
+    }
+
+    //按插槽名称绑定自定义材质 ID（0 恢复默认材质），并立即刷新绘制批次。
+    public bool SetSlotMaterial(string slotName, uint materialId)
+    {
+        int slot = _skeleton.FindSlot(slotName);
+        return slot >= 0 && SetSlotMaterial((uint)slot, materialId);
+    }
+
+    //清除全部插槽的自定义材质覆盖并恢复默认合批。
+    public void ClearSlotMaterials()
+    {
+        if (_instance == 0) return;
+        NativeMethods.seric_instance_clear_slot_materials(_instance);
+        NativeMethods.seric_instance_build_render(_instance, _skeleton.Handle);
+    }
+
+    //读取指定绘制批次对应的自定义材质 ID（0 为默认材质）。
+    public uint GetCommandMaterial(uint index) =>
+        _instance == 0 ? 0 : NativeMethods.seric_instance_command_material(_instance, index);
+
     //提供当前帧的顶点视图。
     public unsafe ReadOnlySpan<SericVertex> GetVertices()
     {

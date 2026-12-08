@@ -64,10 +64,13 @@ impl TextureRegistry {
     pub fn sync_from_skeleton(&mut self, assets: &[TextureAsset]) -> Vec<String> {
         let mut errors = Vec::new();
         let previous = self.paths.len();
-        self.paths.retain(|id, path| assets.iter().any(|a| a.id == *id && a.path == *path));
-        self.opaque_uv_bounds.retain(|id, _| self.paths.contains_key(id));
-        Arc::make_mut(&mut self.pma_pixels).retain(|id, _| self.paths.contains_key(id));
-        if previous != self.paths.len() { self.generation = next_generation(); }
+        let paths: HashMap<_, _> = assets.iter().map(|asset| (asset.id, asset.path.as_str())).collect();
+        self.paths.retain(|id, path| paths.get(id) == Some(&path.as_str()));
+        if previous != self.paths.len() {
+            self.opaque_uv_bounds.retain(|id, _| self.paths.contains_key(id));
+            Arc::make_mut(&mut self.pma_pixels).retain(|id, _| self.paths.contains_key(id));
+            self.generation = next_generation();
+        }
         for asset in assets {
             if self.pma_pixels.contains_key(&asset.id) {
                 continue;
@@ -118,7 +121,7 @@ impl TextureRegistry {
     pub fn clear(&mut self) {
         self.paths.clear();
         self.opaque_uv_bounds.clear();
-        Arc::make_mut(&mut self.pma_pixels).clear();
+        self.pma_pixels = Arc::default();
         self.generation = next_generation();
     }
 }

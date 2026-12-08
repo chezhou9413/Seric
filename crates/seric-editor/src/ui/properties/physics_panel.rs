@@ -35,13 +35,13 @@ pub(super) fn show_physics_sim_panel(app: &mut SericApp, ui: &mut egui::Ui, alwa
     theme::sub_panel(
         ui,
         lang.text("全局物理测试风场与烘焙", "Global Wind Field & Bake"),
-        true,
+        phy_count == 0,
         |ui| {
             if phy_count == 0 {
                 ui.label(
                     egui::RichText::new(lang.text(
-                        "先选丝带或披风上的一根骨，点「添加单骨物理」，再调回弹强度和阻尼。",
-                        "No physics constraints yet. Select a hair/cape bone and click '+ Physics Chain' above.",
+                        "选中丝带、头发或披风骨骼后，在大纲底部点「+ 新建... → 物理约束/物理链」，再调回弹强度和阻尼。",
+                        "No physics constraints yet. Select a hair/cape bone and use '+ New... → Physics' at the bottom of Outliner.",
                     ))
                     .size(11.0)
                     .color(theme::palette().text_muted),
@@ -274,7 +274,7 @@ pub(super) fn show_physics_constraint_card(
         .on_hover_text(lang.text("物理约束总混合权重（0=关闭物理，1=完全生效）", "Overall physics blend weight"));
     let r_inr = theme::parameter_slider(ui, &mut cur.inertia, 0.0..=2.5, lang.text("惯性", "Inertia"))
         .on_hover_text(lang.text("受父骨骼运动拖尾的惯性敏感度（越大甩动滞后越明显）", "How strongly bone movement excites physics"));
-    let r_str = theme::parameter_slider(ui, &mut cur.strength, 0.5..=240.0, lang.text("回弹强度", "Strength"))
+    let r_str = theme::parameter_slider(ui, &mut cur.strength, 0.5..=240.0, lang.text("回弹强度", "Spring Strength"))
         .on_hover_text(lang.text("弹簧恢复刚度/回弹力度（越小越飘逸缓慢，越大回弹越快）", "Spring restoring force / stiffness"));
     let r_dmp = theme::parameter_slider(ui, &mut cur.damping, 0.02..=1.5, lang.text("阻尼", "Damping"))
         .on_hover_text(lang.text("能量衰减阻力（越小越容易反复回弹，≥1.0 基本无过冲）", "Oscillation damping (lower bounces longer)"));
@@ -366,7 +366,7 @@ pub(super) fn show_physics_constraint_card(
     .show(ui, |ui| {
         let r_turb = theme::parameter_slider(ui, &mut p.wind_turbulence, 0.0..=1.0, lang.text("阵风扰动", "Turbulence"))
             .on_hover_text(lang.text(
-                "0 = 纯恒定稳风（与 Spine 一致）；增大可产生自然的阵风波浪起伏",
+                "0 = 纯恒定稳风；增大可产生自然的阵风波浪起伏",
                 "0 = steady wind; higher values add organic gust modulation",
             ));
         act.setup_changed |= undo.observe_drag(&r_turb);

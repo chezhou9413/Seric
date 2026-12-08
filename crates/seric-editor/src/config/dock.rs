@@ -65,6 +65,8 @@ pub enum DockPreset {
     MergedRightTabs,
     RiggingSplitConstraints,
     AnimationDualTrack,
+    PluginWorkbench,
+    CleanPreview,
 }
 
 impl DockPreset {
@@ -83,6 +85,8 @@ impl DockPreset {
             Self::MergedRightTabs => lang.text("页签合一（层级树 + 属性 + 约束合并）", "Merged Tabs (Outliner + Props + Rig)"),
             Self::RiggingSplitConstraints => lang.text("绑定三栏（左层级树 · 右属性与约束分开）", "Rigging 3-Col (Split Constraints)"),
             Self::AnimationDualTrack => lang.text("动画双轨（底部时间轴 + 曲线并排）", "Animation Dual (Timeline | Curves)"),
+            Self::PluginWorkbench => lang.text("插件工作台（左插件栏 · 中视口 · 右层级树）", "Plugin Workbench (Plugins · Viewport · Outliner)"),
+            Self::CleanPreview => lang.text("纯净预览（仅视口与时间轴）", "Clean Preview (Viewport & Timeline)"),
         }
     }
 }
@@ -248,6 +252,28 @@ impl DockNode {
                     Self::pane(6, EditorAreaKind::CurveEditor),
                 );
                 return Self::split(12, SplitAxis::Vertical, 0.68, upper, lower);
+            }
+            DockPreset::PluginWorkbench => Self::split(
+                10,
+                SplitAxis::Horizontal,
+                0.76,
+                Self::split(
+                    11,
+                    SplitAxis::Horizontal,
+                    0.24,
+                    Self::pane(3, EditorAreaKind::Plugins),
+                    Self::pane(1, EditorAreaKind::Viewport),
+                ),
+                Self::pane(2, EditorAreaKind::Outliner),
+            ),
+            DockPreset::CleanPreview => {
+                return Self::split(
+                    20,
+                    SplitAxis::Vertical,
+                    0.78,
+                    Self::pane(1, EditorAreaKind::Viewport),
+                    Self::pane(5, EditorAreaKind::Timeline),
+                );
             }
         };
         if include_timeline {
@@ -638,5 +664,18 @@ mod tests {
         assert!(rig.contains_kind(EditorAreaKind::Constraints));
         assert!(rig.contains_kind(EditorAreaKind::Outliner));
         assert!(rig.contains_kind(EditorAreaKind::Properties));
+
+        // 5. 插件工作台与纯净预览预设应生成预期区域组合
+        let plg = DockNode::from_preset(DockPreset::PluginWorkbench, false);
+        assert!(plg.contains_kind(EditorAreaKind::Plugins));
+        assert!(plg.contains_kind(EditorAreaKind::Viewport));
+        assert!(plg.contains_kind(EditorAreaKind::Outliner));
+        assert!(!plg.contains_kind(EditorAreaKind::Timeline));
+
+        let preview = DockNode::from_preset(DockPreset::CleanPreview, true);
+        assert!(preview.contains_kind(EditorAreaKind::Viewport));
+        assert!(preview.contains_kind(EditorAreaKind::Timeline));
+        assert!(!preview.contains_kind(EditorAreaKind::Outliner));
+        assert!(!preview.contains_kind(EditorAreaKind::Properties));
     }
 }

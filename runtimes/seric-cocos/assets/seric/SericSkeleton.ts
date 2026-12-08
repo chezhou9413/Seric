@@ -39,6 +39,9 @@ export class SericSkeleton extends Component {
   private pages = new Map<number, Texture2D>();
   private generatedPages = new Set<number>();
   private materials = new Map<number, Material>();
+  private customMaterials = new Map<number, Material>();
+  private customMaterialIds = new Map<Material, number>();
+  private nextCustomMaterialId = 1;
   private batches: SericBatch[] = [];
 
   //场景反序列化后，加载检查器中分配的资源。
@@ -212,6 +215,31 @@ export class SericSkeleton extends Component {
   }
   //读取当前高亮部件的原名。
   get highlightedSlot() { return this.pose?.highlightedSlot ?? null; }
+  //为指定插槽替换自定义材质（传 null 恢复默认合批），同一材质复用于相邻插槽时自动合批。
+  setSlotMaterial(slot: string | number, material: Material | null) {
+    if (!this.pose) return false;
+    let id = 0;
+    if (material) {
+      id = this.customMaterialIds.get(material) ?? 0;
+      if (!id) {
+        id = this.nextCustomMaterialId++;
+        this.customMaterialIds.set(material, id);
+        this.customMaterials.set(id, material);
+      }
+    }
+    if (!this.pose.setSlotMaterial(slot, id)) return false;
+    this.draw();
+    return true;
+  }
+  //清除全部插槽的自定义材质覆盖并恢复默认合批。
+  clearSlotMaterials() {
+    this.customMaterials.clear();
+    this.customMaterialIds.clear();
+    this.nextCustomMaterialId = 1;
+    if (!this.pose) return;
+    this.pose.clearSlotMaterials();
+    this.draw();
+  }
   //清除一条动画轨道。
   clearTrack(track: number) { this.pose?.clearTrack(track); }
   //配置角色物理驱动。
@@ -258,8 +286,11 @@ export class SericSkeleton extends Component {
       if (!count) continue;
       const page = id === 0 ? white : this.pages.get(id);
       if (!page) throw new Error('绘制批次引用了未绑定的图集 ' + id);
+      const cmdIndex = at / 4;
+      const matId = this.pose.commandMaterial(cmdIndex);
+      const baseMaterial = (matId && this.customMaterials.get(matId)) || this.materialFor(blend);
       const batch = this.batches[used] ?? (this.batches[used] = new SericBatch(this.root, used));
-      batch.update(frame, frame.commands[at + 2], count, this.materialFor(blend), page, this.pose.commandDarkColor(at / 4));
+      batch.update(frame, frame.commands[at + 2], count, baseMaterial, page, this.pose.commandDarkColor(cmdIndex));
       used++;
     }
     for (let i = used; i < this.batches.length; i++) this.batches[i].node.active = false;
@@ -304,6 +335,9 @@ export class SericSkeleton extends Component {
     this.root = null;
     for (const mat of this.materials.values()) mat.destroy();
     this.materials.clear();
+    this.customMaterials.clear();
+    this.customMaterialIds.clear();
+    this.nextCustomMaterialId = 1;
     for (const page of this.generatedPages) this.pages.get(page)?.destroy();
     this.generatedPages.clear();
     this.pages.clear();

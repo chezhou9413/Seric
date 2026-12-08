@@ -57,7 +57,7 @@ namespace Seric.Unity
                         var batch = batches[used++];
                         batch.gameObject.SetActive(true);
                         batch.Set(this, triangles, first, Mathf.Min(60000, triangles.Count - first),
-                            texture, dark, MaterialFor(blend));
+                            texture, dark, rig.GetBatchCustomMaterial(section) ?? MaterialFor(blend));
                     }
                 }
             }

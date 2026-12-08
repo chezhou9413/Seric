@@ -14,7 +14,7 @@ use seric_plugin_api::{
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-// 编译期嵌入 8 套官方交互 JSON 教程（离线单文件运行也能完整体验）
+// 编译期嵌入 11 套官方交互 JSON 教程（离线单文件运行也能完整体验）
 const BUILTIN_PACKS: &[&str] = &[
     include_str!("../../../../tutorials/01_getting_started.json"),
     include_str!("../../../../tutorials/02_rigging_and_precision.json"),
@@ -24,6 +24,9 @@ const BUILTIN_PACKS: &[&str] = &[
     include_str!("../../../../tutorials/06_pipeline_and_customize.json"),
     include_str!("../../../../tutorials/07_pro_rigging_and_skins.json"),
     include_str!("../../../../tutorials/08_scene_audio_and_delivery.json"),
+    include_str!("../../../../tutorials/09_path_constraints.json"),
+    include_str!("../../../../tutorials/10_vertex_ffd_animation.json"),
+    include_str!("../../../../tutorials/11_audio_and_lipsync.json"),
 ];
 
 // 教程章节来源标识
@@ -61,6 +64,8 @@ pub struct TutorialSystem {
     pub load_errors: Vec<String>,
     pub show_hub: bool,
     pub show_onboarding_modal: bool,
+    pub pending_fullscreen_chapter: Option<String>,
+    pub pending_fullscreen_wait_sec: f32,
     pub active: Option<ActiveTutorial>,
     pub sandbox_backup: Option<SandboxBackup>,
     pub confetti: ConfettiSystem,
@@ -71,7 +76,10 @@ pub struct TutorialSystem {
     // 焦点聚光灯与动画示范开关及每帧目标追踪状态
     pub focus_mode: bool,
     pub show_demo_anim: bool,
+    pub card_collapsed: bool,
+    pub any_menu_open: bool,
     pub frame_targets: HashMap<String, egui::Rect>,
+    pub menu_item_targets: HashMap<String, egui::Rect>,
     pub spotlight_rect: Option<egui::Rect>,
     pub spotlight_alpha: f32,
     pub step_card_rect: Option<egui::Rect>,
@@ -85,6 +93,8 @@ impl Default for TutorialSystem {
             load_errors: Vec::new(),
             show_hub: false,
             show_onboarding_modal: false,
+            pending_fullscreen_chapter: None,
+            pending_fullscreen_wait_sec: 0.0,
             active: None,
             sandbox_backup: None,
             confetti: ConfettiSystem::default(),
@@ -93,8 +103,11 @@ impl Default for TutorialSystem {
             filter_category: None,
             new_pack_id: "my_custom_course".to_string(),
             focus_mode: true,
-            show_demo_anim: true,
+            show_demo_anim: false,
+            card_collapsed: false,
+            any_menu_open: false,
             frame_targets: HashMap::new(),
+            menu_item_targets: HashMap::new(),
             spotlight_rect: None,
             spotlight_alpha: 0.0,
             step_card_rect: None,
@@ -197,14 +210,27 @@ impl TutorialSystem {
 
     // 每帧开始清空界面聚焦锚点表
     pub fn begin_frame(&mut self) {
+        self.any_menu_open = false;
         if !self.frame_targets.is_empty() {
             self.frame_targets.clear();
+        }
+        if !self.menu_item_targets.is_empty() {
+            self.menu_item_targets.clear();
         }
     }
 
     // 记录界面控件或区域的屏幕矩形，仅在教程进行中生效
     pub fn record_target(&mut self, id: &str, rect: egui::Rect) {
         if self.active.is_some() && rect.is_positive() {
+            self.frame_targets.insert(id.to_string(), rect);
+        }
+    }
+
+    // 记录展开菜单内部子项的屏幕矩形（菜单打开时优先精确高亮该子项而不盖暗幕）
+    pub fn record_menu_item_target(&mut self, id: &str, rect: egui::Rect) {
+        if self.active.is_some() && rect.is_positive() {
+            self.any_menu_open = true;
+            self.menu_item_targets.insert(id.to_string(), rect);
             self.frame_targets.insert(id.to_string(), rect);
         }
     }
@@ -292,8 +318,49 @@ impl TutorialSystem {
     }
 }
 
-// 启动指定章节并自动进入安全隔离沙箱（首次进入时备份用户当前工程）
+// 判断主窗口当前是否已处于全屏或最大化（占满显示器）状态；无头测试环境下默认视作已就绪
+pub fn is_window_maximized_or_fullscreen(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        let vp = i.viewport();
+        if vp.fullscreen == Some(true) || vp.maximized == Some(true) {
+            return true;
+        }
+        if vp.fullscreen.is_none() && vp.maximized.is_none() && vp.monitor_size.is_none() {
+            return true;
+        }
+        if let (Some(inner), Some(mon)) = (vp.inner_rect, vp.monitor_size) {
+            return inner.width() >= mon.x * 0.92 && inner.height() >= mon.y * 0.88;
+        }
+        false
+    })
+}
+
+// 启动指定章节；若窗口尚未全屏/最大化，先弹出全屏提醒后再进入沙箱
 pub fn start_chapter(app: &mut SericApp, ctx: &egui::Context, chapter_id: &str) {
+    if !app
+        .tutorial
+        .catalog
+        .iter()
+        .any(|c| c.chapter.id == chapter_id)
+    {
+        return;
+    }
+    if !is_window_maximized_or_fullscreen(ctx) {
+        app.tutorial.show_onboarding_modal = false;
+        app.tutorial.show_hub = false;
+        app.tutorial.pending_fullscreen_chapter = Some(chapter_id.to_string());
+        app.tutorial.pending_fullscreen_wait_sec = 0.0;
+        return;
+    }
+    start_chapter_now(app, ctx, chapter_id);
+}
+
+// 立即启动指定章节并进入安全隔离沙箱（首次进入时备份用户当前工程）
+pub(super) fn start_chapter_now(app: &mut SericApp, ctx: &egui::Context, chapter_id: &str) {
+    app.tutorial.pending_fullscreen_chapter = None;
+    app.tutorial.pending_fullscreen_wait_sec = 0.0;
+    app.document.playing = false;
+    app.stop_audio_playback();
     let Some(entry) = app
         .tutorial
         .catalog
@@ -322,6 +389,7 @@ pub fn start_chapter(app: &mut SericApp, ctx: &egui::Context, chapter_id: &str) 
     app.tutorial.cheer_banner = None;
     app.tutorial.spotlight_rect = None;
     app.tutorial.spotlight_alpha = 0.0;
+    app.tutorial.card_collapsed = false;
     app.tutorial.active = Some(ActiveTutorial {
         chapter: entry.chapter,
         step_index: 0,
@@ -355,7 +423,21 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
     app.panels.show_export_window = false;
     app.panels.show_projects_window = false;
     app.panels.show_texture_tool_window = false;
+    app.panels.show_diagnostics_window = false;
+    app.panels.show_preferences_window = false;
+    app.panels.show_lipsync_window = false;
+    app.view.auto_mesh = None;
+    app.view.path_draw = None;
+    app.view.anim_deform_mode = false;
+    app.selection.outliner_tab = crate::app::OutlinerTab::Hierarchy;
     app.document.curve_editor.open_window = false;
+    for plugin in &mut app.plugin_host.plugins {
+        for panel in &mut plugin.ui_panels {
+            if panel.mount == seric_plugin_api::PluginUiMount::FloatingWindow {
+                panel.open = false;
+            }
+        }
+    }
 
     // 沙箱内确保网格、骨骼和核心工作面板全部可见，避免因旧布局隐藏导致黑屏或找不到入口
     {
@@ -385,6 +467,15 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
         WorkMode::Setup
     });
 
+    // 若首步要求切换右侧属性页，避免默认已停留在该页导致一进入就秒跳过第一步
+    if let Some(TutorialGoal::OpenPropertyTab { tab }) = ch.steps.first().map(|s| &s.goal) {
+        app.panels.prop_tab = if tab.eq_ignore_ascii_case("bone") {
+            crate::app::PropertyTab::Slot
+        } else {
+            crate::app::PropertyTab::Bone
+        };
+    }
+
     if ch.sandbox != SandboxPreset::None {
         if install {
             let skel = templates::build_template_skeleton(ch.sandbox, app.config.language);
@@ -395,13 +486,22 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("丝线 · Seric — {}", ch.title)));
         }
         app.document.playing = false;
+        app.stop_audio_playback();
         if app.document.skeleton.bones.len() > 1 {
             app.select_single_bone(1);
         }
-        // 带网格/图像的沙箱默认选中第 0 个插槽，确保可直接进入编辑模式
+        // 优先选中首个可编辑的图像/网格插槽，确保「编辑」模式按钮立即可点
         if !app.document.skeleton.slots.is_empty() {
-            app.selection.selected_slot = Some(0);
-            app.selection.selected_slots = vec![0];
+            let editable = (0..app.document.skeleton.slots.len())
+                .find(|&si| {
+                    matches!(
+                        app.document.attachment(si),
+                        Some(seric_core::Attachment::Region(_) | seric_core::Attachment::Mesh(_))
+                    )
+                })
+                .unwrap_or(0);
+            app.selection.selected_slot = Some(editable);
+            app.selection.selected_slots = vec![editable];
         }
         app.fit_camera_to_skeleton();
     }
@@ -415,6 +515,13 @@ pub fn exit_tutorial(app: &mut SericApp, ctx: &egui::Context, restore_original: 
     app.tutorial.spotlight_rect = None;
     app.tutorial.spotlight_alpha = 0.0;
     app.tutorial.frame_targets.clear();
+    app.tutorial.menu_item_targets.clear();
+    app.tutorial.any_menu_open = false;
+    app.tutorial.card_collapsed = false;
+    app.tutorial.pending_fullscreen_chapter = None;
+    app.tutorial.pending_fullscreen_wait_sec = 0.0;
+    app.document.playing = false;
+    app.stop_audio_playback();
     if restore_original && let Some(original) = app.tutorial.sandbox_backup.take() {
         original.restore(app, ctx);
     }
@@ -487,6 +594,21 @@ pub fn tick_tutorial(app: &mut SericApp, ctx: &egui::Context, dt: f32) {
         ctx.request_repaint();
     }
 
+    // 等待用户或系统完成全屏/最大化后自动进入待启动章节
+    if let Some(ch_id) = app.tutorial.pending_fullscreen_chapter.clone() {
+        if is_window_maximized_or_fullscreen(ctx) {
+            start_chapter_now(app, ctx, &ch_id);
+        } else if app.tutorial.pending_fullscreen_wait_sec > 0.0 {
+            app.tutorial.pending_fullscreen_wait_sec =
+                (app.tutorial.pending_fullscreen_wait_sec - dt).max(0.0);
+            if app.tutorial.pending_fullscreen_wait_sec <= 0.0 {
+                start_chapter_now(app, ctx, &ch_id);
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+
     let eval_ctx = {
         let Some(act) = app.tutorial.active.as_mut() else {
             app.tutorial.pending_events.clear();
@@ -537,7 +659,7 @@ mod tests {
 
     #[test]
     fn builtin_tutorial_packs_parse_cleanly() {
-        assert_eq!(BUILTIN_PACKS.len(), 8);
+        assert_eq!(BUILTIN_PACKS.len(), 11);
         let mut total_chapters = 0;
         let mut total_steps = 0;
         for (idx, raw) in BUILTIN_PACKS.iter().enumerate() {
@@ -554,5 +676,165 @@ mod tests {
         }
         assert!(total_chapters >= 8);
         assert!(total_steps >= 30);
+    }
+
+    // 校验所有内置教程的高亮目标 ID、快捷键占位符与沙箱骨架引用全部有效
+    #[test]
+    fn builtin_tutorial_targets_placeholders_and_sandboxes_are_valid() {
+        use crate::config::keymap::KeymapConfig;
+        use crate::config::i18n::Language;
+        use std::collections::HashSet;
+
+        let valid_targets: HashSet<&str> = [
+            "viewport_canvas",
+            "viewport_overlays",
+            "viewport_t_panel",
+            "outliner_panel",
+            "outliner_scene_header",
+            "outliner_tab_hierarchy",
+            "outliner_tab_draw_order",
+            "properties_rail",
+            "timeline_bar",
+            "timeline_play",
+            "btn_add_audio",
+            "btn_lipsync",
+            "btn_lipsync_demo_audio",
+            "btn_lipsync_generate",
+            "btn_lipsync_play",
+            "topbar_file",
+            "topbar_edit",
+            "topbar_plugins",
+            "topbar_utils",
+            "topbar_modes",
+            "mode_setup",
+            "mode_mesh",
+            "mode_weight",
+            "mode_animate",
+            "btn_projects",
+            "btn_curve",
+            "btn_texture_tool",
+            "btn_diagnostics",
+            "btn_diag_fix_all",
+            "btn_export",
+            "btn_preferences",
+            "btn_grid",
+            "btn_wireframe",
+            "btn_onion_skin",
+            "tool_select",
+            "tool_move",
+            "tool_rotate",
+            "tool_scale",
+            "btn_tpanel_ffd",
+            "prop_tab_bone",
+            "prop_tab_slot",
+            "prop_tab_ik",
+            "prop_tab_physics",
+            "prop_tab_rig",
+            "prop_tab_curve",
+            "plugin_panel_bone",
+            "plugin_floating_window",
+            "btn_new_menu",
+            "btn_add_bone",
+            "btn_add_bbox",
+            "btn_add_point",
+            "btn_create_ik",
+            "manual_ik",
+            "single_physics",
+            "btn_add_path_constraint",
+            "btn_key_path",
+            "slider_path_position",
+            "btn_scene_dup",
+            "btn_key_draw_order",
+            "hud_weight_bone",
+            "btn_hud_ffd_lattice",
+            "btn_hud_ffd_pins",
+            "btn_hud_ffd_vertex",
+            "btn_hud_key_deform",
+        ]
+        .into_iter()
+        .collect();
+
+        let km = KeymapConfig::default();
+        for raw in BUILTIN_PACKS {
+            let pack: TutorialPackFile = serde_json::from_str(raw).unwrap();
+            for ch in &pack.chapters {
+                let skel = (ch.sandbox != SandboxPreset::None)
+                    .then(|| templates::build_template_skeleton(ch.sandbox, Language::ZhCn));
+                let bone_names: HashSet<String> = skel
+                    .as_ref()
+                    .map(|s| s.bones.iter().map(|b| b.name.clone()).collect())
+                    .unwrap_or_default();
+
+                for step in &ch.steps {
+                    if let Some(tid) = step.highlight_target.as_deref() {
+                        assert!(
+                            valid_targets.contains(tid),
+                            "章节 {} 步骤 {} 指向了未注册的 UI 目标 `{tid}`",
+                            ch.id,
+                            step.id
+                        );
+                    }
+                    for field in [&step.instruction]
+                        .into_iter()
+                        .chain(step.hint.iter())
+                        .chain(step.shortcut.iter())
+                    {
+                        let rendered = super::super::text::lesson_text(&km, field);
+                        assert!(
+                            !rendered.contains('{') && !rendered.contains('}'),
+                            "章节 {} 步骤 {} 包含未解析的占位符: {rendered}",
+                            ch.id,
+                            step.id
+                        );
+                    }
+                    if let Some(skel_ref) = skel.as_ref() {
+                        let check_bone = |name: &str| {
+                            assert!(
+                                bone_names.contains(name),
+                                "章节 {} 步骤 {} 引用了沙箱中不存在的骨骼 `{name}`",
+                                ch.id,
+                                step.id
+                            );
+                        };
+                        match &step.goal {
+                            TutorialGoal::BoneSelected { bone }
+                            | TutorialGoal::BrushBone { bone }
+                            | TutorialGoal::PhysicsOnBone { bone }
+                            | TutorialGoal::PhysicsParameter { bone, .. }
+                            | TutorialGoal::BonePositionKeys { bone, .. } => check_bone(bone),
+                            TutorialGoal::IkBound {
+                                first,
+                                second,
+                                target,
+                            } => {
+                                check_bone(first);
+                                check_bone(second);
+                                check_bone(target);
+                            }
+                            TutorialGoal::SwitchWorkMode { mode }
+                                if mode.eq_ignore_ascii_case("mesh_edit") =>
+                            {
+                                let inst = seric_core::SkeletonInstance::new(skel_ref);
+                                let has_editable = (0..skel_ref.slots.len()).any(|si| {
+                                    matches!(
+                                        inst.resolve_attachment(skel_ref, si),
+                                        Some(
+                                            seric_core::Attachment::Region(_)
+                                                | seric_core::Attachment::Mesh(_)
+                                        )
+                                    )
+                                });
+                                assert!(
+                                    has_editable,
+                                    "章节 {} 需要进入编辑模式但沙箱缺少图像/网格附件",
+                                    ch.id
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
     }
 }
