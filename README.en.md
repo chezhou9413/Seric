@@ -87,7 +87,7 @@
 
 Prebuilt releases with SHA-256 checksums are published automatically via GitHub Actions on [GitHub Releases](https://github.com/chezhou9413/Seric/releases/latest).
 
-Pushes and pull requests to `main` check release metadata, Rust targets, the .NET runtime, and Creator types. To publish, commit the version and its `docs/releases/vVERSION.md` notes to `main`. Run the packaging workflow on `main` with `publish` selected, or push the matching `vVERSION` tag. A manual run with the default settings builds and verifies the six packages for inspection. [Packaging workflow](https://github.com/chezhou9413/Seric/actions/workflows/desktop.yml)
+Pushes and pull requests to `main` run the Rust workspace tests, including tutorial target validation and FFmpeg audio and video export. CI also checks release metadata, builds the .NET runtime, and type-checks the Creator integration. To publish, commit the version and its `docs/releases/vVERSION.md` notes to `main`. Run the packaging workflow on `main` with `publish` selected, or push the matching `vVERSION` tag. Packaging runs the same CI checks. A manual run with the default settings builds and verifies the six packages for inspection. [Packaging workflow](https://github.com/chezhou9413/Seric/actions/workflows/desktop.yml)
 
 The .NET 8 development build adds slot-driven deformation for existing meshes, additive deformation fields, and quad subdivision. It includes C# source, the managed DLL, and native libraries for Windows x64, Linux x64/ARM64, and universal macOS. [Download the development build](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip) · [SHA-256](https://chezhou9413.github.io/Seric/downloads/Seric-DotNet-dev.zip.sha256) · [Integration examples](runtimes/seric-dotnet/README.md)
 

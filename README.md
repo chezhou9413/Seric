@@ -218,7 +218,7 @@ python scripts/package_web_runtimes.py
 ## 反馈与发布
 
 - **问题反馈**：请前往 [GitHub Issues](https://github.com/chezhou9413/Seric/issues)，附上 Seric 版本、操作系统与复现步骤（可用内置演示或小型可公开工程辅助说明）。
-- 向 `main` 推送或提交合并请求时，持续集成会核对版本、编译 Rust 工作区和 .NET 运行时，并检查 Creator 类型。
+- 向 `main` 推送或提交合并请求时，持续集成会运行 Rust 工作区测试，包括教程目标校验和 FFmpeg 音视频导出，同时核对版本、编译 .NET 运行时并检查 Creator 类型。发布流程也会运行同一套检查。
 - 发布时将版本号与对应的 `docs/releases/v版本号.md` 提交到 `main`，在该分支手动运行工作流并勾选 `publish`，或推送对应的 `v版本号` 标签。工作流会在检查通过后公开六个发行包及其 SHA-256 校验文件。手动运行时保留默认选项即可只构建和核对附件。[发行包工作流](https://github.com/chezhou9413/Seric/actions/workflows/desktop.yml)
 
 ---
