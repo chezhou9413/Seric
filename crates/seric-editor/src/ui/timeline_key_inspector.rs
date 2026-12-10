@@ -102,10 +102,18 @@ pub fn sync_selection_from_dope_target(app: &mut SericApp, target: DopeKeyTarget
         DopeKeyTarget::SlotColor { slot_idx }
         | DopeKeyTarget::SlotVisible { slot_idx }
         | DopeKeyTarget::SlotAttachment { slot_idx }
-        | DopeKeyTarget::DeformTrack { slot_idx } => {
+        | DopeKeyTarget::DeformTrack { slot_idx }
+        | DopeKeyTarget::ParticleRate { slot_idx }
+        | DopeKeyTarget::ParticleBurst { slot_idx }
+        | DopeKeyTarget::TrailActive { slot_idx } => {
             if slot_idx < app.document.skeleton.slots.len() {
                 app.select_single_slot(slot_idx, false);
                 app.open_property_tab(PropertyTab::Slot);
+            }
+        }
+        DopeKeyTarget::BlendPadXY { pad_idx } => {
+            if pad_idx < app.document.skeleton.blend_pads.len() {
+                app.open_property_tab(PropertyTab::Rig);
             }
         }
         DopeKeyTarget::Summary | DopeKeyTarget::DrawOrder => {}
@@ -155,6 +163,9 @@ pub fn apply_curve_to_selected_keys(
                 }
                 for tr in &mut anim.deform_tracks {
                     for k in &mut tr.keys { set_if(k.time, t0, &mut k.curve); }
+                }
+                for tr in &mut anim.blend_pad_tracks {
+                    for k in &mut tr.xy { set_if(k.time, t0, &mut k.curve); }
                 }
             }
             DopeKeyTarget::BoneHeader { bone_idx } => {
@@ -216,7 +227,19 @@ pub fn apply_curve_to_selected_keys(
                     for k in &mut tr.keys { set_if(k.time, t0, &mut k.curve); }
                 }
             }
-            DopeKeyTarget::SlotVisible { .. }
+            DopeKeyTarget::ParticleRate { slot_idx } => {
+                if let Some(tr) = anim.particle_tracks.iter_mut().find(|t| t.slot_index == slot_idx) {
+                    for k in &mut tr.rate_scale { set_if(k.time, t0, &mut k.curve); }
+                }
+            }
+            DopeKeyTarget::BlendPadXY { pad_idx } => {
+                if let Some(tr) = anim.blend_pad_tracks.iter_mut().find(|t| t.pad_index == pad_idx) {
+                    for k in &mut tr.xy { set_if(k.time, t0, &mut k.curve); }
+                }
+            }
+            DopeKeyTarget::ParticleBurst { .. }
+            | DopeKeyTarget::TrailActive { .. }
+            | DopeKeyTarget::SlotVisible { .. }
             | DopeKeyTarget::SlotAttachment { .. }
             | DopeKeyTarget::DrawOrder => {}
         }
@@ -266,7 +289,7 @@ pub fn show_selected_keyframe_inspector(
                         egui::RichText::new(format!("◆ {title}"))
                             .size(11.0)
                             .strong()
-                            .color(Color32::from_rgb(120, 214, 255)),
+                            .color(theme::ink_color(Color32::from_rgb(120, 214, 255))),
                     );
 
                     // 精确时间编辑（按当前帧/秒单位显示，改后同步重定时并跟随播放头）
@@ -326,7 +349,7 @@ pub fn show_selected_keyframe_inspector(
                         ))
                         .size(11.0)
                         .strong()
-                        .color(Color32::from_rgb(120, 214, 255)),
+                        .color(theme::ink_color(Color32::from_rgb(120, 214, 255))),
                     );
                     ui.separator();
                     show_curve_combo(ui, "key_inspector_curve_multi", None, lang, &mut pending_curve);
@@ -471,6 +494,19 @@ fn describe_target(app: &SericApp, target: DopeKeyTarget) -> String {
         DopeKeyTarget::SlotVisible { slot_idx } => format!("{} · {}", slot_name(slot_idx), lang.text("可见", "Visible")),
         DopeKeyTarget::SlotAttachment { slot_idx } => format!("{} · {}", slot_name(slot_idx), lang.text("附件", "Attachment")),
         DopeKeyTarget::DeformTrack { slot_idx } => format!("{} · FFD", slot_name(slot_idx)),
+        DopeKeyTarget::ParticleRate { slot_idx } => format!("{} · {}", slot_name(slot_idx), lang.text("粒子倍率", "Emit Rate")),
+        DopeKeyTarget::ParticleBurst { slot_idx } => format!("{} · {}", slot_name(slot_idx), lang.text("粒子爆发", "Burst")),
+        DopeKeyTarget::TrailActive { slot_idx } => format!("{} · {}", slot_name(slot_idx), lang.text("刀光开关", "Trail")),
+        DopeKeyTarget::BlendPadXY { pad_idx } => {
+            let pname = app
+                .document
+                .skeleton
+                .blend_pads
+                .get(pad_idx)
+                .map(|p| p.name.as_str())
+                .unwrap_or("?");
+            format!("{pname} · XY")
+        }
         DopeKeyTarget::DrawOrder => lang.text("绘制顺序", "Draw Order").to_string(),
     }
 }
@@ -530,8 +566,22 @@ fn read_single_key_curve(anim: &Animation, id: DopeKeyId) -> Option<Curve> {
             .filter(|t| t.slot_index == slot_idx)
             .find_map(|tr| tr.keys.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
             .map(|k| k.curve),
+        DopeKeyTarget::ParticleRate { slot_idx } => anim
+            .particle_tracks
+            .iter()
+            .find(|t| t.slot_index == slot_idx)
+            .and_then(|tr| tr.rate_scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
+            .map(|k| k.curve),
+        DopeKeyTarget::BlendPadXY { pad_idx } => anim
+            .blend_pad_tracks
+            .iter()
+            .find(|t| t.pad_index == pad_idx)
+            .and_then(|tr| tr.xy.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
+            .map(|k| k.curve),
         DopeKeyTarget::Summary => Some(Curve::Linear),
-        DopeKeyTarget::SlotVisible { .. }
+        DopeKeyTarget::ParticleBurst { .. }
+        | DopeKeyTarget::TrailActive { .. }
+        | DopeKeyTarget::SlotVisible { .. }
         | DopeKeyTarget::SlotAttachment { .. }
         | DopeKeyTarget::DrawOrder => None,
     }
@@ -824,6 +874,58 @@ fn edit_single_key_values(
             }
             ch
         }
+        DopeKeyTarget::ParticleRate { slot_idx } => {
+            let Some(mut pct) = app.document.skeleton.animations[anim_idx]
+                .particle_tracks
+                .iter()
+                .find(|t| t.slot_index == slot_idx)
+                .and_then(|tr| tr.rate_scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
+                .map(|k| k.value * 100.0)
+            else {
+                return false;
+            };
+            let r = ui.add(
+                egui::DragValue::new(&mut pct)
+                    .range(0.0..=1000.0)
+                    .speed(2.0)
+                    .prefix(lang.text("倍率 ", "Rate "))
+                    .suffix("%"),
+            );
+            let ch = undo.observe_drag(&r);
+            undo.apply(ui, &mut app.document.history, &app.document.skeleton);
+            if ch
+                && let Some(tr) = app.document.skeleton.animations[anim_idx].particle_tracks.iter_mut().find(|t| t.slot_index == slot_idx)
+                && let Some(dst) = tr.rate_scale.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
+            {
+                dst.value = (pct / 100.0).clamp(0.0, 10.0);
+            }
+            ch
+        }
+        DopeKeyTarget::ParticleBurst { slot_idx } => {
+            let Some(mut cnt) = app.document.skeleton.animations[anim_idx]
+                .particle_tracks
+                .iter()
+                .find(|t| t.slot_index == slot_idx)
+                .and_then(|tr| tr.burst.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
+                .map(|k| k.value.round().max(0.0) as u32)
+            else {
+                return false;
+            };
+            let r = ui.add(
+                egui::DragValue::new(&mut cnt)
+                    .range(0..=seric_core::MAX_PARTICLES_LIMIT)
+                    .prefix(lang.text("爆发 ", "Burst ")),
+            );
+            let ch = undo.observe_drag(&r);
+            undo.apply(ui, &mut app.document.history, &app.document.skeleton);
+            if ch
+                && let Some(tr) = app.document.skeleton.animations[anim_idx].particle_tracks.iter_mut().find(|t| t.slot_index == slot_idx)
+                && let Some(dst) = tr.burst.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
+            {
+                dst.value = cnt as f32;
+            }
+            ch
+        }
         DopeKeyTarget::SlotAttachment { slot_idx } => {
             let mut choices: Vec<Option<String>> = vec![None];
             if let Some(slot) = app.document.skeleton.slots.get(slot_idx) {
@@ -898,6 +1000,56 @@ fn edit_single_key_values(
             );
             false
         }
+        DopeKeyTarget::TrailActive { slot_idx } => {
+            let Some(mut active) = app.document.skeleton.animations[anim_idx]
+                .trail_tracks
+                .iter()
+                .find(|t| t.slot_index == slot_idx)
+                .and_then(|tr| tr.active.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
+                .map(|k| k.value > 0.5)
+            else {
+                return false;
+            };
+            let r = ui.checkbox(&mut active, lang.text("开启刀光", "Trail Active"));
+            let ch = undo.observe_discrete(r.changed());
+            undo.apply(ui, &mut app.document.history, &app.document.skeleton);
+            if ch
+                && let Some(tr) = app.document.skeleton.animations[anim_idx]
+                    .trail_tracks
+                    .iter_mut()
+                    .find(|t| t.slot_index == slot_idx)
+                && let Some(dst) = tr.active.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
+            {
+                dst.value = if active { 1.0 } else { 0.0 };
+            }
+            ch
+        }
+        DopeKeyTarget::BlendPadXY { pad_idx } => {
+            let Some((mut x, mut y)) = app.document.skeleton.animations[anim_idx]
+                .blend_pad_tracks
+                .iter()
+                .find(|t| t.pad_index == pad_idx)
+                .and_then(|tr| tr.xy.iter().find(|k| (k.time - t0).abs() < KEY_TOL))
+                .map(|k| (k.x, k.y))
+            else {
+                return false;
+            };
+            let rx = ui.add(egui::DragValue::new(&mut x).range(-1.0..=1.0).speed(0.02).prefix("X ").fixed_decimals(2));
+            let ry = ui.add(egui::DragValue::new(&mut y).range(-1.0..=1.0).speed(0.02).prefix("Y ").fixed_decimals(2));
+            let ch = undo.observe_drag(&rx) | undo.observe_drag(&ry);
+            undo.apply(ui, &mut app.document.history, &app.document.skeleton);
+            if ch
+                && let Some(tr) = app.document.skeleton.animations[anim_idx]
+                    .blend_pad_tracks
+                    .iter_mut()
+                    .find(|t| t.pad_index == pad_idx)
+                && let Some(dst) = tr.xy.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
+            {
+                dst.x = x.clamp(-1.0, 1.0);
+                dst.y = y.clamp(-1.0, 1.0);
+            }
+            ch
+        }
         DopeKeyTarget::Summary => {
             ui.label(
                 egui::RichText::new(lang.text("整列关键帧（可批量改时间、曲线、复制或删除）", "Whole-column keys"))
@@ -928,6 +1080,7 @@ mod tests {
                 ],
                 scale: Vec::new(),
                 shear: Vec::new(),
+                ..Default::default()
             }],
             slot_tracks: Vec::new(),
             deform_tracks: Vec::new(),
@@ -935,6 +1088,9 @@ mod tests {
             transform_tracks: Vec::new(),
             path_tracks: Vec::new(),
             physics_tracks: Vec::new(),
+            particle_tracks: Vec::new(),
+            trail_tracks: Vec::new(),
+            blend_pad_tracks: Vec::new(),
             draw_order: Vec::new(),
             events: Vec::new(),
         };

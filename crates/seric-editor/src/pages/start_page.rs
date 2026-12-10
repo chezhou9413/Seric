@@ -50,11 +50,11 @@ pub fn scan_case_gallery() -> Vec<CaseItem> {
         title: "丝线灵偶 · 跃起挥斩（官方内置）".to_string(),
         path: None,
         license: "MIT".to_string(),
-        bones: 13,
-        slots: 22,
-        animations: 3,
-        textures: 0,
-        summary: "演示三段循环动作、叠加发光特效、披风物理飘动、双皮肤换装、事件帧与滑块约束"
+        bones: 20,
+        slots: 17,
+        animations: 4,
+        textures: 14,
+        summary: "20 骨关节机甲剑士、双脚 IK、连续蒙皮物理披风、光剑刀光与粒子爆发、双皮肤换装及四段动作"
             .to_string(),
     }];
 
@@ -722,7 +722,7 @@ fn filter_pill(
     } else {
         pal.bg_subpanel
     };
-    let text_col = if active { Color32::WHITE } else { pal.text_muted };
+    let text_col = if active { theme::text_on_fill(fill) } else { pal.text_muted };
     let stroke = if active {
         Stroke::new(1.0_f32, accent)
     } else {

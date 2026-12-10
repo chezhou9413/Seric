@@ -1,7 +1,7 @@
 use std::{env, path::PathBuf, process::{Command, Stdio}};
 
 //为各个 Windows 可执行文件嵌入同一图标和工作区版本。
-fn main() {
+pub fn main() {
     println!("cargo:rerun-if-changed=../../assets/seric.rc");
     println!("cargo:rerun-if-changed=../../assets/seric.ico");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") { return; }

@@ -1,0 +1,67 @@
+{
+  "pack_id": "seric.official.16_animation_retargeting",
+  "name": "跨骨架动作重定向",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch16_animation_retargeting",
+      "category": "十六、跨骨架动作重定向",
+      "difficulty": "advanced",
+      "order": 160,
+      "icon": "retarget",
+      "title": "第 16 课：跨骨架动作重定向",
+      "summary": "从场景里的剑士只复制「跃起挥斩」，保留自动骨骼映射和身高比例，在目标双足角色上回放。",
+      "sandbox": "retarget_lab",
+      "complete_cheer": "已把一条选定动作迁移到目标骨架并播放。",
+      "steps": [
+        {
+          "id": "s1_open_retarget",
+          "title": "分清动作来源和接收角色",
+          "instruction": "点「工具 → 跨骨架动作重定向...」。浮窗顶部的来源应为「场景对照 · 丝线灵偶 · 跃起挥斩」。当前编辑的双足角色接收动作。",
+          "hint": "本课已经放好两个角色，来源下拉框可选回场景里的剑士。",
+          "highlight_target": "btn_open_retarget",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "retarget" },
+          "cheer": "重定向窗口已打开。"
+        },
+        {
+          "id": "s2_choose_clip",
+          "title": "只选「跃起挥斩」",
+          "instruction": "右栏「待迁移源动画」默认全选。点「全不选」，再只勾「跃起挥斩」。确认右栏标题的已选数量是 1。",
+          "highlight_target": "retarget_choose_clip",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "retarget_first_clip_selected" },
+          "cheer": "本次只会复制「跃起挥斩」。"
+        },
+        {
+          "id": "s2_execute_retarget",
+          "title": "按骨骼映射迁移这一个动作",
+          "instruction": "左栏每行把一个源骨骼对应到目标骨骼。保留自动映射和估算身高比，点窗口底部「迁移选中动画到当前骨架 (1)」。",
+          "hint": "按钮上的数字是这次要复制的动作数。若是 0，回到右栏勾选动作。",
+          "highlight_target": "btn_retarget_exec",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "retarget_first_clip_applied" },
+          "cheer": "已复制一个动作，时间轴已选中它。"
+        },
+        {
+          "id": "s3_play_retargeted",
+          "title": "在目标角色上回放",
+          "instruction": "关闭或移开浮窗。底部时间轴已选中刚复制的「跃起挥斩」。点播放，看目标双足角色起跳和落地。",
+          "shortcut": "PlayPause",
+          "highlight_target": "timeline_play",
+          "demo": "play_anim",
+          "goal": { "type": "play_current_clip" },
+          "cheer": "目标骨架正在播放迁移后的动作。"
+        },
+        {
+          "id": "s4_finish",
+          "title": "确认复制到了哪个骨架",
+          "instruction": "时间轴列出的是当前双足角色的动作。「跃起挥斩」现在也在这份列表中。点「知道了，下一步」完成本课。",
+          "goal": { "type": "click_next" },
+          "cheer": "动作重定向练习完成。"
+        }
+      ]
+    }
+  ]
+}

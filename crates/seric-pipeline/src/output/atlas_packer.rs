@@ -171,6 +171,27 @@ pub fn pack_skeleton_atlas(
                 m.texture_id = 1;
             }
         }
+        Attachment::Particle(ptl) => {
+            if ptl.texture_id > 0
+                && let Some(&new_uv) = uv_map.get(&ptl.texture_id)
+            {
+                let [au0, av0, au1, av1] = new_uv;
+                let du = au1 - au0;
+                let dv = av1 - av0;
+                ptl.uv = [
+                    au0 + ptl.uv[0] * du,
+                    av0 + ptl.uv[1] * dv,
+                    au0 + ptl.uv[2] * du,
+                    av0 + ptl.uv[3] * dv,
+                ];
+                ptl.texture_id = 1;
+            }
+        }
+        Attachment::Trail(tr) => {
+            if tr.texture_id > 0 && uv_map.contains_key(&tr.texture_id) {
+                tr.texture_id = 1;
+            }
+        }
         Attachment::Clipping(_)
         | Attachment::Path(_)
         | Attachment::BoundingBox(_)

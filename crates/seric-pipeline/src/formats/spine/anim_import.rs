@@ -112,10 +112,11 @@ pub(crate) fn parse_spine_animations(
                 if let Some(arr) = bval.get("translate").and_then(Value::as_array) {
                     track.translate = parse_vec2_keys(arr, "x", "y", 0.0, 0.0, is_v4, &mut duration);
                 } else {
-                    let tx = bval.get("translatex").and_then(Value::as_array);
-                    let ty = bval.get("translatey").and_then(Value::as_array);
-                    if tx.is_some() || ty.is_some() {
-                        track.translate = merge_split_vec2_keys(tx, ty, 0.0, is_v4, &mut duration);
+                    if let Some(tx) = bval.get("translatex").and_then(Value::as_array) {
+                        track.translate_x = parse_axis_keys(tx, 0.0, is_v4, &mut duration);
+                    }
+                    if let Some(ty) = bval.get("translatey").and_then(Value::as_array) {
+                        track.translate_y = parse_axis_keys(ty, 0.0, is_v4, &mut duration);
                     }
                 }
 
@@ -126,28 +127,26 @@ pub(crate) fn parse_spine_animations(
                 if let Some(arr) = bval.get("scale").and_then(Value::as_array) {
                     track.scale = parse_vec2_keys(arr, "x", "y", 1.0, 1.0, is_v4, &mut duration);
                 } else {
-                    let sx = bval.get("scalex").and_then(Value::as_array);
-                    let sy = bval.get("scaley").and_then(Value::as_array);
-                    if sx.is_some() || sy.is_some() {
-                        track.scale = merge_split_vec2_keys(sx, sy, 1.0, is_v4, &mut duration);
+                    if let Some(sx) = bval.get("scalex").and_then(Value::as_array) {
+                        track.scale_x = parse_axis_keys(sx, 1.0, is_v4, &mut duration);
+                    }
+                    if let Some(sy) = bval.get("scaley").and_then(Value::as_array) {
+                        track.scale_y = parse_axis_keys(sy, 1.0, is_v4, &mut duration);
                     }
                 }
 
                 if let Some(arr) = bval.get("shear").and_then(Value::as_array) {
                     track.shear = parse_vec2_keys(arr, "x", "y", 0.0, 0.0, is_v4, &mut duration);
                 } else {
-                    let shx = bval.get("shearx").and_then(Value::as_array);
-                    let shy = bval.get("sheary").and_then(Value::as_array);
-                    if shx.is_some() || shy.is_some() {
-                        track.shear = merge_split_vec2_keys(shx, shy, 0.0, is_v4, &mut duration);
+                    if let Some(shx) = bval.get("shearx").and_then(Value::as_array) {
+                        track.shear_x = parse_axis_keys(shx, 0.0, is_v4, &mut duration);
+                    }
+                    if let Some(shy) = bval.get("sheary").and_then(Value::as_array) {
+                        track.shear_y = parse_axis_keys(shy, 0.0, is_v4, &mut duration);
                     }
                 }
 
-                if !track.translate.is_empty()
-                    || !track.rotate.is_empty()
-                    || !track.scale.is_empty()
-                    || !track.shear.is_empty()
-                {
+                if !track.is_empty() {
                     bone_tracks.push(track);
                 }
             }
@@ -500,6 +499,9 @@ pub(crate) fn parse_spine_animations(
             transform_tracks,
             path_tracks,
             physics_tracks,
+            particle_tracks: Vec::new(),
+            trail_tracks: Vec::new(),
+            blend_pad_tracks: Vec::new(),
             draw_order,
             events,
         });
@@ -520,7 +522,7 @@ pub(super) fn find_slot_deform_target<'a>(
             Attachment::Clipping(c) => Some((c.polygon.len(), &c.weights)),
             Attachment::BoundingBox(b) => Some((b.polygon.len(), &b.weights)),
             Attachment::Path(p) => Some((p.points.len(), &p.weights)),
-            Attachment::Region(_) | Attachment::Point(_) => None,
+            Attachment::Region(_) | Attachment::Point(_) | Attachment::Particle(_) | Attachment::Trail(_) => None,
         }
     };
     if let Some(entry) = skin.and_then(|s| s.entries.iter().find(|e| e.slot_index == slot_index && e.attachment.name() == att_name)) { return extract(&entry.attachment); }
@@ -731,29 +733,31 @@ fn parse_vec2_keys(
     super::axis_curves::combine(&x_keys, &y_keys, def_x, def_y)
 }
 
-// 合并 Spine 4.x 分轴轨道（如 translatex + translatey）为统一 Vec2 轨道
-fn merge_split_vec2_keys(
-    x_arr: Option<&Vec<Value>>,
-    y_arr: Option<&Vec<Value>>,
+// 解析单轴分离关键帧（如 translatex / translatey / scalex / shearx），完整保留独立曲线
+fn parse_axis_keys(
+    arr: &[Value],
     default_val: f32,
     is_v4: bool,
     duration: &mut f32,
-) -> Vec<KeyframeVec2> {
-    let mut read = |arr: Option<&Vec<Value>>| -> Vec<_> {
-        let Some(arr) = arr else { return Vec::new(); };
-        let mut keys = Vec::with_capacity(arr.len());
-        for (i, item) in arr.iter().enumerate() {
-            let time = json_f32(item, "time", 0.0);
-            let value = json_f32(item, "value", default_val);
-            let next = arr.get(i + 1).unwrap_or(item);
-            let curve = parse_curve(item, time, value, json_f32(next, "time", time), json_f32(next, "value", default_val), is_v4);
-            *duration = duration.max(time);
-            keys.push((time, value, curve));
-        }
-        keys.sort_by(|a,b| a.0.total_cmp(&b.0));
-        keys
-    };
-    super::axis_curves::combine(&read(x_arr), &read(y_arr), default_val, default_val)
+) -> Vec<KeyframeF32> {
+    let mut keys = Vec::with_capacity(arr.len());
+    for (i, item) in arr.iter().enumerate() {
+        let time = json_f32(item, "time", 0.0);
+        let value = json_f32(item, "value", default_val);
+        let next = arr.get(i + 1).unwrap_or(item);
+        let curve = parse_curve(
+            item,
+            time,
+            value,
+            json_f32(next, "time", time),
+            json_f32(next, "value", default_val),
+            is_v4,
+        );
+        *duration = duration.max(time);
+        keys.push(KeyframeF32 { time, value, curve });
+    }
+    keys.sort_by(|a, b| a.time.total_cmp(&b.time));
+    keys
 }
 
 // 解析 Spine 3.8 归一化曲线与 Spine 4.x 绝对坐标贝塞尔曲线

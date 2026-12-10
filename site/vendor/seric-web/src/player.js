@@ -235,6 +235,192 @@ export class SericPose {
   remapAttachment(slot,attachment,page,uv,sourceUv) { this.control({op:'remap',slot,attachment,page,uv,sourceUv}); }
   //重打包所选装扮并返回像素，宿主将输出绑定到相同的页 ID。
   packAtlas(page,parts,rgba,maxSize=2048,padding=1) { return this.control({op:'packAtlas',page,parts,maxSize,padding},rgba); }
+  //设置实例整体缩放（保留镜像方向），传 null 恢复默认。
+  setRigScale(scale) { this.control({op:'rigScale',scale:scale??null}); }
+  //微调单根骨骼的局部偏移、旋转、缩放、有效骨长与动画位移幅度；不传配置则清除该骨覆盖。
+  setBoneProportion(bone,prop=null) {
+    this.control({
+      op:'boneProportion',bone,
+      offset:prop?.offset??null,rotation:prop?.rotation??null,scale:prop?.scale??null,
+      lengthScale:prop?.lengthScale??null,motionScale:prop?.motionScale??null,
+    });
+  }
+  //设置单个插槽的局部附件偏移、旋转和缩放（不影响骨骼层级）；不传配置则清除。
+  setSlotTransform(slot,tf=null) {
+    this.control({
+      op:'slotTransform',slot,
+      offset:tf?.offset??null,rotation:tf?.rotation??null,scale:tf?.scale??null,
+    });
+  }
+  //原子化批量应用整体缩放、骨骼比例与插槽局部变换。
+  setProportions(proportions) { this.control({op:'setProportions',...(proportions??{})}); }
+  //清除实例上全部整体缩放、骨骼比例和插槽局部变换。
+  clearProportions() { this.control({op:'clearProportions'}); }
+  //设置轨道骨骼遮罩与混合模式（'override' 或 'additive'）。
+  setTrackMask(track,bones=null,includeDescendants=true,blendMode='override') {
+    this.control({op:'trackMask',track,bones,includeDescendants,blendMode});
+  }
+  //清除指定轨道的骨骼遮罩与叠加模式。
+  clearTrackMask(track) { this.setTrackMask(track,null,false,'override'); }
+  //覆盖单插槽双色染色暗部颜色，传 null 恢复。
+  setSlotDarkColor(slot,color) { this.control({op:'slotDarkColor',slot,color:color??null}); }
+  //按骨骼（默认连同全部后代）控制部位显隐。
+  setBoneVisible(bone,visible,includeDescendants=true) {
+    this.control({op:'boneVisible',bone,visible,includeDescendants});
+  }
+  //恢复全部骨骼可见。
+  clearBoneVisibility() { this.control({op:'clearBoneVisibility'}); }
+  //覆盖完整插槽绘制顺序，传 null 恢复动画/默认顺序。
+  setDrawOrder(slots) { this.control({op:'drawOrder',slots:slots??null}); }
+  //向指定插槽动态注入自定义尺寸矩形贴图附件，传 null 清除。
+  setSlotCustomRegion(slot,region) { this.control({op:'slotCustomRegion',slot,region:region??null}); }
+  //设置单根骨骼的运行时平滑限位瞄准，传 null 清除。
+  setBoneAim(bone,aim=null) {
+    this.control({
+      op:'boneAim',bone,
+      target:aim?.target??null,mix:aim?.mix??null,
+      minAngle:aim?.minAngle??null,maxAngle:aim?.maxAngle??null,
+      angleOffset:aim?.angleOffset??null,damping:aim?.damping??null,
+    });
+  }
+  //清除单根骨骼的瞄准控制。
+  clearBoneAim(bone) { this.setBoneAim(bone,null); }
+  //向指定粒子插槽预约一次立即爆发。
+  triggerParticleBurst(slot,count) { this.control({op:'particleBurst',slot,count}); }
+  //覆盖指定插槽粒子发射倍率，传 null 恢复。
+  setSlotParticleRate(slot,rateScale) { this.control({op:'slotParticleRate',slot,rateScale:rateScale??null}); }
+  //覆盖指定插槽动态拖尾开关，传 null 恢复。
+  setSlotTrailActive(slot,active) { this.control({op:'slotTrailActive',slot,active:active??null}); }
+  //清空世界空间粒子池和/或拖尾残影。
+  clearVfx(particles=true,trails=true) { this.control({op:'clearVfx',particles,trails}); }
+  //配置物理开关、风力偏移、2D 风向角（度）与重力倍率。
+  setPhysicsParams(params) { this.control({op:'physicsParams',...(params??{})}); }
+  //单独设置物理模拟的 2D 风向角度（度）。
+  setPhysicsWindAngle(angleDeg) { this.api.seric_instance_set_physics_wind_angle(this.instance,angleDeg); }
+  //按名称或索引设置 2.5D 混合盘坐标（-1..1），传 null 归还给动画轨道。
+  setBlendPad(pad,xy) { this.control({op:'blendPad',pad,xy:xy??null}); }
+  //按名称或索引归还 2.5D 混合盘给动画轨道。
+  clearBlendPad(pad) { this.setBlendPad(pad,null); }
+  //设置内置状态机浮点参数。
+  setStateMachineFloat(param,value) {
+    const a=this.api, bytes=utf8(param+'\0'), ptr=a.seric_web_alloc(bytes.length);
+    try { new Uint8Array(a.memory.buffer,ptr,bytes.length).set(bytes); return Boolean(a.seric_instance_sm_set_float(this.instance,ptr,value)); }
+    finally { a.seric_web_free(ptr,bytes.length); }
+  }
+  //设置内置状态机布尔参数。
+  setStateMachineBool(param,value) {
+    const a=this.api, bytes=utf8(param+'\0'), ptr=a.seric_web_alloc(bytes.length);
+    try { new Uint8Array(a.memory.buffer,ptr,bytes.length).set(bytes); return Boolean(a.seric_instance_sm_set_bool(this.instance,ptr,Boolean(value))); }
+    finally { a.seric_web_free(ptr,bytes.length); }
+  }
+  //触发内置状态机命名 Trigger。
+  fireStateMachineTrigger(trigger) {
+    const a=this.api, bytes=utf8(trigger+'\0'), ptr=a.seric_web_alloc(bytes.length);
+    try { new Uint8Array(a.memory.buffer,ptr,bytes.length).set(bytes); return Boolean(a.seric_instance_sm_fire_trigger(this.instance,ptr)); }
+    finally { a.seric_web_free(ptr,bytes.length); }
+  }
+  //设置状态机水平朝向（<0 朝左、>0 朝右、0 取消覆盖）。
+  setStateMachineFacing(facingX) { this.api.seric_instance_sm_set_facing(this.instance,facingX|0); this.frameDirty=true; }
+  //重置状态机至默认入口状态。
+  resetStateMachine() { const ok=Boolean(this.api.seric_instance_sm_reset(this.instance,this.handle)); if(ok) this.frameDirty=true; return ok; }
+  //推进内置状态机一帧（应在使用同一 dt 调用 update 前执行）。
+  stepStateMachine(dt) { const ok=Boolean(this.api.seric_instance_sm_step(this.instance,this.handle,dt)); if(ok) this.frameDirty=true; return ok; }
+  //查询状态机当前激活状态名称。
+  getStateMachineActiveState() {
+    const a=this.api, len=a.seric_instance_sm_active_state(this.instance,this.handle,0,0);
+    if (!len) return null;
+    const ptr=a.seric_web_alloc(len+1);
+    try {
+      a.seric_instance_sm_active_state(this.instance,this.handle,ptr,len+1);
+      return readUtf8(new Uint8Array(a.memory.buffer,ptr,len));
+    } finally { a.seric_web_free(ptr,len+1); }
+  }
+  //查询最近一次构建几何的角色空间包围盒。
+  getRenderBounds() {
+    this.frame();
+    const a=this.api, p=this.scratch;
+    if (!a.seric_instance_bounds(this.instance,p,p+4,p+8,p+12)) return null;
+    const [minX,minY,maxX,maxY]=new Float32Array(a.memory.buffer,p,4);
+    return {minX,minY,maxX,maxY,width:maxX-minX,height:maxY-minY};
+  }
+  //一键完全复位实例状态（适合对象池复用）。
+  resetInstance() {
+    this.api.seric_instance_reset(this.instance,this.handle);
+    this.highlightedSlot=null;
+    this.time=0;
+    this.frameDirty=true;
+  }
+  //在 mix 秒内平滑淡出清空指定轨道（不传或负值走默认混合表）。
+  setEmptyTrack(track,mix=-1) { this.control({op:'setEmptyTrack',track,mix}); }
+  //在当前轨道动作结束后平滑淡出清空该轨道。
+  queueEmptyTrack(track,mix=-1,delay=0) { this.control({op:'queueEmpty',track,mix,delay}); }
+  //设置实例默认动作过渡混合时长（秒）。
+  setDefaultMix(duration) { command(this,{op:'defaultMix',duration},readUtf8); }
+  //设置特定「源动作 -> 目标动作」的默认过渡时长，传 null 移除。
+  setMixDuration(from,to,duration) { command(this,{op:'mixDuration',from,to,duration:duration??null},readUtf8); }
+  //设置实例全局时间缩放倍率（0 为顿帧/冻结）。
+  setTimeScale(scale) { command(this,{op:'timeScale',scale},readUtf8); }
+  //设置整骨架全局 RGBA 乘色，传 null 恢复纯白不透明。
+  setSkeletonColor(color) { this.control({op:'skeletonColor',color:color??null}); }
+  //切换顶点颜色是否输出预乘 Alpha（PMA）。
+  setPremultipliedAlpha(enabled) { this.api.seric_instance_set_premultiplied_alpha(this.instance,Boolean(enabled)); this.frameDirty=true; }
+  //设置独立的整角色水平/垂直翻转开关。
+  setFlip(x,y=false) { this.control({op:'flip',x:Boolean(x),y:Boolean(y)}); }
+  //运行时直接设置 Slider 滑块约束进度（0..1，传 null 恢复）。
+  setSliderValue(constraint,value) { this.control({op:'sliderValue',constraint,value:value??null}); }
+  //向物理模拟注入绕指定角色空间原点的旋转惯性（度）。
+  rotatePhysics(originX,originY,degrees) { return Boolean(this.api.seric_instance_rotate_physics(this.instance,originX,originY,degrees)); }
+  //从任意皮肤借用单槽附件，skin 传 null 恢复。
+  setSlotAttachmentFromSkin(slot,skin,attachment=null) { this.control({op:'slotAttachmentFromSkin',slot,skin:skin??null,attachment:attachment??null}); }
+  //锁定指定插槽上序列帧附件的显示帧号，传 null 恢复自动轮播。
+  setSlotSequenceFrame(slot,frame) { this.control({op:'slotSequenceFrame',slot,frame:frame??null}); }
+  //设置插槽分段拆层点，传 null 清除。
+  setRenderSeparators(slots) { this.control({op:'renderSeparators',slots:slots??null}); }
+  //查询指定绘制批次所属的插槽拆层编号（从 0 起）。
+  commandPart(index) { return this.api.seric_instance_command_part(this.instance,index); }
+  //预览源骨架到当前骨架的自动映射表与估算身高比例。
+  previewRetargetFrom(source) {
+    const a=this.api, src=source?.handle;
+    if (!src) throw new TypeError('源骨架实例无效');
+    const reply=a.seric_skeleton_retarget_preview(src,this.handle);
+    if (!reply) throw new Error(stringAt(a,a.seric_last_error(),readUtf8));
+    try { return JSON.parse(stringAt(a,a.seric_reply_json(reply),readUtf8)); }
+    finally { a.seric_reply_free(reply); }
+  }
+  //在运行时将源骨架中的动画重定向合并到当前角色的新骨架副本，并重建播放实例。
+  retargetAnimationsFrom(source,options=null) {
+    const a=this.api, src=source?.handle;
+    if (!src) throw new TypeError('源骨架实例无效');
+    const bytes=options?utf8(JSON.stringify(options)+'\0'):null;
+    const ptr=bytes?a.seric_web_alloc(bytes.length):0;
+    let merged=0;
+    try {
+      if (bytes) new Uint8Array(a.memory.buffer,ptr,bytes.length).set(bytes);
+      merged=a.seric_skeleton_retarget_animations(src,this.handle,ptr);
+      if (!merged) throw new Error(stringAt(a,a.seric_last_error(),readUtf8));
+      const nextInst=a.seric_instance_create(merged);
+      if (!nextInst) throw new Error(stringAt(a,a.seric_last_error(),readUtf8));
+      const metaLen=a.seric_skeleton_meta_json(merged,0,0);
+      if (!metaLen) { a.seric_instance_free(nextInst); throw new Error('读取 Seric 骨架元数据失败'); }
+      const metaPtr=a.seric_web_alloc(metaLen+1);
+      let meta;
+      try {
+        a.seric_skeleton_meta_json(merged,metaPtr,metaLen+1);
+        meta=JSON.parse(readUtf8(new Uint8Array(a.memory.buffer,metaPtr,metaLen)));
+      } finally { a.seric_web_free(metaPtr,metaLen+1); }
+      a.seric_instance_free(this.instance);
+      a.seric_skeleton_free(this.handle);
+      this.handle=merged; merged=0;
+      this.instance=nextInst;
+      this.skeleton=meta;
+      this.setAnimation(this.skeleton.animations.length?0:-1,this.looping);
+      this.setSkins(this.activeSkins);
+      this.frameDirty=true;
+    } finally {
+      if (merged) a.seric_skeleton_free(merged);
+      if (ptr) a.seric_web_free(ptr,bytes.length);
+    }
+  }
 
   //跳转到绝对时间，不积累上一次拖动的物理状态。
   evaluate(time) {

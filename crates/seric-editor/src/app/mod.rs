@@ -1,9 +1,11 @@
 // 编辑器核心应用状态、业务命令与生命周期调度
 
 mod anim_ops;
+pub(crate) mod asset_watch;
 pub mod audio_player;
 pub mod backup;
 pub(crate) mod bone_edit_ops;
+pub(crate) mod builtin_assets;
 pub(crate) mod control_bone_ops;
 mod control_pin_ops;
 pub(crate) mod group_ops;
@@ -13,6 +15,7 @@ mod keying;
 pub(crate) mod lipsync_ops;
 mod mesh_deform_ops;
 pub(crate) mod path_ops;
+pub(crate) mod pose_tool;
 mod rig_edit_ops;
 pub mod scene;
 pub(crate) mod scene_file;
@@ -31,14 +34,15 @@ mod types;
 pub mod updater;
 mod updater_crypto;
 mod visibility;
+mod weight_tools_ops;
 
 pub use bone_edit_ops::FlipAxis;
 pub use crate::config::workspace::EditorMode;
 pub use keying::{KeyChannels, TimelineScope};
 pub use session::{AxisConstraint, ModalTarget, ModalTransformState, OutlinerDragItem};
 pub use types::{
-    AppScreen, MeshEditTool, OutlinerTab, PropertyTab, SelectMode, TransformTool, WeightPaintTool,
-    WorkMode,
+    AppScreen, MeshEditTool, OutlinerTab, PivotMode, PropertyTab, SelectMode, TransformSpace,
+    TransformTool, WeightPaintTool, WorkMode,
 };
 
 use crate::config::history::History;
@@ -56,7 +60,6 @@ use crate::ui::curve_editor::CurveEditorState;
 use crate::ui::textures::TextureRegistry;
 use crate::ui::viewport::gl_batch::GlBatchRenderer;
 use eframe::egui;
-use seric_core::demo::create_demo_skeleton;
 use seric_core::{
     Animation, BoneData, BonePose, BrushFalloff, Curve, InheritMode, SkeletonData,
     SkeletonInstance, build_render_data, compile_skeleton, from_json_str, to_json_string,
@@ -71,6 +74,8 @@ pub struct SericApp {
     pub document: DocumentState,
     pub scene: SceneState,
     pub backup: BackupState,
+    pub(crate) asset_watch: asset_watch::AssetWatchState,
+    pub reference_image: crate::ui::viewport::reference_ui::ReferenceImageState,
     pub audio: AudioRuntime,
     pub cached_diagnostics: Vec<seric_core::DiagnosticIssue>,
     pub selection: EditorSelection,
@@ -116,7 +121,7 @@ impl SericApp {
 
     //使用已载入的插件与教程组装初始会话。
     fn from_catalogs(config: EditorConfig, plugin_host: PluginHost, tutorial: TutorialSystem) -> Self {
-        let skeleton = create_demo_skeleton();
+        let skeleton = templates::build_demo_full();
 
         let initial_mode = config.pages[config.active_page].mode;
         let initial_screen = if config.start_on_welcome {
@@ -137,6 +142,8 @@ impl SericApp {
             document: DocumentState::new(skeleton, &config),
             scene: SceneState::default(),
             backup: BackupState::default(),
+            asset_watch: asset_watch::AssetWatchState::default(),
+            reference_image: crate::ui::viewport::reference_ui::ReferenceImageState::new(),
             audio: AudioRuntime::default(),
             cached_diagnostics: Vec::new(),
             selection: EditorSelection::new(),
@@ -207,12 +214,12 @@ impl SericApp {
     }
 
     // 记录当前帧界面控件锚点，供教程焦点模式精准定位
-    pub fn record_tutorial_target(&mut self, id: &str, rect: egui::Rect) {
+    pub fn record_tutorial_target(&mut self, id: &'static str, rect: egui::Rect) {
         self.tutorial.record_target(id, rect);
     }
 
     // 记录展开下拉菜单内部子项的精确矩形（菜单打开时直接高亮子项且不盖暗幕）
-    pub fn record_tutorial_menu_item_target(&mut self, id: &str, rect: egui::Rect) {
+    pub fn record_tutorial_menu_item_target(&mut self, id: &'static str, rect: egui::Rect) {
         self.tutorial.record_menu_item_target(id, rect);
     }
 
@@ -277,6 +284,9 @@ impl SericApp {
                 transform_tracks: Vec::new(),
                 path_tracks: Vec::new(),
                 physics_tracks: Vec::new(),
+                particle_tracks: Vec::new(),
+                trail_tracks: Vec::new(),
+                blend_pad_tracks: Vec::new(),
                 draw_order: Vec::new(),
                 events: Vec::new(),
             }],
@@ -287,6 +297,8 @@ impl SericApp {
             hierarchy_groups: Vec::new(),
             control_pins: Vec::new(),
             audio_tracks: Vec::new(),
+            blend_pads: Vec::new(),
+            state_machine: None,
             auto_mesh_settings: Default::default(),
             update_order: Vec::new(),
             topology_revision: 0,
@@ -900,7 +912,6 @@ impl SericApp {
         use std::sync::mpsc::TryRecvError;
         let Some(pending) = &self.plugin_host.pending else { return; };
         let plugin_idx = pending.plugin;
-        let action_id = pending.action_id.clone();
         let received = pending.result.try_recv();
         if matches!(received, Err(TryRecvError::Empty)) && pending.started.elapsed() < std::time::Duration::from_secs(25) {
             ctx.request_repaint_after(std::time::Duration::from_millis(40));
@@ -908,6 +919,7 @@ impl SericApp {
         }
         let same_document = pending.revision == self.document.skeleton.topology_revision
             && pending.sandbox == self.tutorial.sandbox_backup.is_some();
+        let action_id = pending.action_id.clone();
         self.plugin_host.pending = None;
         let (source, reply) = match received {
             Ok(value) => value,
@@ -944,9 +956,12 @@ impl SericApp {
         }
         if let Some(plugin) = self.plugin_host.plugins.get_mut(plugin_idx) {
             plugin.apply_ui_ops(resp.ui_ops);
+            if self.tutorial.active.is_some() {
+                self.tutorial.push_event(format!("plugin_action:{}:{action_id}", plugin.manifest.id));
+                self.tutorial.push_event(format!("plugin_action:{action_id}"));
+                self.tutorial.push_event("plugin_action_any");
+            }
         }
-        self.tutorial.push_event(format!("plugin_action:{action_id}"));
-        self.tutorial.push_event("plugin_action_any");
     }
 
     pub fn current_duration(&self) -> f32 {
@@ -1035,6 +1050,10 @@ impl SericApp {
             return false;
         }
         self.stop_audio_playback();
+        self.asset_watch.reset();
+        self.panels.retarget = Default::default();
+        self.panels.state_machine_playtest = false;
+        self.document.playing = false;
         self.panels.screen = AppScreen::Editor;
         self.panels.show_projects_window = false;
         self.scene = SceneState::default();
@@ -1105,6 +1124,7 @@ impl SericApp {
     //同步同一工程的编辑结果，保留撤销栈并清除失效的文档引用。
     pub fn sync_document(&mut self, requested: Option<usize>, message: String) {
         self.stop_audio_playback();
+        self.asset_watch.reset();
         let doc = &mut self.document;
         let data = &doc.skeleton;
         let active = requested.filter(|&i| i < data.animations.len())

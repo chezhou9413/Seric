@@ -2,6 +2,7 @@
 
 use crate::app::SericApp;
 use crate::app::lipsync_ops::{LipSyncBoneChannel, LipSyncTargetMode};
+use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
 use seric_pipeline::{LipSyncAnalysis, LipSyncViseme, LipSyncVisemeMode};
@@ -29,14 +30,14 @@ pub fn show_lipsync_window(app: &mut SericApp, ui: &mut egui::Ui) {
                 let cur_name = app.document.skeleton.audio_tracks[cur_ti].name.clone();
                 ui.label(egui::RichText::new(lang.text("音轨", "Track")).color(pal.text_muted));
                 egui::ComboBox::from_id_salt("lipsync_audio_track")
-                    .selected_text(format!("♪ {cur_name}"))
+                    .selected_text(&cur_name)
                     .width(190.0)
                     .show_ui(ui, |ui| {
                         for (i, tr) in app.document.skeleton.audio_tracks.iter().enumerate() {
                             ui.selectable_value(
                                 &mut app.panels.lipsync.audio_track_idx,
                                 i,
-                                format!("♪ {} (+{:.2}s)", tr.name, tr.start_time),
+                                format!("{} (+{:.2}s)", tr.name, tr.start_time),
                             );
                         }
                     });
@@ -112,64 +113,89 @@ pub fn show_lipsync_window(app: &mut SericApp, ui: &mut egui::Ui) {
     // 3. 声学分析参数与实时波形/口型预览
     theme::sub_panel(ui, lang.text("声学识别参数与实时预览", "Analysis & Live Preview"), true, |ui| {
         let cfg = &mut app.panels.lipsync.config;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(egui::RichText::new(lang.text("帧率", "FPS")).color(pal.text_muted));
-            ui.add(egui::DragValue::new(&mut cfg.fps).range(8..=60).speed(1));
-
-            ui.label(egui::RichText::new(lang.text("噪声门限", "Gate")).color(pal.text_muted));
-            ui.add(
-                egui::DragValue::new(&mut cfg.threshold)
-                    .range(0.01..=0.55)
-                    .speed(0.005)
-                    .fixed_decimals(2),
-            );
-
-            ui.label(egui::RichText::new(lang.text("灵敏度", "Gain")).color(pal.text_muted));
-            ui.add(
-                egui::DragValue::new(&mut cfg.sensitivity)
-                    .range(0.25..=3.0)
-                    .speed(0.03)
-                    .fixed_decimals(2),
-            );
-
-            ui.label(egui::RichText::new(lang.text("平滑", "Smooth")).color(pal.text_muted));
-            ui.add(
-                egui::DragValue::new(&mut cfg.smoothing)
-                    .range(0.0..=0.92)
-                    .speed(0.02)
-                    .fixed_decimals(2),
-            );
-
-            ui.label(egui::RichText::new(lang.text("最短保持", "Min Hold")).color(pal.text_muted));
-            ui.add(
-                egui::DragValue::new(&mut cfg.min_hold_sec)
-                    .range(0.02..=0.25)
-                    .speed(0.005)
-                    .fixed_decimals(2)
-                    .suffix("s"),
-            );
-
-            if app.panels.lipsync.target_mode == LipSyncTargetMode::BoneChannel {
-                ui.label(egui::RichText::new(lang.text("曲线简化", "Simplify")).color(pal.text_muted));
-                ui.add(
-                    egui::DragValue::new(&mut cfg.curve_simplify_eps)
-                        .range(0.005..=0.18)
-                        .speed(0.005)
-                        .fixed_decimals(3),
-                );
+        let is_bone_mode = app.panels.lipsync.target_mode == LipSyncTargetMode::BoneChannel;
+        theme::equal_columns_row(ui, 3, 10.0, |ui, ci, _| match ci {
+            0 => {
+                theme::form_row_with_label_w(ui, lang.text("帧率", "FPS"), 56.0, |ui, w| {
+                    ui.add_sized([w, 20.0], egui::DragValue::new(&mut cfg.fps).range(8..=60).speed(1));
+                });
+            }
+            1 => {
+                theme::form_row_with_label_w(ui, lang.text("噪声门限", "Gate"), 56.0, |ui, w| {
+                    ui.add_sized(
+                        [w, 20.0],
+                        egui::DragValue::new(&mut cfg.threshold)
+                            .range(0.01..=0.55)
+                            .speed(0.005)
+                            .fixed_decimals(2),
+                    );
+                });
+            }
+            _ => {
+                theme::form_row_with_label_w(ui, lang.text("灵敏度", "Gain"), 56.0, |ui, w| {
+                    ui.add_sized(
+                        [w, 20.0],
+                        egui::DragValue::new(&mut cfg.sensitivity)
+                            .range(0.25..=3.0)
+                            .speed(0.03)
+                            .fixed_decimals(2),
+                    );
+                });
             }
         });
-
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(
-                &mut app.panels.lipsync.replace_existing_range,
-                lang.text("覆盖音轨时间区间内既有口型帧", "Replace existing keys in clip range"),
-            );
-            ui.checkbox(
-                &mut app.panels.lipsync.auto_extend_duration,
-                lang.text("音频较长时自动延长动画时长", "Auto-extend animation duration"),
-            );
+        ui.add_space(3.0);
+        theme::equal_columns_row(ui, 3, 10.0, |ui, ci, _| match ci {
+            0 => {
+                theme::form_row_with_label_w(ui, lang.text("平滑", "Smooth"), 56.0, |ui, w| {
+                    ui.add_sized(
+                        [w, 20.0],
+                        egui::DragValue::new(&mut cfg.smoothing)
+                            .range(0.0..=0.92)
+                            .speed(0.02)
+                            .fixed_decimals(2),
+                    );
+                });
+            }
+            1 => {
+                theme::form_row_with_label_w(ui, lang.text("最短保持", "Min Hold"), 56.0, |ui, w| {
+                    ui.add_sized(
+                        [w, 20.0],
+                        egui::DragValue::new(&mut cfg.min_hold_sec)
+                            .range(0.02..=0.25)
+                            .speed(0.005)
+                            .fixed_decimals(2)
+                            .suffix("s"),
+                    );
+                });
+            }
+            _ => {
+                if is_bone_mode {
+                    theme::form_row_with_label_w(ui, lang.text("曲线简化", "Simplify"), 56.0, |ui, w| {
+                        ui.add_sized(
+                            [w, 20.0],
+                            egui::DragValue::new(&mut cfg.curve_simplify_eps)
+                                .range(0.005..=0.18)
+                                .speed(0.005)
+                                .fixed_decimals(3),
+                        );
+                    });
+                }
+            }
+        });
+        ui.add_space(4.0);
+        theme::equal_columns_row(ui, 2, 10.0, |ui, ci, _| match ci {
+            0 => {
+                ui.checkbox(
+                    &mut app.panels.lipsync.replace_existing_range,
+                    lang.text("覆盖音轨时间区间内既有口型帧", "Replace existing keys in clip range"),
+                );
+            }
+            _ => {
+                ui.checkbox(
+                    &mut app.panels.lipsync.auto_extend_duration,
+                    lang.text("音频较长时自动延长动画时长", "Auto-extend animation duration"),
+                );
+            }
         });
 
         ui.add_space(4.0);
@@ -228,17 +254,31 @@ pub fn show_lipsync_window(app: &mut SericApp, ui: &mut egui::Ui) {
             app.apply_lipsync_to_animation();
         }
         let playing = app.document.playing;
-        let play_btn = if playing {
-            egui::Button::new(
-                egui::RichText::new(lang.text("⏹ 停止试听", "⏹ Stop Preview"))
-                    .color(Color32::WHITE)
-                    .strong(),
-            )
-            .fill(Color32::from_rgb(192, 68, 68))
-        } else {
-            egui::Button::new(lang.text("▶ 试听播放", "▶ Preview Play"))
-        };
-        let play_resp = ui.add_enabled(has_audio || playing, play_btn);
+        let play_resp = ui
+            .add_enabled_ui(has_audio || playing, |ui| {
+                if playing {
+                    svg_icons::svg_chip_btn(
+                        ui,
+                        SvgIcon::Pause,
+                        Color32::WHITE,
+                        lang.text("停止试听", "Stop Preview"),
+                        true,
+                        Color32::from_rgb(192, 68, 68),
+                        lang.text("停止当前口型与音频试听", "Stop lip-sync audio preview"),
+                    )
+                } else {
+                    svg_icons::svg_chip_btn(
+                        ui,
+                        SvgIcon::Play,
+                        pal.accent_primary,
+                        lang.text("试听播放", "Preview Play"),
+                        false,
+                        pal.accent_primary,
+                        lang.text("同步播放参考音频与口型动画", "Play audio and lip-sync preview"),
+                    )
+                }
+            })
+            .inner;
         app.record_tutorial_menu_item_target("btn_lipsync_play", play_resp.rect);
         if play_resp.clicked() {
             app.toggle_preview_play_lipsync();
@@ -255,7 +295,7 @@ pub fn show_lipsync_window(app: &mut SericApp, ui: &mut egui::Ui) {
     });
 }
 
-// Spine 嘴型插槽多附件映射配置区
+// 嘴型插槽多附件映射配置区
 fn show_slot_attachment_section(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let pal = theme::palette();
@@ -321,7 +361,7 @@ fn show_slot_attachment_section(app: &mut SericApp, ui: &mut egui::Ui) {
         app.auto_match_lipsync_slot_attachments();
     }
 
-    // Spine 风格备选附件快捷挂接：支持把工程已有嘴型贴图直接挂到当前插槽的 extra_attachments
+    // 备选附件快捷挂接：支持把工程已有嘴型贴图直接挂到当前插槽的 extra_attachments
     let tex_options: Vec<(u32, String)> = app
         .document
         .skeleton

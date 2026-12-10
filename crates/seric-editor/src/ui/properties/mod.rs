@@ -5,9 +5,11 @@ mod constraint_filter;
 mod control_bone_panel;
 mod curve_tab;
 mod ik_panel;
+mod particle_panel;
 mod physics_panel;
 mod rig_tab;
 mod slot_tab;
+mod trail_panel;
 
 use crate::app::{EditorMode, PropertyTab, SericApp};
 use crate::ui::svg_icons::{self, SvgIcon};

@@ -1,0 +1,88 @@
+{
+  "pack_id": "seric.official.12_particles_and_vfx",
+  "name": "内置粒子特效与时间轴控制",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch12_particles_and_vfx",
+      "category": "十二、内置粒子特效与动画控制",
+      "difficulty": "intermediate",
+      "order": 120,
+      "icon": "particle",
+      "title": "第 12 课：内置粒子特效与时间轴控制",
+      "summary": "让光剑平时停发，在「跃起挥斩」命中的一刻爆出一团光尘。",
+      "sandbox": "sword_effects",
+      "complete_cheer": "已为光剑记录一次命中爆发。",
+      "steps": [
+        {
+          "id": "s1_select_sword_bone",
+          "title": "选择骨骼「光剑」",
+          "instruction": "在右侧大纲的层级树中，点骨骼「光剑」。新建的发射器会跟着这根骨骼挥动。",
+          "hint": "若树里只看到手臂，逐级展开持剑手臂旁的小三角。",
+          "highlight_target": "outliner_panel",
+          "demo": "select_bone",
+          "goal": { "type": "bone_selected", "bone": "光剑" },
+          "cheer": "已选中光剑。"
+        },
+        {
+          "id": "s2_create_particle_emitter",
+          "title": "挂上火花发射器",
+          "instruction": "点大纲底部「+ 新建...」，展开「粒子发射器（内置导出）」，选「火星 / 火花 (Sparks)」。",
+          "hint": "创建后会自动选中新粒子插槽。下一步保留这个选区。",
+          "highlight_target": "menu_sparks",
+          "demo": "click_target",
+          "goal": { "type": "effect_created", "bone": "光剑", "preset": "sparks" },
+          "cheer": "火花发射器已挂在光剑上。"
+        },
+        {
+          "id": "s3_try_preset_and_params",
+          "title": "把火花换成光尘",
+          "instruction": "在右侧「图像」页找到「风格预设」，点「光尘」。画布上的橙色火花会换成蓝色光点。",
+          "hint": "看不到预设时，在大纲里点刚创建的粒子插槽，再打开「图像」。",
+          "highlight_target": "panel_particle_presets",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "particle_glow_dust_applied" },
+          "cheer": "发射器外观已更新。"
+        },
+        {
+          "id": "s4_key_particle_first",
+          "title": "在 0.00 秒停止持续发射",
+          "instruction": "点顶栏「动画」，保持暂停。在底部时间标尺点开头 0.00 秒，再点画布底部的「停止发射」。",
+          "hint": "右侧「图像 → 时间轴关键帧」里的「停止发射 (0%)」也会写入同一帧。",
+          "highlight_target": "btn_hud_particle_key",
+          "demo": "click_target",
+          "goal": { "type": "effect_key", "action": "stop_emission", "time": 0 },
+          "cheer": "开头的发射倍率为 0%。"
+        },
+        {
+          "id": "s5_key_particle_second",
+          "title": "在 0.65 秒触发命中爆发",
+          "instruction": "在底部时间标尺点约 0.65 秒，再点画布底部的「瞬时爆发」。这次只喷一批粒子，持续发射仍为 0%。",
+          "hint": "按钮旁的颗数决定这次爆发的大小，第一次练习可保留默认值。",
+          "highlight_target": "btn_hud_particle_key",
+          "demo": "click_target",
+          "goal": { "type": "effect_key", "action": "burst", "time": 0.65 },
+          "cheer": "命中位置有了独立的爆发帧。"
+        },
+        {
+          "id": "s6_play_particle_anim",
+          "title": "从头看一次粒子爆发",
+          "instruction": "点标尺开头，再点时间轴的播放按钮。看剑挥到命中位置时出现的那一团光尘。",
+          "shortcut": "PlayPause",
+          "highlight_target": "timeline_play",
+          "demo": "play_anim",
+          "goal": { "type": "play_current_clip" },
+          "cheer": "可以在播放中对照命中时刻。"
+        },
+        {
+          "id": "s7_observe_and_finish",
+          "title": "辨认自己的两种关键帧",
+          "instruction": "开头的停止帧控制持续发射，命中处的爆发帧控制一次喷出。点「知道了，下一步」完成本课。",
+          "goal": { "type": "click_next" },
+          "cheer": "光剑粒子练习完成。"
+        }
+      ]
+    }
+  ]
+}

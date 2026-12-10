@@ -24,7 +24,38 @@ impl Snapshot {
             + bytes(&data.slots)
             + bytes(&data.textures)
             + bytes(&data.animations)
-            + bytes(&data.constraints);
+            + bytes(&data.constraints)
+            + bytes(&data.skins)
+            + bytes(&data.control_pins)
+            + bytes(&data.blend_pads)
+            + bytes(&data.audio_tracks)
+            + bytes(&data.draw_order_groups)
+            + bytes(&data.hierarchy_groups)
+            + bytes(&data.update_order);
+        for tex in &data.textures {
+            size += tex.pick_alpha_edges.as_ref().map_or(0, bytes) + tex.name.capacity() + tex.path.capacity();
+        }
+        for slot in &data.slots {
+            size += slot.name.capacity() + bytes(&slot.extra_attachments);
+        }
+        for skin in &data.skins {
+            size += bytes(&skin.entries) + bytes(&skin.bones) + bytes(&skin.constraints);
+        }
+        for group in &data.draw_order_groups { size += bytes(&group.slots); }
+        for group in &data.hierarchy_groups { size += bytes(&group.bones) + bytes(&group.slots); }
+        for pad in &data.blend_pads {
+            size += bytes(&pad.samples);
+            for sample in &pad.samples {
+                size += bytes(&sample.bone_deltas) + bytes(&sample.slot_deforms)
+                    + sample.draw_order.as_ref().map_or(0, bytes)
+                    + sample.slot_deforms.iter().map(|d| bytes(&d.offsets)).sum::<usize>();
+            }
+        }
+        if let Some(sm) = &data.state_machine {
+            size += bytes(&sm.states) + bytes(&sm.transitions) + bytes(&sm.parameters) + bytes(&sm.key_bindings);
+            size += sm.transitions.iter().map(|t| bytes(&t.conditions)).sum::<usize>();
+            size += sm.states.iter().filter_map(|s| s.blend_1d.as_ref()).map(|b| bytes(&b.stops)).sum::<usize>();
+        }
         for a in data.attachments() {
             let (geometry, weights) = match a {
                 Attachment::Mesh(m) => (
@@ -34,8 +65,8 @@ impl Snapshot {
                 Attachment::Clipping(c) => (bytes(&c.polygon), &c.weights),
                 Attachment::BoundingBox(b) => (bytes(&b.polygon), &b.weights),
                 Attachment::Path(p) => (bytes(&p.points), &p.weights),
-                Attachment::Region(_) | Attachment::Point(_) => {
-                    size += size_of_val(a) + a.name().len();
+                Attachment::Region(_) | Attachment::Point(_) | Attachment::Particle(_) | Attachment::Trail(_) => {
+                    size += a.name().len();
                     continue;
                 }
             };
@@ -48,9 +79,13 @@ impl Snapshot {
             size += bytes(&a.bone_tracks)
                 + bytes(&a.slot_tracks)
                 + bytes(&a.deform_tracks)
-                + bytes(&a.events);
+                + bytes(&a.ik_tracks) + bytes(&a.transform_tracks) + bytes(&a.path_tracks) + bytes(&a.physics_tracks)
+                + bytes(&a.particle_tracks) + bytes(&a.trail_tracks) + bytes(&a.blend_pad_tracks)
+                + bytes(&a.draw_order) + bytes(&a.events);
             for t in &a.bone_tracks {
-                size += bytes(&t.translate) + bytes(&t.scale) + bytes(&t.rotate) + bytes(&t.shear);
+                size += bytes(&t.translate) + bytes(&t.translate_x) + bytes(&t.translate_y)
+                    + bytes(&t.scale) + bytes(&t.scale_x) + bytes(&t.scale_y) + bytes(&t.rotate)
+                    + bytes(&t.shear) + bytes(&t.shear_x) + bytes(&t.shear_y);
             }
             for t in &a.slot_tracks {
                 size += bytes(&t.color)
@@ -73,6 +108,9 @@ impl Snapshot {
             for t in &a.physics_tracks {
                 size += bytes(&t.keys);
             }
+            for t in &a.particle_tracks { size += bytes(&t.rate_scale) + bytes(&t.burst); }
+            for t in &a.trail_tracks { size += bytes(&t.active); }
+            for t in &a.blend_pad_tracks { size += bytes(&t.xy); }
             for k in &a.draw_order {
                 size += bytes(&k.order);
             }

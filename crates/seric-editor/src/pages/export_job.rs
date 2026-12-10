@@ -5,8 +5,9 @@ use crate::config::workspace::WorkspaceLayout;
 use eframe::egui;
 use seric_core::{Attachment, Constraint, SkeletonData, encode_srb, to_json_string};
 use seric_pipeline::{
-    SpineExportOptions, export_gif, export_interactive_html_with_options, export_png_sequence,
-    export_single_frame, export_spine_with_options, export_video, pack_skeleton_atlas,
+    SpineExportOptions, export_animated_webp, export_apng, export_gif,
+    export_interactive_html_with_options, export_png_sequence, export_single_frame,
+    export_spine_with_options, export_spritesheet, export_video, pack_skeleton_atlas,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -235,6 +236,51 @@ fn write_export(
                         options.width,
                         options.height,
                         options.fps.min(50)
+                    ),
+                    dir.clone(),
+                )
+            })
+        }
+        ExportTarget::AnimatedApng => {
+            let out = dir.join(format!("{stem}.apng.png"));
+            let opts = options.build_media_opts(anim_dur);
+            export_apng(&skeleton, opts, &out).map(|n| {
+                (
+                    format!(
+                        "已导出透明 APNG 动图：{}（{}×{} · {} FPS · 共 {n} 帧）",
+                        out.display(),
+                        options.width,
+                        options.height,
+                        options.fps.min(60)
+                    ),
+                    dir.clone(),
+                )
+            })
+        }
+        ExportTarget::AnimatedWebp => {
+            let out = dir.join(format!("{stem}.webp"));
+            let opts = options.build_media_opts(anim_dur);
+            export_animated_webp(&skeleton, opts, &out).map(|n| {
+                (
+                    format!(
+                        "已导出动态 WebP：{}（{}×{} · {} FPS · 共 {n} 帧）",
+                        out.display(),
+                        options.width,
+                        options.height,
+                        options.fps.min(60)
+                    ),
+                    dir.clone(),
+                )
+            })
+        }
+        ExportTarget::SpriteSheet => {
+            let out = dir.join(format!("{stem}_spritesheet.png"));
+            let opts = options.build_media_opts(anim_dur);
+            export_spritesheet(&skeleton, opts, &out).map(|(n, sw, sh)| {
+                (
+                    format!(
+                        "已导出雪碧图与 JSON 清单：{}（整图 {sw}×{sh} · 共 {n} 帧）",
+                        out.display(),
                     ),
                     dir.clone(),
                 )

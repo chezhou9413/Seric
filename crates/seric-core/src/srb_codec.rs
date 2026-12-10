@@ -7,11 +7,13 @@ use crate::model::{
     DrawOrderKeyframe, DriverSource, EventKeyframe, IkConstraint, IkTrack, InheritMode,
     KeyframeAttachment, KeyframeBool, KeyframeColor, KeyframeDeform, KeyframeF32, KeyframeIk,
     KeyframePhysics, KeyframeTransform, KeyframeVec2, LinkedMeshRef, MeshAttachment,
-    PathAttachment, PathConstraint, PathSpacingMode, PathTrack, PhysicsConstraint, PhysicsTrack,
-    PointAttachment, PropertyDriverTarget, PropertyTargetKind, RegionAttachment, SequenceConfig,
-    SkeletonData, Skin, SkinEntry, SliderConstraint, SlotData, SlotTrack, TextureAsset,
-    TransformConstraint, TransformTrack,
+    PathAttachment, PathConstraint, PathRotateMode, PathSpacingMode, PathTrack, ParticleTrack,
+    PhysicsConstraint,
+    PhysicsTrack, PointAttachment, PropertyDriverTarget, PropertyTargetKind, RegionAttachment,
+    SequenceConfig, SkeletonData, Skin, SkinEntry, SliderConstraint, SlotData, SlotTrack,
+    TextureAsset, TransformConstraint, TransformTrack,
 };
+use crate::particles::{ParticleAttachment, ParticleEmitterShape, ParticleSoftShape};
 use std::collections::HashMap;
 
 const MAX_ITEMS: usize = 4_000_000;
@@ -120,6 +122,59 @@ pub(crate) fn encode_body(data: &SkeletonData) -> Vec<u8> {
 
     // 预编译骨骼更新顺序
     w.write_usize_slice(&data.update_order);
+
+    // 可选尾段扩展：粒子动画轨道（无粒子轨道时不写入任何字节，保持旧版 SRB 100% 兼容）
+    let has_particle_tracks = data.animations.iter().any(|a| !a.particle_tracks.is_empty());
+    if has_particle_tracks {
+        w.write_u8(0x50);
+        w.write_len(data.animations.len());
+        for a in &data.animations {
+            w.write_len(a.particle_tracks.len());
+            for pt in &a.particle_tracks {
+                w.write_varusize(pt.slot_index);
+                w.write_kf_f32_soa(&pt.rate_scale);
+                w.write_kf_f32_soa(&pt.burst);
+            }
+        }
+    }
+
+    // 可选尾段扩展 0x51：动态刀光与丝带拖尾轨道
+    let has_trail_tracks = data.animations.iter().any(|a| !a.trail_tracks.is_empty());
+    if has_trail_tracks {
+        w.write_u8(0x51);
+        w.write_len(data.animations.len());
+        for a in &data.animations {
+            w.write_len(a.trail_tracks.len());
+            for tt in &a.trail_tracks {
+                w.write_varusize(tt.slot_index);
+                w.write_kf_f32_soa(&tt.active);
+            }
+        }
+    }
+
+    // 可选尾段扩展 0x52：2.5D 二维姿态混合盘与时间轴轨道
+    let has_blend_pads = !data.blend_pads.is_empty()
+        || data.animations.iter().any(|a| !a.blend_pad_tracks.is_empty());
+    if has_blend_pads {
+        w.write_u8(0x52);
+        let pads_json = serde_json::to_string(&data.blend_pads).unwrap_or_else(|_| "[]".to_string());
+        w.write_str(&pads_json);
+        w.write_len(data.animations.len());
+        for a in &data.animations {
+            w.write_len(a.blend_pad_tracks.len());
+            for bt in &a.blend_pad_tracks {
+                w.write_varusize(bt.pad_index);
+                w.write_kf_vec2_soa(&bt.xy);
+            }
+        }
+    }
+
+    // 可选尾段扩展 0x53：内置动画状态机与试玩按键规则
+    if let Some(ref sm) = data.state_machine {
+        w.write_u8(0x53);
+        let sm_json = serde_json::to_string(sm).unwrap_or_else(|_| "{}".to_string());
+        w.write_str(&sm_json);
+    }
 
     w.finish()
 }
@@ -249,8 +304,90 @@ pub(crate) fn decode_body(bytes: &[u8]) -> Result<SkeletonData, String> {
     }
 
     let update_order = r.read_usize_vec()?;
-    if r.pos != r.buf.len() {
-        return Err("SRB 主体存在未解析尾部字节".to_string());
+    let mut seen_particle_tracks = false;
+    let mut seen_trail_tracks = false;
+    let mut seen_blend_pads = false;
+    let mut seen_state_machine = false;
+    let mut blend_pads = Vec::new();
+    let mut state_machine = None;
+    while r.pos < r.buf.len() {
+        match r.read_u8()? {
+            0x50 => {
+                if seen_particle_tracks {
+                    return Err("SRB 尾部存在重复的粒子轨道扩展块".to_string());
+                }
+                seen_particle_tracks = true;
+                let n_anim = r.read_len()?;
+                if n_anim > animations.len() {
+                    return Err("SRB 粒子轨道扩展块动画数超出骨架动画总数".to_string());
+                }
+                for anim in animations.iter_mut().take(n_anim) {
+                    let n_pt = r.read_len()?;
+                    let mut list = Vec::with_capacity(n_pt);
+                    for _ in 0..n_pt {
+                        let slot_index = r.read_varusize()?;
+                        let rate_scale = r.read_kf_f32_soa()?;
+                        let burst = r.read_kf_f32_soa()?;
+                        list.push(ParticleTrack { slot_index, rate_scale, burst });
+                    }
+                    anim.particle_tracks = list;
+                }
+            }
+            0x51 => {
+                if seen_trail_tracks {
+                    return Err("SRB 尾部存在重复的拖尾轨道扩展块".to_string());
+                }
+                seen_trail_tracks = true;
+                let n_anim = r.read_len()?;
+                if n_anim > animations.len() {
+                    return Err("SRB 拖尾轨道扩展块动画数超出骨架动画总数".to_string());
+                }
+                for anim in animations.iter_mut().take(n_anim) {
+                    let n_tt = r.read_len()?;
+                    let mut list = Vec::with_capacity(n_tt);
+                    for _ in 0..n_tt {
+                        let slot_index = r.read_varusize()?;
+                        let active = r.read_kf_f32_soa()?;
+                        list.push(crate::trails::TrailTrack { slot_index, active });
+                    }
+                    anim.trail_tracks = list;
+                }
+            }
+            0x52 => {
+                if seen_blend_pads {
+                    return Err("SRB 尾部存在重复的 2.5D 混合盘扩展块".to_string());
+                }
+                seen_blend_pads = true;
+                let pads_json = r.read_str()?;
+                blend_pads = serde_json::from_str(&pads_json)
+                    .map_err(|e| format!("SRB 2.5D 混合盘数据损坏: {e}"))?;
+                let n_anim = r.read_len()?;
+                if n_anim > animations.len() {
+                    return Err("SRB 混合盘轨道动画数超出骨架动画总数".to_string());
+                }
+                for anim in animations.iter_mut().take(n_anim) {
+                    let n_bt = r.read_len()?;
+                    let mut list = Vec::with_capacity(n_bt);
+                    for _ in 0..n_bt {
+                        let pad_index = r.read_varusize()?;
+                        let xy = r.read_kf_vec2_soa()?;
+                        list.push(crate::blend_pad::BlendPadTrack { pad_index, xy });
+                    }
+                    anim.blend_pad_tracks = list;
+                }
+            }
+            0x53 => {
+                if seen_state_machine {
+                    return Err("SRB 尾部存在重复的状态机扩展块".to_string());
+                }
+                seen_state_machine = true;
+                let sm_json = r.read_str()?;
+                let sm = serde_json::from_str(&sm_json)
+                    .map_err(|e| format!("SRB 状态机数据损坏: {e}"))?;
+                state_machine = Some(sm);
+            }
+            tag => return Err(format!("SRB 尾部存在未知扩展块标记: 0x{tag:02X}")),
+        }
     }
 
     Ok(SkeletonData {
@@ -265,6 +402,8 @@ pub(crate) fn decode_body(bytes: &[u8]) -> Result<SkeletonData, String> {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks,
+        blend_pads,
+        state_machine,
         auto_mesh_settings: Default::default(),
         update_order,
         topology_revision: 0,
@@ -527,6 +666,96 @@ impl BinWriter {
                 self.write_f32(pt.rotation);
                 self.write_color(&pt.color);
             }
+            Attachment::Particle(ptl) => {
+                self.write_u8(6);
+                self.write_str(&ptl.name);
+                self.write_f32(ptl.x);
+                self.write_f32(ptl.y);
+                self.write_f32(ptl.rotation);
+                match ptl.shape {
+                    ParticleEmitterShape::Point => self.write_u8(0),
+                    ParticleEmitterShape::Circle { radius } => {
+                        self.write_u8(1);
+                        self.write_f32(radius);
+                    }
+                    ParticleEmitterShape::Ring { radius } => {
+                        self.write_u8(2);
+                        self.write_f32(radius);
+                    }
+                    ParticleEmitterShape::Line { half_length } => {
+                        self.write_u8(3);
+                        self.write_f32(half_length);
+                    }
+                    ParticleEmitterShape::Box { half_width, half_height } => {
+                        self.write_u8(4);
+                        self.write_f32(half_width);
+                        self.write_f32(half_height);
+                    }
+                }
+                self.write_u8(ptl.soft_shape as u8);
+                self.write_varu32(ptl.texture_id);
+                for u in ptl.uv {
+                    self.write_f32(u);
+                }
+                let has_ext = ptl.emit_over_distance > 0.0
+                    || ptl.noise_strength > 0.0
+                    || (ptl.noise_frequency - 1.8).abs() > 1e-4;
+                let flags = u8::from(ptl.world_space)
+                    | (u8::from(ptl.prewarm) << 1)
+                    | (u8::from(ptl.align_to_velocity) << 2)
+                    | (u8::from(ptl.sequence.is_some()) << 3)
+                    | (u8::from(has_ext) << 4);
+                self.write_u8(flags);
+                if let Some(seq) = ptl.sequence {
+                    self.write_varu32(seq.cols);
+                    self.write_varu32(seq.rows);
+                    self.write_varu32(seq.frame_count);
+                    self.write_f32(seq.fps);
+                }
+                self.write_varu32(ptl.seed);
+                self.write_varu32(ptl.max_particles);
+                self.write_varu32(ptl.burst_count);
+                for v in [
+                    ptl.emit_rate, ptl.lifetime, ptl.lifetime_var, ptl.speed, ptl.speed_var,
+                    ptl.angle_deg, ptl.spread_deg, ptl.gravity_x, ptl.gravity_y, ptl.drag,
+                    ptl.size_start, ptl.size_end, ptl.size_var, ptl.spin_deg, ptl.spin_var,
+                    ptl.fade_in, ptl.fade_out,
+                ] {
+                    self.write_f32(v);
+                }
+                self.write_color(&ptl.color_start);
+                self.write_color(&ptl.color_mid);
+                self.write_color(&ptl.color_end);
+                if (flags & 16) != 0 {
+                    self.write_f32(ptl.emit_over_distance);
+                    self.write_f32(ptl.noise_strength);
+                    self.write_f32(ptl.noise_frequency);
+                }
+            }
+            Attachment::Trail(tr) => {
+                self.write_u8(7);
+                self.write_str(&tr.name);
+                let flags = u8::from(tr.dual_edge)
+                    | (u8::from(tr.prewarm) << 1)
+                    | (u8::from(tr.enabled) << 2);
+                self.write_u8(flags);
+                self.write_f32(tr.tip_a.x);
+                self.write_f32(tr.tip_a.y);
+                self.write_f32(tr.tip_b.x);
+                self.write_f32(tr.tip_b.y);
+                self.write_f32(tr.width_start);
+                self.write_f32(tr.width_end);
+                self.write_f32(tr.lifetime);
+                self.write_f32(tr.min_step);
+                self.write_varu32(tr.subdivisions);
+                self.write_color(&tr.color_start);
+                self.write_color(&tr.color_mid);
+                self.write_color(&tr.color_end);
+                self.write_f32(tr.fade_in);
+                self.write_f32(tr.fade_out);
+                self.write_varu32(tr.texture_id);
+                self.write_f32(tr.uv_tile);
+            }
         }
     }
 
@@ -572,8 +801,14 @@ impl BinWriter {
                     PathSpacingMode::Fixed => 0u8,
                     PathSpacingMode::Percent => 1,
                     PathSpacingMode::Length => 2,
+                    PathSpacingMode::Proportional => 3,
                 };
-                self.write_u8((sm << 1) | u8::from(pc.position_percent));
+                let rm = match pc.rotate_mode {
+                    PathRotateMode::Tangent => 0u8,
+                    PathRotateMode::Chain => 1,
+                    PathRotateMode::ChainScale => 2,
+                };
+                self.write_u8((rm << 3) | (sm << 1) | u8::from(pc.position_percent));
             }
             Constraint::Physics(p) => {
                 self.write_u8(3);
@@ -652,15 +887,31 @@ impl BinWriter {
         self.write_len(a.bone_tracks.len());
         for bt in &a.bone_tracks {
             self.write_varusize(bt.bone_index);
+            let sep_mask = u8::from(!bt.translate_x.is_empty())
+                | (u8::from(!bt.translate_y.is_empty()) << 1)
+                | (u8::from(!bt.scale_x.is_empty()) << 2)
+                | (u8::from(!bt.scale_y.is_empty()) << 3)
+                | (u8::from(!bt.shear_x.is_empty()) << 4)
+                | (u8::from(!bt.shear_y.is_empty()) << 5);
             let mask = u8::from(!bt.translate.is_empty())
                 | (u8::from(!bt.rotate.is_empty()) << 1)
                 | (u8::from(!bt.scale.is_empty()) << 2)
-                | (u8::from(!bt.shear.is_empty()) << 3);
+                | (u8::from(!bt.shear.is_empty()) << 3)
+                | (u8::from(sep_mask != 0) << 4);
             self.write_u8(mask);
             if !bt.translate.is_empty() { self.write_kf_vec2_soa(&bt.translate); }
             if !bt.rotate.is_empty() { self.write_kf_f32_soa(&bt.rotate); }
             if !bt.scale.is_empty() { self.write_kf_vec2_soa(&bt.scale); }
             if !bt.shear.is_empty() { self.write_kf_vec2_soa(&bt.shear); }
+            if sep_mask != 0 {
+                self.write_u8(sep_mask);
+                if (sep_mask & 1) != 0 { self.write_kf_f32_soa(&bt.translate_x); }
+                if (sep_mask & 2) != 0 { self.write_kf_f32_soa(&bt.translate_y); }
+                if (sep_mask & 4) != 0 { self.write_kf_f32_soa(&bt.scale_x); }
+                if (sep_mask & 8) != 0 { self.write_kf_f32_soa(&bt.scale_y); }
+                if (sep_mask & 16) != 0 { self.write_kf_f32_soa(&bt.shear_x); }
+                if (sep_mask & 32) != 0 { self.write_kf_f32_soa(&bt.shear_y); }
+            }
         }
 
         self.write_len(a.slot_tracks.len());
@@ -1090,6 +1341,143 @@ impl<'a> BinReader<'a> {
                 let color = self.read_color()?;
                 Ok(Attachment::Point(PointAttachment { name, x, y, rotation, color }))
             }
+            6 => {
+                let name = self.read_str()?;
+                let x = self.read_f32()?;
+                let y = self.read_f32()?;
+                let rotation = self.read_f32()?;
+                let shape = match self.read_u8()? {
+                    0 => ParticleEmitterShape::Point,
+                    1 => ParticleEmitterShape::Circle { radius: self.read_f32()? },
+                    2 => ParticleEmitterShape::Ring { radius: self.read_f32()? },
+                    3 => ParticleEmitterShape::Line { half_length: self.read_f32()? },
+                    4 => ParticleEmitterShape::Box {
+                        half_width: self.read_f32()?,
+                        half_height: self.read_f32()?,
+                    },
+                    tag => return Err(format!("SRB 无效粒子发射器形状标记: {tag}")),
+                };
+                let soft_shape = ParticleSoftShape::from_u8(self.read_u8()?);
+                let texture_id = self.read_varu32()?;
+                let uv = [self.read_f32()?, self.read_f32()?, self.read_f32()?, self.read_f32()?];
+                let flags = self.read_u8()?;
+                let sequence = if (flags & 8) != 0 {
+                    Some(SequenceConfig {
+                        cols: self.read_varu32()?,
+                        rows: self.read_varu32()?,
+                        frame_count: self.read_varu32()?,
+                        fps: self.read_f32()?,
+                    })
+                } else {
+                    None
+                };
+                let seed = self.read_varu32()?;
+                let max_particles = self.read_varu32()?;
+                let burst_count = self.read_varu32()?;
+                let emit_rate = self.read_f32()?;
+                let lifetime = self.read_f32()?;
+                let lifetime_var = self.read_f32()?;
+                let speed = self.read_f32()?;
+                let speed_var = self.read_f32()?;
+                let angle_deg = self.read_f32()?;
+                let spread_deg = self.read_f32()?;
+                let gravity_x = self.read_f32()?;
+                let gravity_y = self.read_f32()?;
+                let drag = self.read_f32()?;
+                let size_start = self.read_f32()?;
+                let size_end = self.read_f32()?;
+                let size_var = self.read_f32()?;
+                let spin_deg = self.read_f32()?;
+                let spin_var = self.read_f32()?;
+                let fade_in = self.read_f32()?;
+                let fade_out = self.read_f32()?;
+                let color_start = self.read_color()?;
+                let color_mid = self.read_color()?;
+                let color_end = self.read_color()?;
+                let (emit_over_distance, noise_strength, noise_frequency) = if (flags & 16) != 0 {
+                    (self.read_f32()?, self.read_f32()?, self.read_f32()?)
+                } else {
+                    (0.0, 0.0, 1.8)
+                };
+                Ok(Attachment::Particle(ParticleAttachment {
+                    name,
+                    x,
+                    y,
+                    rotation,
+                    shape,
+                    soft_shape,
+                    texture_id,
+                    uv,
+                    sequence,
+                    world_space: (flags & 1) != 0,
+                    prewarm: (flags & 2) != 0,
+                    align_to_velocity: (flags & 4) != 0,
+                    seed,
+                    max_particles,
+                    emit_rate,
+                    emit_over_distance,
+                    burst_count,
+                    lifetime,
+                    lifetime_var,
+                    speed,
+                    speed_var,
+                    angle_deg,
+                    spread_deg,
+                    gravity_x,
+                    gravity_y,
+                    drag,
+                    noise_strength,
+                    noise_frequency,
+                    size_start,
+                    size_end,
+                    size_var,
+                    spin_deg,
+                    spin_var,
+                    color_start,
+                    color_mid,
+                    color_end,
+                    fade_in,
+                    fade_out,
+                }))
+            }
+            7 => {
+                let name = self.read_str()?;
+                let flags = self.read_u8()?;
+                let tip_a = Vec2::new(self.read_f32()?, self.read_f32()?);
+                let tip_b = Vec2::new(self.read_f32()?, self.read_f32()?);
+                let width_start = self.read_f32()?;
+                let width_end = self.read_f32()?;
+                let lifetime = self.read_f32()?;
+                let min_step = self.read_f32()?;
+                let subdivisions = self.read_varu32()?;
+                let color_start = self.read_color()?;
+                let color_mid = self.read_color()?;
+                let color_end = self.read_color()?;
+                let fade_in = self.read_f32()?;
+                let fade_out = self.read_f32()?;
+                let texture_id = self.read_varu32()?;
+                let uv_tile = self.read_f32()?;
+                Ok(Attachment::Trail(crate::trails::TrailAttachment {
+                    name,
+                    dual_edge: (flags & 1) != 0,
+                    tip_a,
+                    tip_b,
+                    width_start,
+                    width_end,
+                    lifetime,
+                    min_step,
+                    subdivisions,
+                    color_start,
+                    color_mid,
+                    color_end,
+                    fade_in,
+                    fade_out,
+                    texture_id,
+                    uv_tile,
+                    prewarm: (flags & 2) != 0,
+                    enabled: (flags & 4) != 0,
+                }))
+            }
             tag => Err(format!("SRB 无效附件类型标记: {tag}")),
         }
     }
@@ -1161,11 +1549,18 @@ impl<'a> BinReader<'a> {
                 let mix_rotate = self.read_f32()?;
                 let offset_rotation = self.read_f32()?;
                 let flags = self.read_u8()?;
-                let spacing_mode = match flags >> 1 {
+                let spacing_mode = match (flags >> 1) & 0x03 {
                     0 => PathSpacingMode::Fixed,
                     1 => PathSpacingMode::Percent,
                     2 => PathSpacingMode::Length,
+                    3 => PathSpacingMode::Proportional,
                     v => return Err(format!("SRB 无效路径间距模式: {v}")),
+                };
+                let rotate_mode = match (flags >> 3) & 0x03 {
+                    0 => PathRotateMode::Tangent,
+                    1 => PathRotateMode::Chain,
+                    2 => PathRotateMode::ChainScale,
+                    v => return Err(format!("SRB 无效路径朝向模式: {v}")),
                 };
                 Ok(Constraint::Path(PathConstraint {
                     name,
@@ -1177,6 +1572,7 @@ impl<'a> BinReader<'a> {
                     mix_rotate,
                     position_percent: (flags & 1) != 0,
                     spacing_mode,
+                    rotate_mode,
                     offset_rotation,
                 }))
             }
@@ -1328,7 +1724,32 @@ impl<'a> BinReader<'a> {
             let rotate = if (mask & 2) != 0 { self.read_kf_f32_soa()? } else { Vec::new() };
             let scale = if (mask & 4) != 0 { self.read_kf_vec2_soa()? } else { Vec::new() };
             let shear = if (mask & 8) != 0 { self.read_kf_vec2_soa()? } else { Vec::new() };
-            bone_tracks.push(BoneTrack { bone_index, translate, rotate, scale, shear });
+            let (translate_x, translate_y, scale_x, scale_y, shear_x, shear_y) = if (mask & 16) != 0 {
+                let sm = self.read_u8()?;
+                (
+                    if (sm & 1) != 0 { self.read_kf_f32_soa()? } else { Vec::new() },
+                    if (sm & 2) != 0 { self.read_kf_f32_soa()? } else { Vec::new() },
+                    if (sm & 4) != 0 { self.read_kf_f32_soa()? } else { Vec::new() },
+                    if (sm & 8) != 0 { self.read_kf_f32_soa()? } else { Vec::new() },
+                    if (sm & 16) != 0 { self.read_kf_f32_soa()? } else { Vec::new() },
+                    if (sm & 32) != 0 { self.read_kf_f32_soa()? } else { Vec::new() },
+                )
+            } else {
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            };
+            bone_tracks.push(BoneTrack {
+                bone_index,
+                translate,
+                translate_x,
+                translate_y,
+                rotate,
+                scale,
+                scale_x,
+                scale_y,
+                shear,
+                shear_x,
+                shear_y,
+            });
         }
 
         let st_len = self.read_len()?;
@@ -1511,6 +1932,9 @@ impl<'a> BinReader<'a> {
             transform_tracks,
             path_tracks,
             physics_tracks,
+            particle_tracks: Vec::new(),
+            trail_tracks: Vec::new(),
+            blend_pad_tracks: Vec::new(),
             draw_order,
             events,
         })

@@ -1,6 +1,8 @@
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Seric.Runtime;
 
@@ -17,13 +19,18 @@ public sealed class SericSkeleton : IDisposable
     public IReadOnlyList<string> BoneNames { get; }
     public IReadOnlyList<string> SlotNames { get; }
     public IReadOnlyList<string> AnimationNames { get; }
+    public IReadOnlyList<float> AnimationDurations { get; }
     public IReadOnlyList<string> SkinNames { get; }
+    public IReadOnlyList<string> ConstraintNames { get; }
+    public IReadOnlyList<string> BlendPadNames { get; }
     public IReadOnlyList<int> BoneParents { get; }
     public IReadOnlyList<int> SlotBones { get; }
     public uint BoneCount => (uint)BoneNames.Count;
     public uint SlotCount => (uint)SlotNames.Count;
     public uint AnimationCount => (uint)AnimationNames.Count;
     public uint SkinCount => (uint)SkinNames.Count;
+    public uint ConstraintCount => (uint)ConstraintNames.Count;
+    public uint BlendPadCount => (uint)BlendPadNames.Count;
     public uint TextureCount { get; }
     public IReadOnlyList<SericTexturePage> Textures { get; }
 
@@ -35,7 +42,13 @@ public sealed class SericSkeleton : IDisposable
         BoneNames = Names(0, NativeMethods.seric_skeleton_bone_count(handle));
         SlotNames = Names(1, NativeMethods.seric_skeleton_slot_count(handle));
         AnimationNames = Names(2, NativeMethods.seric_skeleton_animation_count(handle));
+        var durations = new float[AnimationNames.Count];
+        for (int i = 0; i < durations.Length; i++)
+            durations[i] = NativeMethods.seric_skeleton_animation_duration(handle, (uint)i);
+        AnimationDurations = Array.AsReadOnly(durations);
         SkinNames = Names(3, NativeMethods.seric_skeleton_skin_count(handle));
+        ConstraintNames = Names(6, NativeMethods.seric_skeleton_constraint_count(handle));
+        BlendPadNames = Names(7, NativeMethods.seric_skeleton_blend_pad_count(handle));
         TextureCount = NativeMethods.seric_skeleton_texture_count(handle);
         var paths = Names(4, TextureCount);
         var labels = Names(5, TextureCount);
@@ -70,8 +83,44 @@ public sealed class SericSkeleton : IDisposable
         fixed (byte* ptr = bytes) return new(NativeMethods.seric_skeleton_load_srb(ptr, (nuint)bytes.Length));
     }
 
+    //加载 UTF-8 编码的 Seric JSON 骨架。
+    public static unsafe SericSkeleton LoadJson(ReadOnlySpan<byte> utf8Bytes)
+    {
+        fixed (byte* ptr = utf8Bytes) return new(NativeMethods.seric_skeleton_load_json(ptr, (nuint)utf8Bytes.Length));
+    }
+
     //创建内置演示骨架。
     public static SericSkeleton CreateDemo() => new(NativeMethods.seric_skeleton_create_demo());
+
+    private static readonly JsonSerializerOptions RetargetJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    //将源骨架中的动画按骨骼映射与身高比例重定向并合并到当前骨架的新副本中（不修改原骨架）。
+    public SericSkeleton RetargetAnimationsFrom(SericSkeleton source, SericRetargetOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        string? json = options is null ? null : JsonSerializer.Serialize(options, RetargetJson);
+        nint merged = NativeMethods.seric_skeleton_retarget_animations(source.Handle, Handle, json);
+        return new(merged);
+    }
+
+    //预览源骨架到当前骨架的自动骨骼映射与估算身高比例。
+    public SericRetargetPreview PreviewRetargetFrom(SericSkeleton source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        nint reply = NativeMethods.seric_skeleton_retarget_preview(source.Handle, Handle);
+        if (reply == 0)
+            throw new InvalidOperationException(Marshal.PtrToStringUTF8(NativeMethods.seric_last_error()) ?? "预览跨骨架映射失败");
+        try
+        {
+            string raw = Marshal.PtrToStringUTF8(NativeMethods.seric_reply_json(reply))!;
+            return JsonSerializer.Deserialize<SericRetargetPreview>(raw, RetargetJson)!;
+        }
+        finally { NativeMethods.seric_reply_free(reply); }
+    }
     //检查原始名称，使用序数比较并返回第一个匹配项。
     private static int Find(IReadOnlyList<string> names, string name)
     {
@@ -86,6 +135,16 @@ public sealed class SericSkeleton : IDisposable
     public int FindAnimation(string name) => Find(AnimationNames, name);
     //查询皮肤索引。
     public int FindSkin(string name) => Find(SkinNames, name);
+    //查询约束索引。
+    public int FindConstraint(string name) => Find(ConstraintNames, name);
+    //查询 2.5D 混合盘索引。
+    public int FindBlendPad(string name) => Find(BlendPadNames, name);
+    //查询指定名称动画的时长（秒），未找到返回 0。
+    public float GetAnimationDuration(string name)
+    {
+        int i = FindAnimation(name);
+        return i >= 0 ? AnimationDurations[i] : 0f;
+    }
     //最后一个播放器释放后归还原生模板。
     public void Dispose() => _native.Dispose();
 

@@ -381,7 +381,7 @@ pub(super) fn show_bone_extrude_hud(app: &mut SericApp, ui: &egui::Ui, rect: Rec
                             egui::RichText::new(lang.text("挤出骨骼", "Extrude"))
                                 .size(11.5)
                                 .strong()
-                                .color(Color32::from_rgb(255, 226, 168)),
+                                .color(theme::ink_color(Color32::from_rgb(255, 226, 168))),
                         );
                         let dv = ui.add(
                             egui::DragValue::new(&mut len_val)

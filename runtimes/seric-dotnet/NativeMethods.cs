@@ -35,6 +35,8 @@ internal static unsafe class NativeMethods
 {
     private const string LibName = "seric_ffi";
     [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_runtime_command(nint pose,nint data,[MarshalAs(UnmanagedType.LPUTF8Str)] string request, byte* pixels,nuint length);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_skeleton_retarget_animations(nint source, nint target, [MarshalAs(UnmanagedType.LPUTF8Str)] string? optionsJson);
+    [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_skeleton_retarget_preview(nint source, nint target);
     [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_reply_json(nint reply);
     [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern nint seric_reply_pixels(nint reply,out nuint length);
     [DllImport(LibName, CallingConvention=CallingConvention.Cdecl)] internal static extern void seric_reply_free(nint reply);
@@ -60,7 +62,60 @@ internal static unsafe class NativeMethods
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void seric_instance_set_physics_params(nint instance, [MarshalAs(UnmanagedType.I1)] bool enabled, float wind, float gravity);
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_physics_wind_angle(nint instance, float angleDeg);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_rotate_physics(nint instance, float originX, float originY, float degrees);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_set_empty_track(nint instance, nint skeleton, uint track, float mixDuration);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_set_time_scale(nint instance, float scale);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_flip(nint instance, [MarshalAs(UnmanagedType.I1)] bool flipX, [MarshalAs(UnmanagedType.I1)] bool flipY);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_set_premultiplied_alpha(nint instance, [MarshalAs(UnmanagedType.I1)] bool enabled);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_instance_command_part(nint instance, uint cmdIndex);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void seric_instance_reset_physics(nint instance);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_clear_vfx(nint instance);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_reset(nint instance, nint skeleton);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_bounds(nint instance, out float minX, out float minY, out float maxX, out float maxY);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_batch_update(nint* instances, nint* skeletons, uint count, float dt, [MarshalAs(UnmanagedType.I1)] bool buildRender);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_set_blend_pad(nint instance, nint skeleton, uint padIndex, float x, float y);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_clear_blend_pad(nint instance, uint padIndex);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_sm_set_float(nint instance, [MarshalAs(UnmanagedType.LPUTF8Str)] string param, float value);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_sm_set_bool(nint instance, [MarshalAs(UnmanagedType.LPUTF8Str)] string param, [MarshalAs(UnmanagedType.I1)] bool value);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_sm_fire_trigger(nint instance, [MarshalAs(UnmanagedType.LPUTF8Str)] string trigger);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_sm_step(nint instance, nint skeleton, float dt);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool seric_instance_sm_reset(nint instance, nint skeleton);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void seric_instance_sm_set_facing(nint instance, int facingX);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int seric_instance_sm_active_state_index(nint instance);
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nuint seric_instance_sm_active_state(nint instance, nint skeleton, byte* buffer, nuint capacity);
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
     public static extern bool seric_instance_translate_physics(nint instance, float dx, float dy);
@@ -101,6 +156,15 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern uint seric_skeleton_skin_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_constraint_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_skeleton_blend_pad_count(nint skeleton);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern float seric_skeleton_animation_duration(nint skeleton, uint animIndex);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void seric_skeleton_free(nint skeleton);
@@ -157,4 +221,7 @@ internal static unsafe class NativeMethods
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
     public static extern bool seric_instance_bounding_box_hit_test(nint instance, nint skeleton, uint slotIndex, float wx, float wy);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint seric_instance_bounding_box_vertices(nint instance, nint skeleton, uint slotIndex, float* outXy, uint capacity);
 }

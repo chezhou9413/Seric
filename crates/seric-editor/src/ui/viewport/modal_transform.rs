@@ -26,9 +26,6 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
     }
 
     let start_pointer = ctx.pointer_latest_pos();
-    let initial_skeleton = app.document.skeleton.clone();
-    let initial_pending_manual = app.document.pending_manual_poses.clone();
-    let initial_dirty_bones = app.document.dirty_bones.clone();
 
     let (target, pivot_world) = match (wm, app.is_mesh_viewport_active()) {
         (WorkMode::MeshEdit, _) | (WorkMode::Animate, true) => {
@@ -190,10 +187,10 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
             let Some(&bone_world) = app.document.instance.world_transforms.get(bone_idx) else {
                 return;
             };
-            let Some(att) = app.document.attachment(slot_idx).cloned() else {
+            let Some(att) = app.document.attachment(slot_idx) else {
                 return;
             };
-            let pivot_local = match &att {
+            let pivot_local = match att {
                 Attachment::Region(r) => CoreVec2::new(r.x, r.y),
                 Attachment::Mesh(m) => centroid(m.vertices.iter().copied()).unwrap_or(CoreVec2::ZERO),
                 _ => return,
@@ -203,7 +200,6 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
                 ModalTarget::ObjectImage {
                     slot_idx,
                     bone_world,
-                    initial_attachment: att,
                     pivot_local,
                 },
                 pivot_world,
@@ -270,9 +266,11 @@ pub(crate) fn begin_modal_transform(app: &mut SericApp, kind: TransformTool, ctx
         prev_rot_angle: None,
         accum_rot_deg: 0.0,
         pivot_world,
-        initial_skeleton,
-        initial_pending_manual,
-        initial_dirty_bones,
+        initial_skeleton: app.document.skeleton.clone(),
+        preview_key_animation: None,
+        preview_values: None,
+        initial_pending_manual: app.document.pending_manual_poses.clone(),
+        initial_dirty_bones: app.document.dirty_bones.clone(),
         target,
         readout: String::new(),
         numeric_a: String::new(),
@@ -320,12 +318,14 @@ pub(crate) fn confirm_modal_transform(app: &mut SericApp) {
     let Some(m) = app.view.modal_transform.take() else {
         return;
     };
-    if app.view.mode == EditorMode::Setup {
-        app.document.skeleton.sync_linked_meshes();
-    }
     app.mesh.drag_base_uv_affine = None;
-    app.document.history.record(m.initial_skeleton);
-    app.refresh_pose();
+    if m.preview_values.is_some() {
+        if app.view.mode == EditorMode::Setup {
+            app.document.skeleton.sync_linked_meshes();
+        }
+        app.document.history.record(m.initial_skeleton);
+        app.refresh_pose();
+    }
     app.status_message = if m.readout.is_empty() {
         format!("已确认{}", modal_kind_name(m.kind))
     } else {
@@ -338,18 +338,73 @@ pub(crate) fn cancel_modal_transform(app: &mut SericApp) {
     let Some(m) = app.view.modal_transform.take() else {
         return;
     };
+    app.tutorial.discard_preview_keys();
     app.document.skeleton = m.initial_skeleton;
     app.document.pending_manual_poses = m.initial_pending_manual;
     app.document.dirty_bones = m.initial_dirty_bones;
-    if let ModalTarget::LatticePoints { initial_cage_points, .. } = &m.target
-        && let Some(cage) = app.mesh.lattice.as_mut()
-        && cage.points.len() == initial_cage_points.len()
-    {
-        cage.points = initial_cage_points.clone();
-    }
+    restore_preview_cage(app, &m.target);
     app.mesh.drag_base_uv_affine = None;
     app.refresh_pose();
     app.status_message = format!("已取消{}", modal_kind_name(m.kind));
+}
+
+//晶格控制点属于编辑工具，单独恢复其起点。
+fn restore_preview_cage(app: &mut SericApp, target: &ModalTarget) {
+    if let ModalTarget::LatticePoints { initial_cage_points, .. } = target
+        && let Some(cage) = app.mesh.lattice.as_mut()
+        && cage.points.len() == initial_cage_points.len()
+    {
+        cage.points.copy_from_slice(initial_cage_points);
+    }
+}
+
+//按本次变换实际能改动的数据恢复预览起点。完整工程快照只用于确认和取消。
+fn restore_preview_inputs(app: &mut SericApp, state: &ModalTransformState) {
+    let initial = &state.initial_skeleton;
+    if app.view.mode == EditorMode::Animate {
+        if let Some(ai) = state.preview_key_animation
+            && let Some((anim, original)) = app.document.skeleton.animations.get_mut(ai).zip(initial.animations.get(ai))
+        {
+            if matches!(state.target, ModalTarget::Bones { .. }) {
+                anim.bone_tracks.clone_from(&original.bone_tracks);
+            } else {
+                anim.deform_tracks.clone_from(&original.deform_tracks);
+            }
+        }
+        if matches!(state.target, ModalTarget::Bones { .. }) {
+            app.document.pending_manual_poses.clone_from(&state.initial_pending_manual);
+            app.document.dirty_bones.clone_from(&state.initial_dirty_bones);
+        }
+        return;
+    }
+    match &state.target {
+        ModalTarget::Bones { targets, .. } => {
+            let skeleton = &mut app.document.skeleton;
+            if app.view.compensate_bones {
+                skeleton.bones.clone_from(&initial.bones);
+            } else {
+                for &bi in targets {
+                    skeleton.bones[bi].clone_from(&initial.bones[bi]);
+                }
+            }
+            for (constraint, original) in skeleton.constraints.iter_mut().zip(&initial.constraints) {
+                if let (seric_core::Constraint::Slider(current), seric_core::Constraint::Slider(start)) = (constraint, original) {
+                    current.driver_min_x = start.driver_min_x;
+                    current.driver_max_x = start.driver_max_x;
+                }
+            }
+            if app.view.compensate_images {
+                skeleton.slots.clone_from(&initial.slots);
+                skeleton.skins.clone_from(&initial.skins);
+            }
+        }
+        ModalTarget::ObjectImage { slot_idx, .. } | ModalTarget::MeshVertices { slot_idx, .. } | ModalTarget::LatticePoints { slot_idx, .. }
+        | ModalTarget::ControlPins { slot_idx, .. } => {
+            if let Some(location) = app.document.attachment_location(*slot_idx) {
+                location.get_mut(&mut app.document.skeleton).clone_from(location.get(initial));
+            }
+        }
+    }
 }
 
 // 视口每帧驱动实时模态变换（无需按住鼠标，支持键盘直输数值、滚轮精准步进、X/Y 锁轴、左键确认、右键取消）
@@ -428,6 +483,7 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
         return;
     }
 
+    let Some(mut state) = app.view.modal_transform.take() else { return };
     let inv_zoom = 1.0 / app.view.zoom.max(1e-4);
     let (
         kind,
@@ -435,18 +491,10 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
         start_screen,
         accum_delta,
         pivot_world,
-        target,
-        init_skel,
-        init_pending,
-        init_dirty,
         rot_deg,
-        numeric_a,
-        numeric_b,
         editing_second,
     ) = {
-        let Some(m) = app.view.modal_transform.as_mut() else {
-            return;
-        };
+        let m = &mut state;
         let cur_screen = cur_pos.or(m.prev_pointer).unwrap_or(rect.center());
         let start = *m.start_pointer.get_or_insert(cur_screen);
         let prev = *m.prev_pointer.get_or_insert(cur_screen);
@@ -508,7 +556,7 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
                 TransformTool::Move => if shift { 1.0 } else { 5.0 },
                 TransformTool::Rotate => if shift { 1.0 } else { 5.0 },
                 TransformTool::Scale => if shift { 0.02 } else { 0.1 },
-                TransformTool::Select => 0.0,
+                TransformTool::Select | TransformTool::Shear | TransformTool::Pose => 0.0,
             };
             let cur_val = if m.editing_second {
                 parse_numeric_opt(&m.numeric_b).unwrap_or(-m.accum_screen_delta.y * inv_zoom)
@@ -529,7 +577,7 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
                             1.0 + m.accum_screen_delta.x * 0.008
                         }
                     }
-                    TransformTool::Select => 0.0,
+                    TransformTool::Select | TransformTool::Shear | TransformTool::Pose => 0.0,
                 }
             };
             let next_val = match m.kind {
@@ -553,30 +601,23 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
             start,
             m.accum_screen_delta,
             m.pivot_world,
-            m.target.clone(),
-            m.initial_skeleton.clone(),
-            m.initial_pending_manual.clone(),
-            m.initial_dirty_bones.clone(),
             rot_deg,
-            m.numeric_a.clone(),
-            m.numeric_b.clone(),
             m.editing_second,
         )
     };
 
-    // 每帧从初始快照重算，确保切换 X/Y 锁轴、数值输入与图像补偿无累计漂移
-    app.document.skeleton = init_skel;
-    app.document.pending_manual_poses = init_pending;
-    app.document.dirty_bones = init_dirty;
+    let numeric_a = state.numeric_a.as_str();
+    let numeric_b = state.numeric_b.as_str();
 
     let pivot_screen = world_to_screen(rect, app.view.pan, app.view.zoom, pivot_world.x, pivot_world.y);
     let has_numeric = !numeric_a.is_empty() || !numeric_b.is_empty();
 
+    let mut values = [0.0, 0.0];
     let readout = match kind {
         TransformTool::Move => {
             let (mut dx, mut dy) = if has_numeric {
-                let va = parse_numeric_opt(&numeric_a).unwrap_or(0.0);
-                let vb = parse_numeric_opt(&numeric_b).unwrap_or(0.0);
+                let va = parse_numeric_opt(numeric_a).unwrap_or(0.0);
+                let vb = parse_numeric_opt(numeric_b).unwrap_or(0.0);
                 match axis {
                     AxisConstraint::X => (va, 0.0),
                     AxisConstraint::Y => (0.0, va),
@@ -598,14 +639,14 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
             };
             if !dx.is_finite() { dx = 0.0; }
             if !dy.is_finite() { dy = 0.0; }
-            apply_modal_move(app, &target, dx, dy);
+            values = [dx, dy];
             if has_numeric {
                 match axis {
-                    AxisConstraint::X => format!("ΔX [{}px]", display_num(&numeric_a, dx)),
-                    AxisConstraint::Y => format!("ΔY [{}px]", display_num(&numeric_a, dy)),
+                    AxisConstraint::X => format!("ΔX [{}px]", display_num(numeric_a, dx)),
+                    AxisConstraint::Y => format!("ΔY [{}px]", display_num(numeric_a, dy)),
                     AxisConstraint::None => {
-                        let ax = if !editing_second { format!("[{}]", display_num(&numeric_a, dx)) } else { format!("{dx:.1}") };
-                        let ay = if editing_second { format!("[{}]", display_num(&numeric_b, dy)) } else { format!("{dy:.1}") };
+                        let ax = if !editing_second { format!("[{}]", display_num(numeric_a, dx)) } else { format!("{dx:.1}") };
+                        let ay = if editing_second { format!("[{}]", display_num(numeric_b, dy)) } else { format!("{dy:.1}") };
                         format!("Δ({ax}, {ay})px · Tab 切轴")
                     }
                 }
@@ -619,22 +660,22 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
         }
         TransformTool::Rotate => {
             let deg = if !numeric_a.is_empty() {
-                parse_numeric_opt(&numeric_a).unwrap_or(0.0)
+                parse_numeric_opt(numeric_a).unwrap_or(0.0)
             } else if ctrl {
                 (rot_deg / 5.0).round() * 5.0
             } else {
                 rot_deg
             };
-            apply_modal_rotate(app, &target, pivot_world, deg);
+            values = [deg, 0.0];
             if !numeric_a.is_empty() {
-                format!("[{}°]", display_num(&numeric_a, deg))
+                format!("[{}°]", display_num(numeric_a, deg))
             } else {
                 format!("{deg:+.1}°")
             }
         }
         TransformTool::Scale => {
             let factor = if !numeric_a.is_empty() {
-                parse_numeric_opt(&numeric_a).unwrap_or(1.0).clamp(0.05, 10.0)
+                parse_numeric_opt(numeric_a).unwrap_or(1.0).clamp(0.05, 10.0)
             } else {
                 let eff_screen = start_screen + accum_delta;
                 let start_dist = start_screen.distance(pivot_screen);
@@ -657,12 +698,12 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
                 AxisConstraint::Y => (1.0, factor),
                 AxisConstraint::None => (factor, factor),
             };
-            apply_modal_scale(app, &target, pivot_world, sx, sy);
+            values = [sx, sy];
             if !numeric_a.is_empty() {
                 match axis {
-                    AxisConstraint::X => format!("SX [{}×]", display_num(&numeric_a, sx)),
-                    AxisConstraint::Y => format!("SY [{}×]", display_num(&numeric_a, sy)),
-                    AxisConstraint::None => format!("[{}×]", display_num(&numeric_a, sx)),
+                    AxisConstraint::X => format!("SX [{}×]", display_num(numeric_a, sx)),
+                    AxisConstraint::Y => format!("SY [{}×]", display_num(numeric_a, sy)),
+                    AxisConstraint::None => format!("[{}×]", display_num(numeric_a, sx)),
                 }
             } else {
                 match axis {
@@ -672,12 +713,42 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
                 }
             }
         }
-        TransformTool::Select => String::new(),
+        TransformTool::Select | TransformTool::Shear | TransformTool::Pose => String::new(),
     };
 
-    if let Some(m) = app.view.modal_transform.as_mut() {
-        m.readout = readout;
+    let identity = if kind == TransformTool::Scale { [1.0, 1.0] } else { [0.0, 0.0] };
+    let preview = (values != identity).then_some(values);
+    if preview != state.preview_values {
+        if state.preview_values.is_some() {
+            restore_preview_inputs(app, &state);
+        }
+        if let Some([x, y]) = preview {
+            match kind {
+                TransformTool::Move => apply_modal_move(app, &state.target, x, y),
+                TransformTool::Rotate => apply_modal_rotate(app, &state.target, pivot_world, x),
+                TransformTool::Scale => apply_modal_scale(app, &state.target, pivot_world, x, y),
+                _ => {}
+            }
+            state.preview_key_animation = if app.view.mode == EditorMode::Animate
+                && (app.document.auto_key || !matches!(state.target, ModalTarget::Bones { .. }))
+            {
+                app.document.instance.current_animation
+            } else { None };
+        } else {
+            restore_preview_cage(app, &state.target);
+            if let ModalTarget::ControlPins { all_pin_indices, initial_pin_rest, .. } = &state.target {
+                for (&index, &position) in all_pin_indices.iter().zip(initial_pin_rest) {
+                    app.document.skeleton.control_pins[index].rest_pos = position;
+                }
+            }
+            app.tutorial.discard_preview_keys();
+            state.preview_key_animation = None;
+            app.refresh_pose();
+        }
+        state.preview_values = preview;
     }
+    state.readout = readout;
+    app.view.modal_transform = Some(state);
     ui.ctx().set_cursor_icon(match kind {
         TransformTool::Move => egui::CursorIcon::Move,
         TransformTool::Rotate => egui::CursorIcon::Grabbing,
@@ -686,7 +757,7 @@ pub(super) fn handle_modal_transform_input(app: &mut SericApp, rect: Rect, ui: &
             AxisConstraint::Y => egui::CursorIcon::ResizeVertical,
             AxisConstraint::None => egui::CursorIcon::ResizeNwSe,
         },
-        TransformTool::Select => egui::CursorIcon::Default,
+        TransformTool::Select | TransformTool::Shear | TransformTool::Pose => egui::CursorIcon::Default,
     });
 }
 
@@ -768,6 +839,7 @@ pub(super) fn draw_modal_transform_overlay(
     );
 }
 
+//按初始世界坐标计算本次平移。
 fn apply_modal_move(app: &mut SericApp, target: &ModalTarget, world_dx: f32, world_dy: f32) {
     match target {
         ModalTarget::Bones {
@@ -792,7 +864,6 @@ fn apply_modal_move(app: &mut SericApp, target: &ModalTarget, world_dx: f32, wor
         ModalTarget::ObjectImage {
             slot_idx,
             bone_world,
-            initial_attachment,
             ..
         } => {
             let Some(inv) = bone_world.inverse() else {
@@ -802,7 +873,6 @@ fn apply_modal_move(app: &mut SericApp, target: &ModalTarget, world_dx: f32, wor
             let bone_idx = app.document.skeleton.slots[*slot_idx].bone_index;
             let setup_worlds = app.compute_setup_worlds();
             if let Some(att) = app.document.attachment_mut(*slot_idx) {
-                *att = initial_attachment.clone();
                 match att {
                     Attachment::Region(r) => {
                         r.x += dl.x;
@@ -847,7 +917,7 @@ fn apply_modal_move(app: &mut SericApp, target: &ModalTarget, world_dx: f32, wor
             if let Some(cage) = app.mesh.lattice.as_mut()
                 && cage.points.len() == initial_cage_points.len()
             {
-                cage.points = initial_cage_points.clone();
+                cage.points.copy_from_slice(initial_cage_points);
                 for &ci in indices {
                     if let Some(pt) = cage.points.get_mut(ci) {
                         pt.x += world_dx;
@@ -891,6 +961,7 @@ fn apply_modal_move(app: &mut SericApp, target: &ModalTarget, world_dx: f32, wor
     }
 }
 
+//绕选区轴心旋转当前目标。
 fn apply_modal_rotate(app: &mut SericApp, target: &ModalTarget, pivot_world: CoreVec2, deg: f32) {
     match target {
         ModalTarget::Bones {
@@ -911,7 +982,6 @@ fn apply_modal_rotate(app: &mut SericApp, target: &ModalTarget, pivot_world: Cor
         }
         ModalTarget::ObjectImage {
             slot_idx,
-            initial_attachment,
             pivot_local,
             ..
         } => {
@@ -920,7 +990,6 @@ fn apply_modal_rotate(app: &mut SericApp, target: &ModalTarget, pivot_world: Cor
             let bone_idx = app.document.skeleton.slots[*slot_idx].bone_index;
             let setup_worlds = app.compute_setup_worlds();
             if let Some(att) = app.document.attachment_mut(*slot_idx) {
-                *att = initial_attachment.clone();
                 match att {
                     Attachment::Region(r) => r.rotation += deg,
                     Attachment::Mesh(m) => {
@@ -977,7 +1046,7 @@ fn apply_modal_rotate(app: &mut SericApp, target: &ModalTarget, pivot_world: Cor
             if let Some(cage) = app.mesh.lattice.as_mut()
                 && cage.points.len() == initial_cage_points.len()
             {
-                cage.points = initial_cage_points.clone();
+                cage.points.copy_from_slice(initial_cage_points);
                 for &ci in indices {
                     if let Some(pt) = cage.points.get_mut(ci) {
                         let rx = pt.x - pivot_world.x;
@@ -1032,6 +1101,7 @@ fn apply_modal_rotate(app: &mut SericApp, target: &ModalTarget, pivot_world: Cor
     }
 }
 
+//按选区轴心和两个轴的倍率缩放。
 fn apply_modal_scale(
     app: &mut SericApp,
     target: &ModalTarget,
@@ -1059,14 +1129,12 @@ fn apply_modal_scale(
         }
         ModalTarget::ObjectImage {
             slot_idx,
-            initial_attachment,
             pivot_local,
             ..
         } => {
             let bone_idx = app.document.skeleton.slots[*slot_idx].bone_index;
             let setup_worlds = app.compute_setup_worlds();
             if let Some(att) = app.document.attachment_mut(*slot_idx) {
-                *att = initial_attachment.clone();
                 match att {
                     Attachment::Region(r) => {
                         r.width = (r.width * sx).clamp(2.0, 4096.0);
@@ -1120,7 +1188,7 @@ fn apply_modal_scale(
             if let Some(cage) = app.mesh.lattice.as_mut()
                 && cage.points.len() == initial_cage_points.len()
             {
-                cage.points = initial_cage_points.clone();
+                cage.points.copy_from_slice(initial_cage_points);
                 for &ci in indices {
                     if let Some(pt) = cage.points.get_mut(ci) {
                         *pt = CoreVec2::new(
@@ -1175,6 +1243,8 @@ fn modal_kind_name(kind: TransformTool) -> &'static str {
         TransformTool::Rotate => "旋转",
         TransformTool::Scale => "缩放",
         TransformTool::Select => "选择",
+        TransformTool::Shear => "斜切",
+        TransformTool::Pose => "姿势链",
     }
 }
 

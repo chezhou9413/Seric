@@ -49,11 +49,14 @@ pub(super) fn show_control_bone_panel(app: &mut SericApp, ui: &mut egui::Ui, idx
         lang.text("控制骨外观与限位 (Control Bone)", "Control Bone & Limits"),
         true,
         |ui| {
-            // 1. 造型选择
+            // 1. 造型选择（统一左定宽标签 + 右占满下拉框）
             let old_shape = ctrl.shape;
-            egui::ComboBox::from_id_salt(("bone_ctrl_shape", idx))
-                .selected_text(shape_label(ctrl.shape, lang))
-                .show_ui(ui, |ui| {
+            theme::form_combo(
+                ui,
+                ("bone_ctrl_shape", idx),
+                lang.text("控制造型", "Shape"),
+                shape_label(ctrl.shape, lang),
+                |ui| {
                     for s in [
                         BoneControlShape::Bone,
                         BoneControlShape::Circle,
@@ -65,7 +68,8 @@ pub(super) fn show_control_bone_panel(app: &mut SericApp, ui: &mut egui::Ui, idx
                     ] {
                         ui.selectable_value(&mut ctrl.shape, s, shape_label(s, lang));
                     }
-                });
+                },
+            );
             if ctrl.shape != old_shape {
                 if ctrl.shape != BoneControlShape::Bone && ctrl.color.is_none() {
                     ctrl.color = Some(default_control_color(ctrl.shape));

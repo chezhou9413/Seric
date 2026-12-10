@@ -118,6 +118,8 @@ pub fn create_demo_skeleton() -> SkeletonData {
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        blend_pads: Vec::new(),
+        state_machine: None,
         auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
@@ -352,6 +354,9 @@ fn build_jump_slash_anim() -> Animation {
         transform_tracks: vec![],
         path_tracks: vec![],
         physics_tracks: vec![],
+        particle_tracks: vec![],
+        trail_tracks: vec![],
+        blend_pad_tracks: vec![],
         draw_order: vec![],
         events: vec![
             EventKeyframe {
@@ -457,6 +462,9 @@ fn build_idle_anim() -> Animation {
         transform_tracks: vec![],
         path_tracks: vec![],
         physics_tracks: vec![],
+        particle_tracks: vec![],
+        trail_tracks: vec![],
+        blend_pad_tracks: vec![],
         draw_order: vec![],
         events: vec![],
     }
@@ -509,6 +517,9 @@ fn build_spin_anim() -> Animation {
         transform_tracks: vec![],
         path_tracks: vec![],
         physics_tracks: vec![],
+        particle_tracks: vec![],
+        trail_tracks: vec![],
+        blend_pad_tracks: vec![],
         draw_order: vec![],
         events: vec![EventKeyframe {
             time: 0.75,

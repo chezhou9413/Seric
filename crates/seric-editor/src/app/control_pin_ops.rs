@@ -166,7 +166,7 @@ impl SericApp {
         pin_base_rest: &[Vec2],
         pin_deltas: &[Vec2],
         mesh_base_world: &[Vec2],
-        base_local: &[(usize, Vec2)],
+        base_local: &[Vec2],
         base_deform: &[Vec2],
     ) {
         let radii: Vec<f32> = all_pin_indices
@@ -262,6 +262,38 @@ impl SericApp {
                 let tip = Vec2::new(wp.x + rad.cos() * 26.0, wp.y + rad.sin() * 26.0);
                 Some(vec![wp, tip])
             }
+            Attachment::Particle(ptl) => {
+                let ew = ptl.emitter_world(bone_world);
+                let wp = Vec2::new(ew.tx, ew.ty);
+                let dir_rad = ptl.angle_deg.to_radians();
+                let tip = ew.transform_point(Vec2::new(dir_rad.cos() * 34.0, dir_rad.sin() * 34.0));
+                let edge_rad = (ptl.angle_deg + ptl.spread_deg.clamp(0.0, 360.0) * 0.5).to_radians();
+                let spread_pt = ew.transform_point(Vec2::new(edge_rad.cos() * 42.0, edge_rad.sin() * 42.0));
+                let mut pts = vec![wp, tip, spread_pt];
+                match ptl.shape {
+                    seric_core::ParticleEmitterShape::Point => {}
+                    seric_core::ParticleEmitterShape::Circle { radius }
+                    | seric_core::ParticleEmitterShape::Ring { radius } => {
+                        pts.push(ew.transform_point(Vec2::new(radius.max(8.0), 0.0)));
+                    }
+                    seric_core::ParticleEmitterShape::Line { half_length } => {
+                        pts.push(ew.transform_point(Vec2::new(half_length.max(8.0), 0.0)));
+                    }
+                    seric_core::ParticleEmitterShape::Box { half_width, half_height } => {
+                        pts.push(ew.transform_point(Vec2::new(half_width.max(8.0), half_height.max(8.0))));
+                    }
+                }
+                Some(pts)
+            }
+            Attachment::Trail(tr) => {
+                let pa = bone_world.transform_point(tr.tip_a);
+                if tr.dual_edge {
+                    let pb = bone_world.transform_point(tr.tip_b);
+                    Some(vec![pa, pb])
+                } else {
+                    Some(vec![pa])
+                }
+            }
             _ => None,
         }
     }
@@ -278,6 +310,80 @@ impl SericApp {
         let Some(inv) = bone_world.inverse() else {
             return;
         };
+
+        // 刀光与丝带拖尾端点手柄：点 0 拖柄端 A，点 1 拖刃尖 B
+        if matches!(self.document.attachment(slot_idx), Some(Attachment::Trail(_))) {
+            let local = inv.transform_point(target_world);
+            if let Some(Attachment::Trail(tr)) = self.document.attachment_mut(slot_idx) {
+                match pt_idx {
+                    0 => tr.tip_a = local,
+                    1 if tr.dual_edge => tr.tip_b = local,
+                    _ => {}
+                }
+            }
+            self.tutorial.push_event("trail_modified");
+            self.refresh_pose();
+            return;
+        }
+
+        // 粒子发射器控制柄：点 0 移位，点 1 改发射中心角，点 2 拖扇形张角，点 3 拖发射区尺寸
+        if matches!(self.document.attachment(slot_idx), Some(Attachment::Particle(_))) {
+            let local = inv.transform_point(target_world);
+            let mut should_reset = false;
+            if let Some(Attachment::Particle(ptl)) = self.document.attachment_mut(slot_idx) {
+                let ew_inv = ptl.emitter_world(bone_world).inverse();
+                match pt_idx {
+                    0 => {
+                        ptl.x = local.x;
+                        ptl.y = local.y;
+                    }
+                    1 => {
+                        let dx = local.x - ptl.x;
+                        let dy = local.y - ptl.y;
+                        if dx * dx + dy * dy > 1e-3 {
+                            ptl.angle_deg = dy.atan2(dx).to_degrees() - ptl.rotation;
+                        }
+                    }
+                    2 => {
+                        let dx = local.x - ptl.x;
+                        let dy = local.y - ptl.y;
+                        if dx * dx + dy * dy > 1e-3 {
+                            let cur_deg = dy.atan2(dx).to_degrees() - ptl.rotation;
+                            let diff = (cur_deg - ptl.angle_deg + 180.0).rem_euclid(360.0) - 180.0;
+                            ptl.spread_deg = (diff.abs() * 2.0).clamp(0.0, 360.0);
+                        }
+                    }
+                    3 => {
+                        if let Some(ei) = ew_inv {
+                            let el = ei.transform_point(target_world);
+                            match &mut ptl.shape {
+                                seric_core::ParticleEmitterShape::Point => {}
+                                seric_core::ParticleEmitterShape::Circle { radius }
+                                | seric_core::ParticleEmitterShape::Ring { radius } => {
+                                    *radius = el.x.hypot(el.y).clamp(0.0, 600.0);
+                                }
+                                seric_core::ParticleEmitterShape::Line { half_length } => {
+                                    *half_length = el.x.abs().clamp(0.0, 600.0);
+                                }
+                                seric_core::ParticleEmitterShape::Box { half_width, half_height } => {
+                                    *half_width = el.x.abs().clamp(0.0, 600.0);
+                                    *half_height = el.y.abs().clamp(0.0, 600.0);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                should_reset = ptl.world_space && ptl.prewarm && !self.document.playing && !self.view.particle_solo_preview;
+            }
+            self.tutorial.push_event("particle_modified");
+            if should_reset {
+                self.reset_particle_sim(slot_idx);
+            } else {
+                self.refresh_pose();
+            }
+            return;
+        }
 
         // 挂点附件特殊处理：点 0 拖位置，点 1 拖朝向角
         if matches!(self.document.attachment(slot_idx), Some(Attachment::Point(_))) {

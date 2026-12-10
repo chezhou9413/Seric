@@ -492,6 +492,7 @@ impl SericApp {
                 mix_rotate: 1.0,
                 position_percent: true,
                 spacing_mode: seric_core::PathSpacingMode::Length,
+                rotate_mode: seric_core::PathRotateMode::Tangent,
                 offset_rotation: 0.0,
             }));
             self.selection.selected_slot = Some(slot_idx);
@@ -537,6 +538,7 @@ impl SericApp {
             mix_rotate: 1.0,
             position_percent: true,
             spacing_mode: seric_core::PathSpacingMode::Length,
+            rotate_mode: seric_core::PathRotateMode::Tangent,
             offset_rotation: 0.0,
         }));
         self.panels.prop_tab = PropertyTab::Rig;

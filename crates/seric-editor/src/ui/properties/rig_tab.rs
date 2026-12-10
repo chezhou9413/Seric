@@ -28,17 +28,21 @@ pub(super) fn show_bone_constraints(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let scope = SelectedPartScope::from_app(app);
     let (ik, physics) = scope.count_related_ik_physics(&app.document.skeleton);
-    ui.horizontal_wrapped(|ui| {
-        for (tab, label, count) in [
-            (crate::app::PropertyTab::Ik, lang.text("IK 绑定", "IK binding"), ik),
-            (crate::app::PropertyTab::Physics, lang.text("物理参数", "Physics"), physics),
-        ] {
-            if ui.button(format!("{label} ({count})")).clicked() {
-                app.physics.rig_filter_selected_only = true;
-                app.panels.prop_tab = tab;
-            }
+    let mut pick_tab: Option<crate::app::PropertyTab> = None;
+    theme::equal_columns_row(ui, 2, 6.0, |ui, ci, w| {
+        let (tab, label, count) = if ci == 0 {
+            (crate::app::PropertyTab::Ik, lang.text("IK 绑定", "IK binding"), ik)
+        } else {
+            (crate::app::PropertyTab::Physics, lang.text("物理参数", "Physics"), physics)
+        };
+        if theme::tidy_button(ui, &format!("{label} ({count})"), w).clicked() {
+            pick_tab = Some(tab);
         }
     });
+    if let Some(tab) = pick_tab {
+        app.physics.rig_filter_selected_only = true;
+        app.panels.prop_tab = tab;
+    }
     if ik + physics > 0 {
         let bone = app.selection.selected_bone;
         ui.push_id(("bone_constraints", bone), |ui| {
@@ -212,17 +216,6 @@ pub fn show_rig_tab(app: &mut SericApp, ui: &mut egui::Ui) {
         if let Some(&edit_skin) = app.document.instance.effective_skins().last()
             && edit_skin < app.document.skeleton.skins.len()
         {
-            let bone_names: Vec<String> = app.document.skeleton.bones.iter().map(|b| b.name.clone()).collect();
-            let constraint_names: Vec<String> = app
-                .document
-                .skeleton
-                .constraints
-                .iter()
-                .map(|c| c.name().to_string())
-                .collect();
-            let orig_skin = app.document.skeleton.skins[edit_skin].clone();
-            let mut skin_undo = UndoCapture::default();
-            let mut skin_changed = false;
             egui::CollapsingHeader::new(
                 egui::RichText::new(format!(
                     "{} ({})",
@@ -233,67 +226,60 @@ pub fn show_rig_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             )
             .id_salt(("skin_scope_editor", edit_skin))
             .show(ui, |ui| {
-                let skin = &mut app.document.skeleton.skins[edit_skin];
-                ui.horizontal(|ui| {
+                let skel = &app.document.skeleton;
+                let skin = &skel.skins[edit_skin];
+                let mut name = skin.name.clone();
+                let mut skin_undo = UndoCapture::default();
+                let name_changed = ui.horizontal(|ui| {
                     ui.label(lang.text("名称:", "Name:"));
-                    let name_resp = ui.text_edit_singleline(&mut skin.name);
-                    skin_changed |= skin_undo.observe_text(&name_resp);
-                });
+                    skin_undo.observe_text(&ui.text_edit_singleline(&mut name))
+                }).inner;
+                let mut changed_constraints = Vec::new();
+                let mut changed_bones = Vec::new();
                 ui.label(
                     egui::RichText::new(lang.text("勾选仅在此皮肤激活时启用的约束：", "Constraints active only with this skin:"))
                         .size(10.5)
                         .color(theme::palette().text_muted),
                 );
-                for (ci, cn) in constraint_names.iter().enumerate() {
+                for (ci, constraint) in skel.constraints.iter().enumerate() {
                     let mut scoped = skin.constraints.contains(&ci);
-                    if ui.checkbox(&mut scoped, cn).changed() {
-                        if scoped {
-                            if !skin.constraints.contains(&ci) {
-                                skin.constraints.push(ci);
-                            }
-                        } else {
-                            skin.constraints.retain(|&x| x != ci);
-                        }
-                        skin_undo.observe_discrete(true);
-                        skin_changed = true;
+                    if ui.checkbox(&mut scoped, constraint.name()).changed() {
+                        changed_constraints.push((ci, scoped));
                     }
                 }
-                if !bone_names.is_empty() {
+                if !skel.bones.is_empty() {
                     ui.label(
                         egui::RichText::new(lang.text("专属骨骼：", "Skin Bones:"))
                             .size(10.5)
                             .color(theme::palette().text_muted),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        for (bi, bn) in bone_names.iter().enumerate().skip(1) {
+                        for (bi, bone) in skel.bones.iter().enumerate().skip(1) {
                             let mut scoped = skin.bones.contains(&bi);
-                            if ui.checkbox(&mut scoped, bn).changed() {
-                                if scoped {
-                                    if !skin.bones.contains(&bi) {
-                                        skin.bones.push(bi);
-                                    }
-                                } else {
-                                    skin.bones.retain(|&x| x != bi);
-                                }
-                                skin_undo.observe_discrete(true);
-                                skin_changed = true;
+                            if ui.checkbox(&mut scoped, &bone.name).changed() {
+                                changed_bones.push((bi, scoped));
                             }
                         }
                     });
                 }
+                //先记录改动前的工程，再只写回面板实际编辑过的字段。
+                let scope_changed = skin_undo.observe_discrete(!changed_constraints.is_empty() || !changed_bones.is_empty());
+                skin_undo.apply(ui, &mut app.document.history, skel);
+                if name_changed || scope_changed {
+                    let skin = &mut app.document.skeleton.skins[edit_skin];
+                    if name_changed { skin.name = name; }
+                    for (members, changes) in [(&mut skin.constraints, changed_constraints), (&mut skin.bones, changed_bones)] {
+                        for (index, enabled) in changes {
+                            if enabled { members.push(index); } else { members.retain(|&i| i != index); }
+                        }
+                    }
+                    app.refresh_pose();
+                }
             });
-            if skin_undo.needs_before_snapshot() {
-                let edited = std::mem::replace(&mut app.document.skeleton.skins[edit_skin], orig_skin);
-                skin_undo.apply(ui, &mut app.document.history, &app.document.skeleton);
-                app.document.skeleton.skins[edit_skin] = edited;
-            } else {
-                skin_undo.finish(ui, &mut app.document.history);
-            }
-            if skin_changed {
-                app.refresh_pose();
-            }
         }
     });
+
+    crate::ui::blend_pad_panel::show_blend_pad_section(app, ui);
 
     let shown = show_constraints_list(app, ui, ConstraintViewFilter::OtherOnly);
     if shown == 0 {
@@ -308,12 +294,23 @@ pub fn show_rig_tab(app: &mut SericApp, ui: &mut egui::Ui) {
 }
 
 fn show_filter_toggle(app: &mut SericApp, ui: &mut egui::Ui, only_label: &str, all_label: &str) {
-    ui.horizontal_wrapped(|ui| {
-        if ui.selectable_label(app.physics.rig_filter_selected_only, only_label).clicked() {
-            app.physics.rig_filter_selected_only = true;
-        }
-        if ui.selectable_label(!app.physics.rig_filter_selected_only, all_label).clicked() {
-            app.physics.rig_filter_selected_only = false;
+    let pal = theme::palette();
+    let row_h = (22.0 * pal.button_scale).clamp(20.0, 28.0);
+    theme::equal_columns_row(ui, 2, 5.0, |ui, ci, w| {
+        let (is_only, lbl) = if ci == 0 { (true, only_label) } else { (false, all_label) };
+        let active = app.physics.rig_filter_selected_only == is_only;
+        let fill = if active { pal.active_btn_fill } else { pal.bg_input };
+        let fg = if active { pal.active_btn_fg } else { pal.text_primary };
+        if ui
+            .add_sized(
+                [w, row_h],
+                egui::Button::new(egui::RichText::new(lbl).size(11.0).color(fg))
+                    .fill(fill)
+                    .corner_radius(egui::CornerRadius::same(4)),
+            )
+            .clicked()
+        {
+            app.physics.rig_filter_selected_only = is_only;
         }
     });
 }
@@ -651,6 +648,11 @@ fn show_constraints_list(
 
             match &mut app.document.skeleton.constraints[i] {
                 Constraint::Physics(p) => {
+                    let goal_field = app.tutorial.current_step().and_then(|step| match &step.goal {
+                        seric_plugin_api::TutorialGoal::PhysicsParameter { bone, field, .. }
+                            if bone_names.get(p.bone_index) == Some(bone) => Some(field.as_str()),
+                        _ => None,
+                    });
                     let act = physics_panel::show_physics_constraint_card(
                         ui,
                         lang,
@@ -663,8 +665,12 @@ fn show_constraints_list(
                         phy_has_track,
                         phy_has_key,
                         eff_phy,
+                        goal_field,
                         &mut card_undo,
                     );
+                    if let Some(rect) = act.goal_rect {
+                        app.tutorial.record_target("physics_parameter", rect);
+                    }
                     changed |= act.setup_changed;
                     reset_sim |= act.reset_sim;
                     if let Some(b) = act.select_bone {
@@ -909,14 +915,24 @@ fn show_constraints_list(
                             } else if tc_has_track {
                                 lang.text("◇ 已挂载轨道", "◇ Tracked")
                             } else {
-                                lang.text("未K帧", "No Track")
+                                lang.text("无关键帧", "No Keyframes")
                             };
                             ui.colored_label(badge_col, egui::RichText::new(badge_txt).size(10.5));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if tc_has_key && ui.small_button(lang.text("删帧", "Del")).clicked() {
                                     pending_tc_del = Some(i);
                                 }
-                                if ui.small_button(lang.text("K 变换帧", "Key Transform")).clicked() {
+                                if svg_icons::svg_chip_btn(
+                                    ui,
+                                    SvgIcon::KeyAdd,
+                                    theme::palette().accent_warm,
+                                    lang.text("记录变换帧", "Record Transform Key"),
+                                    false,
+                                    theme::palette().accent_warm,
+                                    lang.text("在当前播放头插入变换约束混合关键帧", "Insert transform constraint mix keyframe at playhead"),
+                                )
+                                .clicked()
+                                {
                                     pending_tc_key = Some((i, rm, tm, sm, shm));
                                 }
                             });
@@ -1089,6 +1105,7 @@ fn show_constraints_list(
                             seric_core::PathSpacingMode::Fixed => lang.text("固定间距", "Fixed"),
                             seric_core::PathSpacingMode::Percent => lang.text("百分比间距", "Percent"),
                             seric_core::PathSpacingMode::Length => lang.text("按骨长", "Length"),
+                            seric_core::PathSpacingMode::Proportional => lang.text("按比例铺满", "Proportional"),
                         };
                         egui::ComboBox::from_id_salt(("path_spc", i))
                             .selected_text(spc_txt)
@@ -1096,7 +1113,21 @@ fn show_constraints_list(
                                 let c1 = ui.selectable_value(&mut pc.spacing_mode, seric_core::PathSpacingMode::Length, lang.text("按骨长", "Length")).changed();
                                 let c2 = ui.selectable_value(&mut pc.spacing_mode, seric_core::PathSpacingMode::Fixed, lang.text("固定间距", "Fixed")).changed();
                                 let c3 = ui.selectable_value(&mut pc.spacing_mode, seric_core::PathSpacingMode::Percent, lang.text("百分比间距", "Percent")).changed();
-                                changed |= card_undo.observe_discrete(c1 || c2 || c3);
+                                let c4 = ui.selectable_value(&mut pc.spacing_mode, seric_core::PathSpacingMode::Proportional, lang.text("按比例铺满", "Proportional")).changed();
+                                changed |= card_undo.observe_discrete(c1 || c2 || c3 || c4);
+                            });
+                        let rot_txt = match pc.rotate_mode {
+                            seric_core::PathRotateMode::Tangent => lang.text("切线朝向", "Tangent"),
+                            seric_core::PathRotateMode::Chain => lang.text("链式对齐", "Chain"),
+                            seric_core::PathRotateMode::ChainScale => lang.text("链式拉伸", "Chain Scale"),
+                        };
+                        egui::ComboBox::from_id_salt(("path_rot", i))
+                            .selected_text(rot_txt)
+                            .show_ui(ui, |ui| {
+                                let r1 = ui.selectable_value(&mut pc.rotate_mode, seric_core::PathRotateMode::Tangent, lang.text("切线朝向", "Tangent")).changed();
+                                let r2 = ui.selectable_value(&mut pc.rotate_mode, seric_core::PathRotateMode::Chain, lang.text("链式对齐", "Chain")).changed();
+                                let r3 = ui.selectable_value(&mut pc.rotate_mode, seric_core::PathRotateMode::ChainScale, lang.text("链式拉伸", "Chain Scale")).changed();
+                                changed |= card_undo.observe_discrete(r1 || r2 || r3);
                             });
                     });
                     let r_off = theme::axis_drag_value(
@@ -1124,14 +1155,22 @@ fn show_constraints_list(
                             } else if pc_has_track {
                                 lang.text("◇ 已挂载轨道", "◇ Tracked")
                             } else {
-                                lang.text("未K帧", "No Track")
+                                lang.text("无关键帧", "No Keyframes")
                             };
                             ui.colored_label(badge_col, egui::RichText::new(badge_txt).size(10.5));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if pc_has_key && ui.small_button(lang.text("删帧", "Del")).clicked() {
                                     pending_pc_del = Some(i);
                                 }
-                                let key_path_resp = ui.small_button(lang.text("K 路径帧", "Key Path"));
+                                let key_path_resp = svg_icons::svg_chip_btn(
+                                    ui,
+                                    SvgIcon::KeyAdd,
+                                    theme::palette().accent_warm,
+                                    lang.text("记录路径帧", "Record Path Key"),
+                                    false,
+                                    theme::palette().accent_warm,
+                                    lang.text("在当前播放头插入路径进度、间距与混合关键帧", "Insert path position/spacing/mix keyframe at playhead"),
+                                );
                                 pending_key_path_rect.get_or_insert(key_path_resp.rect);
                                 if key_path_resp.clicked() {
                                     pending_pc_key = Some((i, pos, spc, mr, mp));

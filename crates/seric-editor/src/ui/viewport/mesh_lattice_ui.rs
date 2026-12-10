@@ -55,8 +55,8 @@ pub(super) fn handle_lattice_deform(
                 {
                     app.document.history.begin_drag(&app.document.skeleton);
                     app.mesh.lattice_drag_base_points = cage.points.clone();
-                    app.mesh.lattice_drag_base_local = base_local;
-                    app.mesh.lattice_drag_base_deform = base_deform;
+                    app.mesh.lattice_drag_base_local = base_local.into();
+                    app.mesh.lattice_drag_base_deform = base_deform.into();
                     app.mesh.lattice_drag_start_world =
                         Some(screen_to_world(rect, app.view.pan, app.view.zoom, pos));
                     app.view.viewport_drag_dirty = false;
@@ -81,12 +81,11 @@ pub(super) fn handle_lattice_deform(
         let dx = cur_w.x - start_w.x;
         let dy = cur_w.y - start_w.y;
         let base_pts = app.mesh.lattice_drag_base_points.clone();
-        let selected = app.mesh.lattice_selected.clone();
         if let Some(cage) = app.mesh.lattice.as_mut()
             && base_pts.len() == cage.points.len()
         {
-            cage.points = base_pts.clone();
-            for &ci in &selected {
+            cage.points.copy_from_slice(&base_pts);
+            for &ci in &app.mesh.lattice_selected {
                 if let Some(pt) = cage.points.get_mut(ci) {
                     pt.x += dx;
                     pt.y += dy;
@@ -130,8 +129,8 @@ pub(super) fn handle_lattice_deform(
             app.view.viewport_drag_dirty = false;
             app.mesh.lattice_drag_start_world = None;
             app.mesh.lattice_drag_base_points.clear();
-            app.mesh.lattice_drag_base_local.clear();
-            app.mesh.lattice_drag_base_deform.clear();
+            app.mesh.lattice_drag_base_local = Default::default();
+            app.mesh.lattice_drag_base_deform = Default::default();
             app.mesh.drag_base_uv_affine = None;
         }
     }

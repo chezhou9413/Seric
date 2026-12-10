@@ -7,6 +7,7 @@ use super::{
 use crate::config::keymap::ShortcutAction;
 use crate::ui::viewport::modal_transform;
 use eframe::egui;
+use seric_core::Attachment;
 
 impl SericApp {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -29,7 +30,7 @@ impl SericApp {
         if self.capturing_shortcut.is_some()
             || self.tutorial.show_hub || self.tutorial.show_onboarding_modal
             || self.panels.show_export_window || self.panels.show_texture_tool_window
-            || self.panels.show_projects_window
+            || self.panels.show_projects_window || self.panels.state_machine_playtest
             || self.view.path_draw.is_some()
             || self.view.bone_extrude.is_some() || self.view.bone_subdivide.is_some()
             || self.view.mesh_subdivide.is_some() || self.view.auto_mesh.is_some()
@@ -424,7 +425,9 @@ impl SericApp {
                 self.view.show_onion_popover = !self.view.show_onion_popover;
             }
             ShortcutAction::PlayPause => {
-                self.view.mode = EditorMode::Animate;
+                if self.work_mode() != WorkMode::Animate {
+                    self.set_work_mode(WorkMode::Animate);
+                }
                 self.document.playing = !self.document.playing;
                 if self.document.playing {
                     self.clear_pending_manual_edits();
@@ -449,10 +452,11 @@ impl SericApp {
             ShortcutAction::ToggleLoop => self.document.instance.looping = !self.document.instance.looping,
             ShortcutAction::ToggleAutoKey => {
                 self.document.auto_key = !self.document.auto_key;
+                let key_lbl = self.config.keymap.label(ShortcutAction::InsertKeyframe);
                 self.status_message = if self.document.auto_key {
                     "已开启自动关键帧（仅写入当前修改的通道）".to_string()
                 } else {
-                    "已关闭自动关键帧（修改将暂存并标红提醒，按 I 写入）".to_string()
+                    format!("已关闭自动关键帧（修改将暂存并标红提醒，按 {key_lbl} 写入）")
                 };
             }
             ShortcutAction::InsertKeyframe => {
@@ -460,12 +464,55 @@ impl SericApp {
                     && let Some(si) = self.selection.selected_slot
                 {
                     self.key_current_mesh_deform(si);
+                } else if self.view.mode == EditorMode::Animate
+                    && self.document.dirty_bones.is_empty()
+                    && let Some(si) = self.selection.selected_slot
+                    && matches!(self.document.attachment(si), Some(Attachment::Particle(_)))
+                {
+                    let cur_rate = self
+                        .document
+                        .instance
+                        .slot_states
+                        .get(si)
+                        .map_or(1.0, |s| s.particle_rate_scale);
+                    let next_rate = if cur_rate > 0.5 { 0.0 } else { 1.0 };
+                    self.key_particle_rate_at_playhead(si, next_rate);
+                } else if self.view.mode == EditorMode::Animate
+                    && self.document.dirty_bones.is_empty()
+                    && let Some(si) = self.selection.selected_slot
+                    && matches!(self.document.attachment(si), Some(Attachment::Trail(_)))
+                {
+                    let cur_on = self
+                        .document
+                        .instance
+                        .slot_states
+                        .get(si)
+                        .map_or(true, |s| s.trail_active);
+                    self.key_trail_active_at_playhead(si, !cur_on);
+                } else if self.view.mode == EditorMode::Animate
+                    && self.document.dirty_bones.is_empty()
+                    && let Some((si, _)) = self.mesh.special_selected_point
+                    && self.selection.selected_slot == Some(si)
+                    && matches!(
+                        self.document.attachment(si),
+                        Some(Attachment::Path(_) | Attachment::Clipping(_) | Attachment::BoundingBox(_))
+                    )
+                {
+                    self.key_special_attachment_deform(si, false);
                 } else {
                     self.insert_keyframe_smart();
                 }
             }
             ShortcutAction::KeyAllChannels => {
-                self.insert_keyframe_all_channels();
+                if self.view.mode == EditorMode::Animate
+                    && self.document.dirty_bones.is_empty()
+                    && let Some(si) = self.selection.selected_slot
+                    && matches!(self.document.attachment(si), Some(Attachment::Particle(_)))
+                {
+                    self.key_particle_burst_at_playhead(si, self.view.particle_quick_burst);
+                } else {
+                    self.insert_keyframe_all_channels();
+                }
             }
             ShortcutAction::DeleteKeyframe => {
                 if self.view.mode == EditorMode::Animate {

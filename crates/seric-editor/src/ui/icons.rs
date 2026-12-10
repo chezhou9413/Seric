@@ -22,6 +22,8 @@ pub enum Icon {
     ArrowUp,
     ArrowDown,
     Keyframe,
+    Particle,
+    Trail,
     Mesh,
     ChevronRight,
     ChevronDown,
@@ -179,6 +181,34 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 vec![p(0.50, 0.14), p(0.86, 0.50), p(0.50, 0.86), p(0.14, 0.50)],
                 color,
                 Stroke::new(1.0_f32, theme::palette().border_dark),
+            ));
+        }
+        Icon::Particle => {
+            // 四角星芒与漂浮微粒（纯几何绘制，不依赖字库符号）
+            let star = [
+                p(0.42, 0.12),
+                p(0.50, 0.34),
+                p(0.72, 0.42),
+                p(0.50, 0.50),
+                p(0.42, 0.72),
+                p(0.34, 0.50),
+                p(0.12, 0.42),
+                p(0.34, 0.34),
+            ];
+            painter.add(Shape::closed_line(star.to_vec(), st));
+            let dot_r = (rect.width().min(rect.height()) * 0.095).max(1.2);
+            painter.circle_filled(p(0.80, 0.22), dot_r, color);
+            painter.circle_filled(p(0.82, 0.66), dot_r * 0.85, color);
+            painter.circle_filled(p(0.64, 0.84), dot_r * 0.75, color);
+        }
+        Icon::Trail => {
+            // 弯月剑光双弧流带
+            let outer = vec![p(0.16, 0.82), p(0.42, 0.72), p(0.68, 0.50), p(0.84, 0.16)];
+            let inner = vec![p(0.22, 0.62), p(0.46, 0.54), p(0.66, 0.36), p(0.78, 0.18)];
+            painter.add(Shape::line(outer, Stroke::new(w * 1.15, color)));
+            painter.add(Shape::line(
+                inner,
+                Stroke::new(w * 0.85, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 170)),
             ));
         }
         Icon::Mesh => {

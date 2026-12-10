@@ -31,6 +31,8 @@ pub struct ExportOptions {
     pub frame_digits: usize,
     pub export_spritesheet: bool,
     pub spritesheet_cols: u32,
+    // 可选世界空间导出裁剪框 [min_x, min_y, max_x, max_y]（优先于自动构图与手动平移）
+    pub crop_bounds: Option<[f32; 4]>,
 }
 
 impl Default for ExportOptions {
@@ -57,6 +59,7 @@ impl Default for ExportOptions {
             frame_digits: 4,
             export_spritesheet: false,
             spritesheet_cols: 0,
+            crop_bounds: None,
         }
     }
 }
@@ -100,16 +103,11 @@ pub fn export_png_sequence(
     let mut inst = SkeletonInstance::new(skeleton);
     inst.set_animation(skeleton, Some(opts.anim_index), true);
     inst.evaluate_at(skeleton, t_start);
-    if opts.physics_warmup
-        && skeleton
-            .constraints
-            .iter()
-            .any(|c| matches!(c, seric_core::Constraint::Physics(p) if p.enabled && p.mix > 1e-4))
-    {
+    if opts.physics_warmup && needs_sim_warmup(skeleton) {
         for _ in 0..frame_count {
             inst.update(skeleton, sim_dt);
         }
-        inst.evaluate_at(skeleton, t_start);
+        inst.evaluate_at_preserving_sim(skeleton, t_start);
     }
 
     let prefix = if opts.frame_prefix.trim().is_empty() {
@@ -177,16 +175,11 @@ pub fn export_gif(
     let mut inst = SkeletonInstance::new(skeleton);
     inst.set_animation(skeleton, Some(opts.anim_index), true);
     inst.evaluate_at(skeleton, t_start);
-    if opts.physics_warmup
-        && skeleton
-            .constraints
-            .iter()
-            .any(|c| matches!(c, seric_core::Constraint::Physics(p) if p.enabled && p.mix > 1e-4))
-    {
+    if opts.physics_warmup && needs_sim_warmup(skeleton) {
         for _ in 0..frame_count {
             inst.update(skeleton, sim_dt);
         }
-        inst.evaluate_at(skeleton, t_start);
+        inst.evaluate_at_preserving_sim(skeleton, t_start);
     }
 
     let transparent_bg = opts.bg_rgba[3] == 0;
@@ -240,7 +233,9 @@ pub fn export_single_frame(
     }
     build_render_data(skeleton, &mut inst);
 
-    let framing = if !opts.auto_frame {
+    let framing = if let Some(bounds) = opts.crop_bounds {
+        framing_from_crop_bounds(bounds, &opts)
+    } else if !opts.auto_frame {
         (
             opts.width as f32 * 0.5 + opts.offset_x,
             opts.height as f32 * 0.5 + opts.offset_y,
@@ -277,16 +272,11 @@ pub(crate) fn render_animation_frames(
     let mut inst = SkeletonInstance::new(skeleton);
     inst.set_animation(skeleton, Some(opts.anim_index), true);
     inst.evaluate_at(skeleton, t_start);
-    if opts.physics_warmup
-        && skeleton
-            .constraints
-            .iter()
-            .any(|c| matches!(c, seric_core::Constraint::Physics(p) if p.enabled && p.mix > 1e-4))
-    {
+    if opts.physics_warmup && needs_sim_warmup(skeleton) {
         for _ in 0..frame_count {
             inst.update(skeleton, sim_dt);
         }
-        inst.evaluate_at(skeleton, t_start);
+        inst.evaluate_at_preserving_sim(skeleton, t_start);
     }
 
     for i in 0..frame_count {
@@ -298,6 +288,19 @@ pub(crate) fn render_animation_frames(
         on_frame(i, img)?;
     }
     Ok((fps, frame_count))
+}
+
+// 检测骨架是否包含需要循环导出预热的物理约束或世界空间预热粒子
+fn needs_sim_warmup(skeleton: &SkeletonData) -> bool {
+    skeleton
+        .constraints
+        .iter()
+        .any(|c| matches!(c, seric_core::Constraint::Physics(p) if p.enabled && p.mix > 1e-4))
+        || skeleton.attachments().any(|a| match a {
+            seric_core::Attachment::Particle(p) => p.world_space && p.prewarm,
+            seric_core::Attachment::Trail(t) => t.prewarm,
+            _ => false,
+        })
 }
 
 fn frame_from_vertices(inst: &SkeletonInstance, opts: &ExportOptions) -> (f32, f32, f32) {
@@ -329,6 +332,26 @@ fn frame_from_vertices(inst: &SkeletonInstance, opts: &ExportOptions) -> (f32, f
     (
         opts.width as f32 * 0.5 - mid_x * fit_zoom + opts.offset_x,
         opts.height as f32 * 0.5 + mid_y * fit_zoom + opts.offset_y,
+        fit_zoom,
+    )
+}
+
+// 根据视口拖选的世界空间裁剪框计算精准像素缩放与画布中心偏移
+fn framing_from_crop_bounds(bounds: [f32; 4], opts: &ExportOptions) -> (f32, f32, f32) {
+    let min_x = bounds[0].min(bounds[2]);
+    let max_x = bounds[0].max(bounds[2]);
+    let min_y = bounds[1].min(bounds[3]);
+    let max_y = bounds[1].max(bounds[3]);
+    let bw = (max_x - min_x).max(8.0);
+    let bh = (max_y - min_y).max(8.0);
+    let fit_zoom = (opts.width as f32 / bw)
+        .min(opts.height as f32 / bh)
+        .clamp(0.05, 32.0);
+    let mid_x = (min_x + max_x) * 0.5;
+    let mid_y = (min_y + max_y) * 0.5;
+    (
+        opts.width as f32 * 0.5 - mid_x * fit_zoom,
+        opts.height as f32 * 0.5 + mid_y * fit_zoom,
         fit_zoom,
     )
 }
@@ -368,6 +391,9 @@ fn compute_framing(
     dt: f32,
     opts: &ExportOptions,
 ) -> (f32, f32, f32) {
+    if let Some(bounds) = opts.crop_bounds {
+        return framing_from_crop_bounds(bounds, opts);
+    }
     if !opts.auto_frame {
         return (
             opts.width as f32 * 0.5 + opts.offset_x,

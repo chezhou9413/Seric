@@ -41,7 +41,7 @@ actor.HighlightSlot(hits.FirstOrDefault());
 
 ## 让已有网格跟随动画
 
-用 `BindDeformGrid` 按插槽名绑定一个规则控制网，用 `SericMeshBinding` 把它的位移传给已有顶点。一个播放器上的多层网格可以共用同一个控制网。以下接口使用 .NET 的 `System.Numerics`，可直接使用开发包中的托管绑定与 0.0.3 原生库。
+用 `BindDeformGrid` 按插槽名绑定一个规则控制网，用 `SericMeshBinding` 把它的位移传给已有顶点。一个播放器上的多层网格可以共用同一个控制网。以下接口使用 .NET 的 `System.Numerics`，请将托管绑定与同一版 SDK 中的原生库一起使用。
 
 ```csharp
 using System.Numerics;

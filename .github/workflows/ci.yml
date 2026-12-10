@@ -1,0 +1,39 @@
+name: Seric 持续集成
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: { python-version: '3.12' }
+      - name: 核对版本与发布说明
+        run: python3 scripts/release.py --check-source
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with: { dotnet-version: '8.0.x' }
+      - name: 编译 .NET 运行时
+        run: dotnet build runtimes/seric-dotnet/Seric.Runtime.csproj -c Release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 22 }
+      - name: 核对 Creator 运行时类型
+        working-directory: runtimes/seric-cocos
+        run: |
+          npm ci
+          npm run check
+      - name: 检查整个 Rust 工作区
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+          rustup update stable
+          cargo +stable check --workspace --all-targets --locked

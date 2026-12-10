@@ -158,7 +158,8 @@ pub fn import_spine_json_to_skeleton(
         let inherit = match inherit_str {
             "onlyTranslation" => InheritMode::OnlyTranslation,
             "noRotationOrReflection" => InheritMode::NoRotation,
-            "noScale" | "noScaleOrReflection" => InheritMode::NoScale,
+            "noScale" => InheritMode::NoScale,
+            "noScaleOrReflection" => InheritMode::NoScaleOrReflection,
             _ => InheritMode::Normal,
         };
         bones.push(BoneData {
@@ -457,6 +458,8 @@ pub fn import_spine_json_to_skeleton(
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        blend_pads: Vec::new(),
+        state_machine: None,
         auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
@@ -978,7 +981,14 @@ fn parse_constraints(
                 let spacing_mode = match spc_mode {
                     "fixed" => PathSpacingMode::Fixed,
                     "percent" => PathSpacingMode::Percent,
+                    "proportional" => PathSpacingMode::Proportional,
                     _ => PathSpacingMode::Length,
+                };
+                let rot_mode = c.get("rotateMode").and_then(Value::as_str).unwrap_or("tangent");
+                let rotate_mode = match rot_mode {
+                    "chain" => seric_core::PathRotateMode::Chain,
+                    "chainScale" => seric_core::PathRotateMode::ChainScale,
+                    _ => seric_core::PathRotateMode::Tangent,
                 };
                 ordered.push((
                     order,
@@ -992,6 +1002,7 @@ fn parse_constraints(
                         mix_rotate: json_f32_or(c, "mixRotate", "rotateMix", 1.0),
                         position_percent: pos_mode != "fixed",
                         spacing_mode,
+                        rotate_mode,
                         offset_rotation: json_f32(c, "rotation", 0.0),
                     }),
                 ));

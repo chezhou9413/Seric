@@ -55,11 +55,11 @@ public sealed partial class SericPlayer : IDisposable
     public void Play(int animIndex, bool looping = true, float mixDuration = 0.2f, uint track = 0, float alpha = 1.0f) =>
         NativeMethods.seric_instance_set_track(_instance, _skeleton.Handle, track, animIndex, looping, alpha, mixDuration);
 
-    //推进并生成本帧几何，再把事件名称交给游戏回调。
-    public unsafe void Update(float dt)
+    //推进时钟并按需生成本帧几何（镜头外或降频角色可传 buildRender=false 跳过网格重建）。
+    public unsafe void Update(float dt, bool buildRender = true)
     {
         NativeMethods.seric_instance_update(_instance, _skeleton.Handle, dt);
-        BuildRender();
+        if (buildRender) BuildRender();
         uint evCount = NativeMethods.seric_instance_event_count(_instance);
         var listener = PlaybackEvent;
         var records = listener != null && NativeMethods.seric_playback_event_count(_instance) != 0 ? GetPlaybackEvents() : null;

@@ -47,7 +47,7 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                             ui,
                             SvgIcon::KeyAdd,
                             pal.accent_warm,
-                            lang.text("K 绘制顺序", "Key Order"),
+                            lang.text("记录绘制顺序", "Record Draw Order"),
                             false,
                             pal.accent_warm,
                             lang.text("将当前图层绘制顺序写入时间轴关键帧", "Insert draw order keyframe at playhead"),
@@ -367,13 +367,14 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                     let down_r = ui.interact(down_rect, ui.id().with(("do_dn", slot_idx)), egui::Sense::click());
                     let up_r = ui.interact(up_rect, ui.id().with(("do_up", slot_idx)), egui::Sense::click());
                     if down_r.hovered() {
-                        painter.rect_filled(down_rect, CornerRadius::same(3), Color32::from_rgba_unmultiplied(255, 255, 255, 26));
+                        painter.rect_filled(down_rect, CornerRadius::same(3), pal.hover_sheen);
                     }
                     if up_r.hovered() {
-                        painter.rect_filled(up_rect, CornerRadius::same(3), Color32::from_rgba_unmultiplied(255, 255, 255, 26));
+                        painter.rect_filled(up_rect, CornerRadius::same(3), pal.hover_sheen);
                     }
-                    icons::paint_icon(&painter, Rect::from_center_size(down_rect.center(), Vec2::splat(10.5)), Icon::ArrowDown, pal.text_primary);
-                    icons::paint_icon(&painter, Rect::from_center_size(up_rect.center(), Vec2::splat(10.5)), Icon::ArrowUp, pal.text_primary);
+                    let step_col = if is_primary || is_multi { theme::text_on_fill(row_bg) } else { pal.text_primary };
+                    icons::paint_icon(&painter, Rect::from_center_size(down_rect.center(), Vec2::splat(10.5)), Icon::ArrowDown, step_col);
+                    icons::paint_icon(&painter, Rect::from_center_size(up_rect.center(), Vec2::splat(10.5)), Icon::ArrowUp, step_col);
                     if down_r.on_hover_text(lang.text("下移一层（更靠背景）", "Move Down (Behind)")).clicked() {
                         pending_step = Some((slot_idx, false));
                     }
@@ -448,6 +449,8 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                     Some(Attachment::Clipping(_)) => (Icon::SlotQuad, Color32::from_rgb(186, 126, 232)),
                     Some(Attachment::BoundingBox(_)) => (Icon::SlotQuad, Color32::from_rgb(78, 216, 122)),
                     Some(Attachment::Point(_)) => (Icon::Keyframe, Color32::from_rgb(246, 200, 72)),
+                    Some(Attachment::Particle(_)) => (Icon::Particle, Color32::from_rgb(255, 148, 66)),
+                    Some(Attachment::Trail(_)) => (Icon::Trail, Color32::from_rgb(86, 204, 255)),
                     Some(Attachment::Path(_)) => (Icon::Curve, pal.accent_primary),
                     Some(Attachment::Region(r)) if r.texture_id > 0 => (Icon::SlotImage, Color32::from_rgb(122, 196, 146)),
                     _ => (Icon::SlotQuad, pal.text_muted),
@@ -456,7 +459,13 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                     &painter,
                     Rect::from_center_size(Pos2::new(icon_x, cy), Vec2::splat(12.0)),
                     att_icon,
-                    if visible { att_col } else { Color32::from_rgb(86, 92, 106) },
+                    if is_primary || is_multi {
+                        theme::text_on_fill(row_bg)
+                    } else if visible {
+                        theme::ink_color(att_col)
+                    } else {
+                        pal.text_muted
+                    },
                 );
 
                 let label_left = icon_x + 10.0;
@@ -471,9 +480,9 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                         .map(|b| format!("  [{}]", b.name))
                         .unwrap_or_default();
                     let text_col = if !visible && !is_primary {
-                        Color32::from_rgb(100, 106, 120)
+                        pal.text_muted
                     } else if is_primary || is_multi {
-                        Color32::WHITE
+                        theme::text_on_fill(row_bg)
                     } else {
                         pal.text_primary
                     };

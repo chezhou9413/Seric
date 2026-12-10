@@ -30,7 +30,7 @@ impl VideoFormat {
 }
 
 //在当前进程的搜索路径里定位编码器，绘制参数页时无需反复启动进程。
-fn ffmpeg_path() -> Option<&'static Path> {
+pub(super) fn ffmpeg_path() -> Option<&'static Path> {
     static FFMPEG: OnceLock<Option<PathBuf>> = OnceLock::new();
     FFMPEG
         .get_or_init(|| {

@@ -1,0 +1,78 @@
+{
+  "pack_id": "seric.official.15_state_machine_playtest",
+  "name": "交互式动画状态机与键盘试玩台",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch15_state_machine_playtest",
+      "category": "十五、交互式动画状态机与键盘试玩台",
+      "difficulty": "advanced",
+      "order": 150,
+      "icon": "state_machine",
+      "title": "第 15 课：动画状态机与键盘试玩台",
+      "summary": "从示例动作生成状态图，找到待机入口，用 J 触发挥斩并观察角色回到待机。",
+      "sandbox": "demo_full",
+      "complete_cheer": "已完成一次从待机到挥斩再返回的试玩。",
+      "steps": [
+        {
+          "id": "s1_open_state_machine",
+          "title": "打开状态机试玩台",
+          "instruction": "点顶栏「工具 → 动画状态机与试玩台...」。把浮窗放在能同时看见节点图和角色的位置。",
+          "highlight_target": "btn_open_state_machine",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "state_machine" },
+          "cheer": "状态机窗口已打开。"
+        },
+        {
+          "id": "s2_autogen_sm",
+          "title": "用已有动作生成状态图",
+          "instruction": "点浮窗顶部的「智能生成状态机」。左侧每个方框代表一个状态，带 ★ 的「待机呼吸」是试玩的起点。",
+          "highlight_target": "btn_sm_autogen",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "sm_initialized" },
+          "cheer": "已生成状态图。"
+        },
+        {
+          "id": "s3_inspect_graph",
+          "title": "检查带 ★ 的待机节点",
+          "instruction": "在左侧图中单击「★ 待机呼吸」方框。看右侧节点检查区里的动画名称和循环选项。",
+          "hint": "右栏上方先列出试玩参数，节点设置在它下方，必要时向下滚动。",
+          "highlight_target": "sm_entry",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "sm_entry_inspected" },
+          "cheer": "已选中待机入口。"
+        },
+        {
+          "id": "s4_start_playtest",
+          "title": "从待机开始试玩",
+          "instruction": "点浮窗顶部「开启键盘试玩」。先松开移动键，看带 ★ 的节点出现播放进度。",
+          "highlight_target": "btn_sm_playtest",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "sm_playtest_started" },
+          "cheer": "键盘试玩已开启。"
+        },
+        {
+          "id": "s5_playtest_trigger",
+          "title": "按 J 触发一次挥斩",
+          "instruction": "待机时轻按一次 J。看高亮从「待机呼吸」切到「跃起挥斩」，再让动作自行播完，观察它回到待机。",
+          "hint": "键盘焦点若在输入框，直接点浮窗右侧「参数与实时试玩控制」里的「触发 (attack)」。",
+          "shortcut": "J",
+          "highlight_target": "sm_fire_trigger",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "sm_attack_played" },
+          "cheer": "attack 触发器已将角色切到挥斩。"
+        },
+        {
+          "id": "s6_finish",
+          "title": "结束键盘试玩",
+          "instruction": "松开移动键，观察高亮从「跃起挥斩」回到带 ★ 的「待机呼吸」。点浮窗顶部「停止试玩」完成本课。",
+          "highlight_target": "btn_sm_playtest",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "sm_playtest_stopped" },
+          "cheer": "状态机试玩练习完成。"
+        }
+      ]
+    }
+  ]
+}

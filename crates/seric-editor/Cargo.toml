@@ -1,6 +1,5 @@
 [package]
 name = "seric-editor"
-build = "../windows_resources.rs"
 default-run = "seric-editor"
 version.workspace = true
 edition.workspace = true

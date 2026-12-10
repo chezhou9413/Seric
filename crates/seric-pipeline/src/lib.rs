@@ -29,6 +29,7 @@ pub use formats::spine::{
     export_skeleton_to_spine_json, export_spine_to_files, export_spine_with_options,
     import_spine_json_to_skeleton, import_spine_to_package,
 };
+pub use output::apng_webp::{export_animated_webp, export_apng, export_spritesheet};
 pub use output::atlas_packer::{AtlasReport, pack_skeleton_atlas};
 pub use output::html_export::export_interactive_html_with_options;
 pub use output::rasterizer::{ExportOptions, export_gif, export_png_sequence, export_single_frame};

@@ -48,17 +48,12 @@ pub fn apply_ui_ops(
 pub fn show_plugin_floating_windows(app: &mut SericApp, ctx: &egui::Context) {
     let pal = theme::palette();
     let mut pending: Vec<PendingCall> = Vec::new();
-    let plugin_count = app.plugin_host.plugins.len();
-
-    for p_idx in 0..plugin_count {
-        let plugin_id = app.plugin_host.plugins[p_idx].manifest.id.clone();
-        let panel_count = app.plugin_host.plugins[p_idx].ui_panels.len();
-        for u_idx in 0..panel_count {
-            let is_win = app.plugin_host.plugins[p_idx].ui_panels[u_idx].mount == PluginUiMount::FloatingWindow;
-            if !is_win || !app.plugin_host.plugins[p_idx].ui_panels[u_idx].open {
+    for (p_idx, plugin) in app.plugin_host.plugins.iter_mut().enumerate() {
+        let plugin_id = &plugin.manifest.id;
+        for panel in &mut plugin.ui_panels {
+            if panel.mount != PluginUiMount::FloatingWindow || !panel.open {
                 continue;
             }
-            let panel = app.plugin_host.plugins[p_idx].ui_panels[u_idx].clone();
             let mut open = panel.open;
             let def_w = panel.width.unwrap_or(300.0).clamp(200.0, 960.0);
             let def_h = panel.height.unwrap_or(240.0).clamp(120.0, 760.0);
@@ -83,15 +78,14 @@ pub fn show_plugin_floating_windows(app: &mut SericApp, ctx: &egui::Context) {
                         .id_salt(("plugin_win_scroll", &plugin_id, &panel.id))
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            let values = &mut app.plugin_host.plugins[p_idx].ui_values;
-                            render_nodes(ui, p_idx, &panel.id, &panel.widgets, values, &mut pending);
+                            render_nodes(ui, p_idx, &panel.id, &panel.widgets, &mut plugin.ui_values, &mut pending);
                         });
                 });
             if let Some(resp) = win_resp {
-                app.record_tutorial_target("plugin_floating_window", resp.response.rect);
+                app.tutorial.record_plugin_target(plugin_id, "plugin_floating_window", resp.response.rect);
             }
 
-            app.plugin_host.plugins[p_idx].ui_panels[u_idx].open = open;
+            panel.open = open;
         }
     }
 
@@ -101,22 +95,15 @@ pub fn show_plugin_floating_windows(app: &mut SericApp, ctx: &egui::Context) {
 // 渲染挂载到指定编辑器属性页的插件追加 UI 卡片
 pub fn show_plugin_mounted_panels(app: &mut SericApp, ui: &mut egui::Ui, mount: PluginUiMount) {
     let mut pending: Vec<PendingCall> = Vec::new();
-    let plugin_count = app.plugin_host.plugins.len();
-
-    for p_idx in 0..plugin_count {
-        let panel_count = app.plugin_host.plugins[p_idx].ui_panels.len();
-        for u_idx in 0..panel_count {
-            if app.plugin_host.plugins[p_idx].ui_panels[u_idx].mount != mount
-                || !app.plugin_host.plugins[p_idx].ui_panels[u_idx].open
-            {
+    for (p_idx, plugin) in app.plugin_host.plugins.iter_mut().enumerate() {
+        for panel in &plugin.ui_panels {
+            if panel.mount != mount || !panel.open {
                 continue;
             }
-            let panel = app.plugin_host.plugins[p_idx].ui_panels[u_idx].clone();
             let panel_rect = ui
                 .scope(|ui| {
                     theme::sub_panel(ui, &panel.title, true, |ui| {
-                        let values = &mut app.plugin_host.plugins[p_idx].ui_values;
-                        render_nodes(ui, p_idx, &panel.id, &panel.widgets, values, &mut pending);
+                        render_nodes(ui, p_idx, &panel.id, &panel.widgets, &mut plugin.ui_values, &mut pending);
                     });
                 })
                 .response
@@ -124,7 +111,7 @@ pub fn show_plugin_mounted_panels(app: &mut SericApp, ui: &mut egui::Ui, mount: 
             if mount == PluginUiMount::PropertiesBone {
                 let visible = panel_rect.intersect(ui.clip_rect());
                 if visible.height() > 12.0 {
-                    app.record_tutorial_target("plugin_panel_bone", visible);
+                    app.tutorial.record_plugin_target(&plugin.manifest.id, "plugin_panel_bone", visible);
                 }
             }
         }
@@ -136,26 +123,15 @@ pub fn show_plugin_mounted_panels(app: &mut SericApp, ui: &mut egui::Ui, mount: 
 // 渲染左侧「插件侧栏」内单个插件卡片下的嵌入式面板及独立浮窗开关
 pub fn show_plugin_dock_extras(app: &mut SericApp, ui: &mut egui::Ui, p_idx: usize) {
     let mut pending: Vec<PendingCall> = Vec::new();
-    let Some(plugin) = app.plugin_host.plugins.get(p_idx) else {
+    let Some(plugin) = app.plugin_host.plugins.get_mut(p_idx) else {
         return;
     };
-    let panels = plugin.ui_panels.clone();
-    if panels.is_empty() {
-        return;
-    }
-
-    // 浮窗一键开关胶囊行
-    let win_indices: Vec<usize> = panels
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.mount == PluginUiMount::FloatingWindow)
-        .map(|(i, _)| i)
-        .collect();
-    if !win_indices.is_empty() {
+    let panels = &mut plugin.ui_panels;
+    let mut windows = panels.iter_mut().filter(|p| p.mount == PluginUiMount::FloatingWindow).peekable();
+    if windows.peek().is_some() {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            for u_idx in win_indices {
-                let p = &panels[u_idx];
+            for p in windows {
                 if svg_icons::svg_chip_btn(
                     ui,
                     SvgIcon::Layout,
@@ -167,7 +143,7 @@ pub fn show_plugin_dock_extras(app: &mut SericApp, ui: &mut egui::Ui, p_idx: usi
                 )
                 .clicked()
                 {
-                    app.plugin_host.plugins[p_idx].ui_panels[u_idx].open = !p.open;
+                    p.open = !p.open;
                 }
             }
         });
@@ -183,8 +159,7 @@ pub fn show_plugin_dock_extras(app: &mut SericApp, ui: &mut egui::Ui, p_idx: usi
                 .strong()
                 .color(theme::palette().text_muted),
         );
-        let values = &mut app.plugin_host.plugins[p_idx].ui_values;
-        render_nodes(ui, p_idx, &panel.id, &panel.widgets, values, &mut pending);
+        render_nodes(ui, p_idx, &panel.id, &panel.widgets, &mut plugin.ui_values, &mut pending);
     }
 
     dispatch_pending(app, pending);
@@ -192,11 +167,11 @@ pub fn show_plugin_dock_extras(app: &mut SericApp, ui: &mut egui::Ui, p_idx: usi
 
 // 渲染挂载到视口右下角的插件轻量悬浮 HUD
 pub fn show_plugin_viewport_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect) {
-    let mut entries: Vec<(usize, PluginUiPanel)> = Vec::new();
+    let mut entries = Vec::new();
     for (p_idx, plugin) in app.plugin_host.plugins.iter().enumerate() {
-        for panel in &plugin.ui_panels {
+        for (u_idx, panel) in plugin.ui_panels.iter().enumerate() {
             if panel.mount == PluginUiMount::ViewportHud && panel.open {
-                entries.push((p_idx, panel.clone()));
+                entries.push((p_idx, u_idx));
             }
         }
     }
@@ -225,7 +200,9 @@ pub fn show_plugin_viewport_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_
                 .corner_radius(CornerRadius::same(7))
                 .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
-                    for (idx, (p_idx, panel)) in entries.iter().enumerate() {
+                    for (idx, (p_idx, u_idx)) in entries.into_iter().enumerate() {
+                        let plugin = &mut app.plugin_host.plugins[p_idx];
+                        let panel = &plugin.ui_panels[u_idx];
                         if idx > 0 {
                             ui.separator();
                         }
@@ -235,8 +212,7 @@ pub fn show_plugin_viewport_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_
                                 .strong()
                                 .color(pal.accent_warm),
                         );
-                        let values = &mut app.plugin_host.plugins[*p_idx].ui_values;
-                        render_nodes(ui, *p_idx, &panel.id, &panel.widgets, values, &mut pending);
+                        render_nodes(ui, p_idx, &panel.id, &panel.widgets, &mut plugin.ui_values, &mut pending);
                     }
                 });
         });
@@ -247,29 +223,19 @@ pub fn show_plugin_viewport_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_
 // 在顶栏「插件」菜单中列出所有插件浮窗开关与 TopbarMenu 按钮
 pub fn show_plugin_menu_extras(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut pending: Vec<PendingCall> = Vec::new();
-    let plugin_count = app.plugin_host.plugins.len();
     let mut any_extra = false;
-
-    for p_idx in 0..plugin_count {
-        let panel_count = app.plugin_host.plugins[p_idx].ui_panels.len();
-        for u_idx in 0..panel_count {
-            let mount = app.plugin_host.plugins[p_idx].ui_panels[u_idx].mount;
-            if mount == PluginUiMount::FloatingWindow {
-                if !any_extra {
-                    ui.separator();
-                    any_extra = true;
-                }
-                let title = app.plugin_host.plugins[p_idx].ui_panels[u_idx].title.clone();
-                let mut open = app.plugin_host.plugins[p_idx].ui_panels[u_idx].open;
-                if svg_icons::svg_menu_checkbox(ui, SvgIcon::Layout, theme::palette().accent_primary, &mut open, &title) {
-                    app.plugin_host.plugins[p_idx].ui_panels[u_idx].open = open;
-                }
-            } else if mount == PluginUiMount::TopbarMenu {
-                let panel = app.plugin_host.plugins[p_idx].ui_panels[u_idx].clone();
-                if !any_extra {
-                    ui.separator();
-                    any_extra = true;
-                }
+    for (p_idx, plugin) in app.plugin_host.plugins.iter_mut().enumerate() {
+        for panel in &mut plugin.ui_panels {
+            if !matches!(panel.mount, PluginUiMount::FloatingWindow | PluginUiMount::TopbarMenu) {
+                continue;
+            }
+            if !any_extra {
+                ui.separator();
+                any_extra = true;
+            }
+            if panel.mount == PluginUiMount::FloatingWindow {
+                svg_icons::svg_menu_checkbox(ui, SvgIcon::Layout, theme::palette().accent_primary, &mut panel.open, &panel.title);
+            } else {
                 for node in &panel.widgets {
                     if let PluginUiNode::Button { action_id, label, icon, .. } = node {
                         let svg = icon.as_deref().and_then(SvgIcon::from_name).unwrap_or(SvgIcon::Plugin);

@@ -60,7 +60,7 @@ pub(super) fn show_ik_constraint_card(
         ui.label(
             egui::RichText::new(format!("{} ({mode_tag})", lang.text("受控链骨", "Chain Bones")))
                 .size(11.0)
-                .color(Color32::from_rgb(76, 224, 198)),
+                .color(theme::ink_color(Color32::from_rgb(76, 224, 198))),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !ik.bones.is_empty()
@@ -95,45 +95,49 @@ pub(super) fn show_ik_constraint_card(
             } else {
                 lang.text("子骨", "Child bone")
             };
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(lbl).size(10.5).color(theme::palette().text_muted));
-                egui::ComboBox::from_id_salt(("ik_chain_bone", idx, slot_i))
-                    .width(118.0)
-                    .selected_text(cur_name)
-                    .show_ui(ui, |ui| {
-                        for (bi, bn) in bone_names.iter().enumerate() {
-                            if ui.selectable_value(&mut ik.bones[slot_i], bi, bn).changed() {
-                                undo.observe_discrete(true);
-                                act.setup_changed = true;
+            theme::form_row(ui, lbl, |ui, w| {
+                let btns_w = if slot_i == 1 { 46.0 } else { 24.0 };
+                let combo_w = (w - btns_w).max(64.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    egui::ComboBox::from_id_salt(("ik_chain_bone", idx, slot_i))
+                        .width(combo_w)
+                        .selected_text(cur_name)
+                        .show_ui(ui, |ui| {
+                            for (bi, bn) in bone_names.iter().enumerate() {
+                                if ui.selectable_value(&mut ik.bones[slot_i], bi, bn).changed() {
+                                    undo.observe_discrete(true);
+                                    act.setup_changed = true;
+                                }
                             }
-                        }
-                    });
-                if svg_icons::svg_icon_btn(
-                    ui,
-                    SvgIcon::Crosshair,
-                    12.0,
-                    theme::palette().accent_primary,
-                    lang.text("填入当前视口选中的骨骼", "Use Currently Selected Bone"),
-                )
-                .clicked()
-                    && selected_bone < bone_names.len()
-                {
-                    ik.bones[slot_i] = selected_bone;
-                    undo.observe_discrete(true);
-                    act.setup_changed = true;
-                }
-                if slot_i == 1
-                    && svg_icons::svg_icon_btn(
+                        });
+                    if svg_icons::svg_icon_btn(
                         ui,
-                        SvgIcon::Close,
-                        11.5,
-                        theme::AUTO_KEY_RED,
-                        lang.text("移除第 2 节骨骼（改为单骨瞄准 IK）", "Remove 2nd bone (1-bone aim IK)"),
+                        SvgIcon::Crosshair,
+                        12.0,
+                        theme::palette().accent_primary,
+                        lang.text("填入当前视口选中的骨骼", "Use Currently Selected Bone"),
                     )
                     .clicked()
-                {
-                    remove_second = true;
-                }
+                        && selected_bone < bone_names.len()
+                    {
+                        ik.bones[slot_i] = selected_bone;
+                        undo.observe_discrete(true);
+                        act.setup_changed = true;
+                    }
+                    if slot_i == 1
+                        && svg_icons::svg_icon_btn(
+                            ui,
+                            SvgIcon::Close,
+                            11.5,
+                            theme::AUTO_KEY_RED,
+                            lang.text("移除第 2 节骨骼（改为单骨瞄准 IK）", "Remove 2nd bone (1-bone aim IK)"),
+                        )
+                        .clicked()
+                    {
+                        remove_second = true;
+                    }
+                });
             });
         }
         if remove_second && ik.bones.len() > 1 {
@@ -146,48 +150,47 @@ pub(super) fn show_ik_constraint_card(
     // 目标骨骼编辑区
     if !bone_names.is_empty() {
         let cur = bone_names.get(ik.target_bone).map(String::as_str).unwrap_or("-");
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(lang.text("目标骨", "Target Bone"))
-                    .size(10.5)
-                    .color(theme::palette().text_muted),
-            );
-            egui::ComboBox::from_id_salt(("ik_tgt", idx))
-                .width(114.0)
-                .selected_text(cur)
-                .show_ui(ui, |ui| {
-                    for (bi, bn) in bone_names.iter().enumerate() {
-                        if ui.selectable_value(&mut ik.target_bone, bi, bn).changed() {
-                            undo.observe_discrete(true);
-                            act.setup_changed = true;
+        theme::form_row(ui, lang.text("目标骨", "Target Bone"), |ui, w| {
+            let combo_w = (w - 46.0).max(64.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                egui::ComboBox::from_id_salt(("ik_tgt", idx))
+                    .width(combo_w)
+                    .selected_text(cur)
+                    .show_ui(ui, |ui| {
+                        for (bi, bn) in bone_names.iter().enumerate() {
+                            if ui.selectable_value(&mut ik.target_bone, bi, bn).changed() {
+                                undo.observe_discrete(true);
+                                act.setup_changed = true;
+                            }
                         }
-                    }
-                });
-            if svg_icons::svg_icon_btn(
-                ui,
-                SvgIcon::Crosshair,
-                12.0,
-                theme::palette().accent_warm,
-                lang.text("将当前选中骨骼设为 IK 目标骨", "Set Selected Bone as Target"),
-            )
-            .clicked()
-                && selected_bone < bone_names.len()
-            {
-                ik.target_bone = selected_bone;
-                undo.observe_discrete(true);
-                act.setup_changed = true;
-            }
-            if svg_icons::svg_icon_btn(
-                ui,
-                SvgIcon::Solo,
-                12.0,
-                Color32::from_rgb(76, 224, 198),
-                lang.text("在视口选中此目标骨", "Select Target Bone"),
-            )
-            .clicked()
-            {
-                act.select_bone = Some(ik.target_bone);
-            }
+                    });
+                if svg_icons::svg_icon_btn(
+                    ui,
+                    SvgIcon::Crosshair,
+                    12.0,
+                    theme::palette().accent_warm,
+                    lang.text("将当前选中骨骼设为 IK 目标骨", "Set Selected Bone as Target"),
+                )
+                .clicked()
+                    && selected_bone < bone_names.len()
+                {
+                    ik.target_bone = selected_bone;
+                    undo.observe_discrete(true);
+                    act.setup_changed = true;
+                }
+                if svg_icons::svg_icon_btn(
+                    ui,
+                    SvgIcon::Solo,
+                    12.0,
+                    Color32::from_rgb(76, 224, 198),
+                    lang.text("在视口选中此目标骨", "Select Target Bone"),
+                )
+                .clicked()
+                {
+                    act.select_bone = Some(ik.target_bone);
+                }
+            });
         });
     }
 
@@ -214,7 +217,7 @@ pub(super) fn show_ik_constraint_card(
             } else if has_track {
                 lang.text("◇ 已挂载 IK 轨", "◇ Tracked")
             } else {
-                lang.text("未K帧（修改写入基准）", "Unkeyed")
+                lang.text("无关键帧（修改写入基准）", "Unkeyed")
             };
             ui.colored_label(badge_col, egui::RichText::new(badge_txt).size(10.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -231,18 +234,12 @@ pub(super) fn show_ik_constraint_card(
     }
 
     let mut ik_changed = false;
-    let mix_resp = ui
-        .add(egui::Slider::new(&mut eff_mix, 0.0..=1.0).text(lang.text("混合 (Mix)", "Mix")))
+    let mix_resp = theme::parameter_slider(ui, &mut eff_mix, 0.0..=1.0, lang.text("混合", "Mix"))
         .on_hover_text(lang.text(
             "IK 约束影响权重（0=完全沿用原始 FK 旋转，1=完全对准目标骨）",
             "IK blend factor (0 = FK only, 1 = full IK)",
         ));
-    let soft_resp = ui
-        .add(
-            egui::Slider::new(&mut eff_soft, 0.0..=200.0)
-                .suffix(" px")
-                .text(lang.text("软度 (Softness)", "Softness")),
-        )
+    let soft_resp = theme::parameter_slider(ui, &mut eff_soft, 0.0..=200.0, lang.text("软度", "Softness"))
         .on_hover_text(lang.text(
             "双骨接近伸直时的缓冲距离（像素），可消除膝盖/手肘伸直瞬间的突跳",
             "Softening distance before full extension to prevent knee/elbow pop",
@@ -253,49 +250,47 @@ pub(super) fn show_ik_constraint_card(
         ik_changed |= mix_resp.changed() || soft_resp.changed();
     }
 
-    // 正向/反向弯曲 SVG 胶囊切换按钮
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(lang.text("弯曲:", "Bend:"))
-                .size(11.0)
-                .color(theme::palette().text_muted),
-        );
-        if svg_icons::svg_chip_btn(
-            ui,
-            SvgIcon::BendPos,
-            Color32::from_rgb(76, 224, 198),
-            lang.text("正向", "Positive Bend"),
-            eff_bend,
-            Color32::from_rgb(38, 134, 122),
-            lang.text("正向弯曲 (+1)", "Bend Positive (+1)"),
-        )
-        .clicked()
-            && !eff_bend
-        {
-            eff_bend = true;
-            if !key_mode {
-                undo.observe_discrete(true);
+    // 正向/反向弯曲 SVG 胶囊切换按钮（统一左标签对齐）
+    theme::form_row(ui, lang.text("弯曲方向", "Bend"), |ui, _| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if svg_icons::svg_chip_btn(
+                ui,
+                SvgIcon::BendPos,
+                Color32::from_rgb(76, 224, 198),
+                lang.text("正向", "Pos"),
+                eff_bend,
+                Color32::from_rgb(38, 134, 122),
+                lang.text("正向弯曲 (+1)", "Bend Positive (+1)"),
+            )
+            .clicked()
+                && !eff_bend
+            {
+                eff_bend = true;
+                if !key_mode {
+                    undo.observe_discrete(true);
+                }
+                ik_changed = true;
             }
-            ik_changed = true;
-        }
-        if svg_icons::svg_chip_btn(
-            ui,
-            SvgIcon::BendNeg,
-            theme::palette().accent_warm,
-            lang.text("反向", "Neg"),
-            !eff_bend,
-            Color32::from_rgb(172, 92, 58),
-            lang.text("反向弯曲 (-1)", "Bend Negative (-1)"),
-        )
-        .clicked()
-            && eff_bend
-        {
-            eff_bend = false;
-            if !key_mode {
-                undo.observe_discrete(true);
+            if svg_icons::svg_chip_btn(
+                ui,
+                SvgIcon::BendNeg,
+                theme::palette().accent_warm,
+                lang.text("反向", "Neg"),
+                !eff_bend,
+                Color32::from_rgb(172, 92, 58),
+                lang.text("反向弯曲 (-1)", "Bend Negative (-1)"),
+            )
+            .clicked()
+                && eff_bend
+            {
+                eff_bend = false;
+                if !key_mode {
+                    undo.observe_discrete(true);
+                }
+                ik_changed = true;
             }
-            ik_changed = true;
-        }
+        });
     });
 
     ui.horizontal_wrapped(|ui| {

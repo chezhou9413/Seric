@@ -61,12 +61,20 @@ namespace Seric.Unity
         public SericTrackState GetTrack(uint track = 0) =>
             Command(new JObject { ["op"]="getTrack", ["track"]=track }).ToObject<SericTrackState>();
 
-        //只修改传入的参数，时间以秒计。
+        //只修改传入的参数，时间以秒计，speed 支持负数倒放。
         public void SetTrackOptions(uint track, float? speed = null, float? alpha = null, float? time = null,
-            float? start = null, float? end = null, bool? looping = null)
+            float? start = null, float? end = null, bool? looping = null, bool? holdPrevious = null,
+            float? eventThreshold = null, float? attachmentThreshold = null, float? drawOrderThreshold = null,
+            bool? shortestRotation = null)
         {
-            var options = new JObject { ["speed"]=speed, ["alpha"]=alpha, ["time"]=time,
-                ["start"]=start, ["end"]=end, ["looping"]=looping };
+            var options = new JObject
+            {
+                ["speed"] = speed, ["alpha"] = alpha, ["time"] = time,
+                ["start"] = start, ["end"] = end, ["looping"] = looping,
+                ["holdPrevious"] = holdPrevious, ["eventThreshold"] = eventThreshold,
+                ["attachmentThreshold"] = attachmentThreshold, ["drawOrderThreshold"] = drawOrderThreshold,
+                ["shortestRotation"] = shortestRotation,
+            };
             ApplyCommand(new JObject { ["op"]="setTrackOptions", ["track"]=track, ["options"]=options });
         }
 
@@ -110,6 +118,91 @@ namespace Seric.Unity
         public void SetSlotTint(string slot, Color? color) =>
             ApplyCommand(new JObject { ["op"]="slotTint", ["slot"]=slot,
                 ["color"]=color is Color c ? new JArray(c.r,c.g,c.b,c.a) : null });
+
+        //设置实例整体缩放，传 null 恢复 [1, 1]。
+        public void SetRigScale(Vector2? scale) =>
+            ApplyCommand(new JObject { ["op"]="rigScale", ["scale"]=Pair(scale) });
+
+        //按名称微调单根骨骼的位移偏移、旋转偏移、局部缩放、有效骨长和动画位移幅度；全为空时清除。
+        public void SetBoneProportion(string bone, Vector2? offset = null, float? rotation = null,
+            Vector2? scale = null, float? lengthScale = null, Vector2? motionScale = null) =>
+            ApplyCommand(new JObject
+            {
+                ["op"] = "boneProportion",
+                ["bone"] = bone,
+                ["offset"] = Pair(offset),
+                ["rotation"] = rotation,
+                ["scale"] = Pair(scale),
+                ["lengthScale"] = lengthScale,
+                ["motionScale"] = Pair(motionScale),
+            });
+
+        //按名称设置单个插槽的局部附件偏移、旋转和缩放（不影响骨骼层级）；全为空时清除。
+        public void SetSlotTransform(string slot, Vector2? offset = null, float? rotation = null, Vector2? scale = null) =>
+            ApplyCommand(new JObject
+            {
+                ["op"] = "slotTransform",
+                ["slot"] = slot,
+                ["offset"] = Pair(offset),
+                ["rotation"] = rotation,
+                ["scale"] = Pair(scale),
+            });
+
+        //批量应用整体缩放、骨骼比例和插槽局部变换（可传 JSON 对象）。
+        public void SetProportions(JObject proportions)
+        {
+            var req = proportions != null ? (JObject)proportions.DeepClone() : new JObject();
+            req["op"] = "setProportions";
+            ApplyCommand(req);
+        }
+
+        //清除实例上全部比例微调与插槽局部变换。
+        public void ClearProportions() => ApplyCommand(new JObject { ["op"]="clearProportions" });
+
+        //在运行时将外部 SRB 源骨架中的动画重定向合并到当前实例使用的骨架副本中。
+        public unsafe void RetargetAnimationsFrom(SericSkeletonAsset source, string optionsJson = null)
+        {
+            if (source == null || source.Bytes == null || source.Bytes.Length == 0)
+                throw new ArgumentNullException(nameof(source));
+            if (_skeleton == IntPtr.Zero)
+                throw new InvalidOperationException("当前渲染器尚未加载目标骨架");
+            IntPtr src = IntPtr.Zero;
+            IntPtr merged = IntPtr.Zero;
+            try
+            {
+                fixed (byte* ptr = source.Bytes)
+                    src = SericNative.seric_skeleton_load_srb(ptr, (UIntPtr)source.Bytes.Length);
+                if (src == IntPtr.Zero)
+                    throw new InvalidOperationException(Marshal.PtrToStringUTF8(SericNative.seric_last_error()));
+                merged = SericNative.seric_skeleton_retarget_animations(src, _skeleton, optionsJson);
+                if (merged == IntPtr.Zero)
+                    throw new InvalidOperationException(Marshal.PtrToStringUTF8(SericNative.seric_last_error()));
+                IntPtr nextInst = SericNative.seric_instance_create(merged);
+                if (nextInst == IntPtr.Zero)
+                    throw new InvalidOperationException(Marshal.PtrToStringUTF8(SericNative.seric_last_error()));
+                if (_instance != IntPtr.Zero) SericNative.seric_instance_free(_instance);
+                SericNative.seric_skeleton_free(_skeleton);
+                _skeleton = merged;
+                _instance = nextInst;
+                merged = IntPtr.Zero;
+                ulong metaBytes = SericNative.seric_skeleton_meta_json(_skeleton, null, UIntPtr.Zero).ToUInt64();
+                if (metaBytes > 0)
+                {
+                    var buf = new byte[checked((int)metaBytes + 1)];
+                    fixed (byte* mp = buf)
+                        SericNative.seric_skeleton_meta_json(_skeleton, mp, (UIntPtr)buf.Length);
+                    _runtimeInfo = JsonConvert.DeserializeObject<SericSkeletonInfo>(
+                        System.Text.Encoding.UTF8.GetString(buf, 0, checked((int)metaBytes)));
+                }
+                ApplyConfiguredSlotMaterials();
+                EvaluateAt(0f);
+            }
+            finally
+            {
+                if (merged != IntPtr.Zero) SericNative.seric_skeleton_free(merged);
+                if (src != IntPtr.Zero) SericNative.seric_skeleton_free(src);
+            }
+        }
 
         //保持缩放和角度的双通道顺序。
         private static JArray Pair(Vector2? value) => value is Vector2 v ? new JArray(v.x,v.y) : null;

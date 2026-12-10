@@ -277,115 +277,148 @@ fn show_packer_view(app: &mut SericApp, ui: &mut egui::Ui) {
                         });
 
                         ui.add_space(3.0);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lang.text("图集名", "Atlas Name")).size(11.0).color(theme::palette().text_muted));
-                            ui.add(egui::TextEdit::singleline(&mut app.panels.texture_tool.pack_atlas_name).desired_width(130.0));
-                            ui.label(egui::RichText::new(".atlas").size(11.0).color(theme::palette().text_muted));
+                        theme::form_row_with_label_w(ui, lang.text("图集名", "Atlas Name"), 68.0, |ui, w| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.add_sized(
+                                    [(w - 42.0).max(80.0), theme::form_row_height()],
+                                    egui::TextEdit::singleline(&mut app.panels.texture_tool.pack_atlas_name),
+                                );
+                                ui.label(egui::RichText::new(".atlas").size(11.0).color(theme::palette().text_muted));
+                            });
                         });
                     });
 
                     // 图集清单格式参数
                     theme::sub_panel(ui, lang.text("图集打包参数", "Packer Settings"), true, |ui| {
                         let s = &mut app.panels.texture_tool.pack_settings;
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lang.text("最大宽×高", "Max Size")).size(11.0).color(theme::palette().text_muted));
-                            for sz in [512u32, 1024, 2048, 4096] {
-                                let act = s.max_width == sz && s.max_height == sz;
-                                if ui.selectable_label(act, format!("{sz}")).clicked() {
-                                    s.max_width = sz;
-                                    s.max_height = sz;
+                        theme::form_row_with_label_w(ui, lang.text("最大宽×高", "Max Size"), 68.0, |ui, _| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for sz in [512u32, 1024, 2048, 4096] {
+                                    let act = s.max_width == sz && s.max_height == sz;
+                                    if ui.selectable_label(act, format!("{sz}")).clicked() {
+                                        s.max_width = sz;
+                                        s.max_height = sz;
+                                    }
                                 }
-                            }
+                            });
                         });
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lang.text("间距 Pad", "Padding")).size(11.0).color(theme::palette().text_muted));
-                            ui.add(egui::DragValue::new(&mut s.padding_x).range(0..=32).prefix("X "));
-                            ui.add(egui::DragValue::new(&mut s.padding_y).range(0..=32).prefix("Y "));
+                        theme::form_row_with_label_w(ui, lang.text("间距 Pad", "Padding"), 68.0, |ui, w| {
+                            let half = ((w - 6.0) * 0.5).max(52.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.add_sized([half, 20.0], egui::DragValue::new(&mut s.padding_x).range(0..=32).prefix("X "));
+                                ui.add_sized([half, 20.0], egui::DragValue::new(&mut s.padding_y).range(0..=32).prefix("Y "));
+                            });
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut s.pot, lang.text("2 的幂次 (POT)", "Power of Two"));
-                            ui.checkbox(&mut s.square, lang.text("正方形", "Square"));
+                        ui.add_space(2.0);
+                        theme::equal_columns_row(ui, 2, 8.0, |ui, ci, _| match ci {
+                            0 => { ui.checkbox(&mut s.pot, lang.text("2 的幂次 (POT)", "Power of Two")); }
+                            _ => { ui.checkbox(&mut s.square, lang.text("正方形", "Square")); }
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut s.allow_rotation, lang.text("90° 旋转装箱", "Rotate 90°"));
-                            ui.checkbox(&mut s.bleed_edge, lang.text("1px 边缘扩边", "Edge Bleed"));
+                        theme::equal_columns_row(ui, 2, 8.0, |ui, ci, _| match ci {
+                            0 => { ui.checkbox(&mut s.allow_rotation, lang.text("90° 旋转装箱", "Rotate 90°")); }
+                            _ => { ui.checkbox(&mut s.bleed_edge, lang.text("1px 边缘扩边", "Edge Bleed")); }
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut s.strip_whitespace_x, lang.text("裁剪透明 X", "Strip X"));
-                            ui.checkbox(&mut s.strip_whitespace_y, lang.text("裁剪透明 Y", "Strip Y"));
+                        theme::equal_columns_row(ui, 2, 8.0, |ui, ci, _| match ci {
+                            0 => { ui.checkbox(&mut s.strip_whitespace_x, lang.text("裁剪透明 X", "Strip X")); }
+                            _ => { ui.checkbox(&mut s.strip_whitespace_y, lang.text("裁剪透明 Y", "Strip Y")); }
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut s.premultiply_alpha, lang.text("预乘 Alpha (PMA)", "Premultiply Alpha"));
-                            ui.checkbox(&mut s.recursive, lang.text("扫描子目录", "Subfolders"));
+                        theme::equal_columns_row(ui, 2, 8.0, |ui, ci, _| match ci {
+                            0 => { ui.checkbox(&mut s.premultiply_alpha, lang.text("预乘 Alpha (PMA)", "Premultiply Alpha")); }
+                            _ => { ui.checkbox(&mut s.recursive, lang.text("扫描子目录", "Subfolders")); }
                         });
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lang.text("格式", "Format")).size(11.0).color(theme::palette().text_muted));
-                            ui.selectable_value(&mut s.spine_v4_format, true, "Atlas 4.1");
-                            ui.selectable_value(&mut s.spine_v4_format, false, "Atlas 3.8");
-                            ui.separator();
-                            ui.selectable_value(&mut s.filter_linear, true, "Linear");
-                            ui.selectable_value(&mut s.filter_linear, false, "Nearest");
+                        ui.add_space(2.0);
+                        theme::form_row_with_label_w(ui, lang.text("格式", "Format"), 68.0, |ui, _| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.selectable_value(&mut s.spine_v4_format, true, "Atlas 4.1");
+                                ui.selectable_value(&mut s.spine_v4_format, false, "Atlas 3.8");
+                                ui.separator();
+                                ui.selectable_value(&mut s.filter_linear, true, "Linear");
+                                ui.selectable_value(&mut s.filter_linear, false, "Nearest");
+                            });
                         });
                     });
 
                     // 执行按钮组
-                    ui.horizontal_wrapped(|ui| {
-                        let can_pack = !app.panels.texture_tool.pack_input_dir.trim().is_empty()
-                            && !app.panels.texture_tool.pack_output_dir.trim().is_empty();
-                        if ui
-                            .add_enabled(
-                                can_pack,
-                                egui::Button::new(
-                                    egui::RichText::new(lang.text("开始打包目录", "Pack Folder"))
-                                        .color(Color32::WHITE),
+                    let can_pack = !app.panels.texture_tool.pack_input_dir.trim().is_empty()
+                        && !app.panels.texture_tool.pack_output_dir.trim().is_empty();
+                    let has_proj_tex = !app.document.skeleton.textures.is_empty();
+                    let mut run_pack_dir = false;
+                    let mut run_pack_proj = false;
+                    let btn_h = (24.0 * theme::palette().button_scale).clamp(22.0, 28.0);
+                    theme::equal_columns_row(ui, 2, 8.0, |ui, ci, w| match ci {
+                        0 => {
+                            if ui
+                                .add_enabled(
+                                    can_pack,
+                                    egui::Button::new(
+                                        egui::RichText::new(lang.text("开始打包目录", "Pack Folder"))
+                                            .size(11.5)
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(36, 134, 120))
+                                    .min_size(Vec2::new(w, btn_h))
+                                    .corner_radius(CornerRadius::same(4)),
                                 )
-                                .fill(Color32::from_rgb(36, 134, 120)),
-                            )
-                            .clicked()
+                                .clicked()
+                            {
+                                run_pack_dir = true;
+                            }
+                        }
+                        _ => {
+                            if ui
+                                .add_enabled(
+                                    has_proj_tex,
+                                    egui::Button::new(
+                                        egui::RichText::new(lang.text("打包当前工程贴图", "Pack Current Project")).size(11.5),
+                                    )
+                                    .min_size(Vec2::new(w, btn_h))
+                                    .corner_radius(CornerRadius::same(4)),
+                                )
+                                .on_hover_text(lang.text(
+                                    "直接收集当前打开骨架的全部外部贴图按以上参数打包",
+                                    "Pack all external textures referenced by current skeleton",
+                                ))
+                                .clicked()
+                            {
+                                run_pack_proj = true;
+                            }
+                        }
+                    });
+                    if run_pack_dir {
+                        let in_d = PathBuf::from(app.panels.texture_tool.pack_input_dir.trim());
+                        let out_d = PathBuf::from(app.panels.texture_tool.pack_output_dir.trim());
+                        let name = app.panels.texture_tool.pack_atlas_name.clone();
+                        let cfg = app.panels.texture_tool.pack_settings.clone();
+                        let res = pack_folder_to_atlas(&in_d, &out_d, &name, &cfg);
+                        app.panels.texture_tool.pack_preview_page = 0;
+                        app.panels.texture_tool.preview = AtlasPreview::default();
+                        app.panels.texture_tool.pack_result = Some(res);
+                    } else if run_pack_proj {
+                        if app.panels.texture_tool.pack_output_dir.trim().is_empty()
+                            && let Some(dir) = rfd::FileDialog::new().pick_folder()
                         {
-                            let in_d = PathBuf::from(app.panels.texture_tool.pack_input_dir.trim());
+                            app.panels.texture_tool.pack_output_dir = dir.to_string_lossy().into_owned();
+                        }
+                        if !app.panels.texture_tool.pack_output_dir.trim().is_empty() {
+                            let items: Vec<(String, PathBuf)> = app
+                                .document.skeleton
+                                .textures
+                                .iter()
+                                .map(|t| (t.name.clone(), PathBuf::from(&t.path)))
+                                .collect();
                             let out_d = PathBuf::from(app.panels.texture_tool.pack_output_dir.trim());
                             let name = app.panels.texture_tool.pack_atlas_name.clone();
                             let cfg = app.panels.texture_tool.pack_settings.clone();
-                            let res = pack_folder_to_atlas(&in_d, &out_d, &name, &cfg);
+                            let res = pack_image_list_to_atlas(&items, &out_d, &name, &cfg);
                             app.panels.texture_tool.pack_preview_page = 0;
                             app.panels.texture_tool.preview = AtlasPreview::default();
                             app.panels.texture_tool.pack_result = Some(res);
                         }
-
-                        if ui
-                            .add_enabled(
-                                !app.document.skeleton.textures.is_empty(),
-                                egui::Button::new(lang.text("打包当前工程贴图", "Pack Current Project")),
-                            )
-                            .on_hover_text(lang.text(
-                                "直接收集当前打开骨架的全部外部贴图按以上参数打包",
-                                "Pack all external textures referenced by current skeleton",
-                            ))
-                            .clicked()
-                        {
-                            if app.panels.texture_tool.pack_output_dir.trim().is_empty()
-                                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                            {
-                                app.panels.texture_tool.pack_output_dir = dir.to_string_lossy().into_owned();
-                            }
-                            if !app.panels.texture_tool.pack_output_dir.trim().is_empty() {
-                                let items: Vec<(String, PathBuf)> = app
-                                    .document.skeleton
-                                    .textures
-                                    .iter()
-                                    .map(|t| (t.name.clone(), PathBuf::from(&t.path)))
-                                    .collect();
-                                let out_d = PathBuf::from(app.panels.texture_tool.pack_output_dir.trim());
-                                let name = app.panels.texture_tool.pack_atlas_name.clone();
-                                let cfg = app.panels.texture_tool.pack_settings.clone();
-                                let res = pack_image_list_to_atlas(&items, &out_d, &name, &cfg);
-                                app.panels.texture_tool.pack_preview_page = 0;
-                                app.panels.texture_tool.preview = AtlasPreview::default();
-                                app.panels.texture_tool.pack_result = Some(res);
-                            }
-                        }
-                    });
+                    }
 
                     // 结果反馈与打开目录
                     if let Some(res) = &app.panels.texture_tool.pack_result {

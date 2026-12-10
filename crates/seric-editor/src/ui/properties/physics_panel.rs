@@ -17,6 +17,7 @@ pub(super) struct PhysicsCardAction {
     pub delete_key: bool,
     pub reset_sim: bool,
     pub sync_dynamics_to_all: bool,
+    pub goal_rect: Option<egui::Rect>,
 }
 
 // 渲染全局物理实时预览、360° 测试风场与烘焙关键帧控制卡片
@@ -48,29 +49,36 @@ pub(super) fn show_physics_sim_panel(app: &mut SericApp, ui: &mut egui::Ui, alwa
                 );
                 return;
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .checkbox(
-                        &mut app.document.instance.physics_enabled,
-                        lang.text("启用物理", "Enable"),
-                    )
-                    .changed()
-                {
-                    app.refresh_pose();
+            let mut do_refresh = false;
+            let mut do_reset_phy = false;
+            theme::equal_columns_row(ui, 2, 6.0, |ui, ci, _| match ci {
+                0 => {
+                    if ui
+                        .checkbox(&mut app.document.instance.physics_enabled, lang.text("启用物理", "Enable"))
+                        .changed()
+                    {
+                        do_refresh = true;
+                    }
                 }
-                ui.checkbox(
-                    &mut app.physics.live_physics_preview,
-                    lang.text("暂停时模拟", "Live Preview"),
-                )
-                .on_hover_text(lang.text(
-                    "暂停动画时继续实时解算物理，拖动骨骼或旋转风向罗盘即可即时看到飘动",
-                    "Keep simulating physics while paused so dragging bones or wind reacts live",
-                ));
-                if ui.small_button(lang.text("重置物理", "Reset Physics")).clicked() {
-                    app.document.instance.reset_physics();
-                    app.refresh_pose();
+                _ => {
+                    ui.checkbox(&mut app.physics.live_physics_preview, lang.text("暂停时模拟", "Live Preview"))
+                        .on_hover_text(lang.text(
+                            "暂停动画时继续实时解算物理，拖动骨骼或旋转风向罗盘即可即时看到飘动",
+                            "Keep simulating physics while paused so dragging bones or wind reacts live",
+                        ));
                 }
             });
+            ui.add_space(3.0);
+            let rw = ui.available_width();
+            if theme::tidy_button(ui, lang.text("重置物理模拟状态", "Reset Physics State"), rw).clicked() {
+                do_reset_phy = true;
+            }
+            if do_reset_phy {
+                app.document.instance.reset_physics();
+                app.refresh_pose();
+            } else if do_refresh {
+                app.refresh_pose();
+            }
 
             ui.add_space(2.0);
             theme::parameter_slider(ui, &mut app.document.instance.physics_wind_offset, -5.0..=5.0, lang.text("测试风力", "Test Wind"));
@@ -100,24 +108,18 @@ pub(super) fn show_physics_sim_panel(app: &mut SericApp, ui: &mut egui::Ui, alwa
             .id_salt("phy_bake_section")
             .default_open(false)
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("FPS").size(11.0).color(theme::palette().text_muted));
-                    ui.add(
-                        egui::DragValue::new(&mut app.physics.physics_bake_fps)
-                            .range(12..=60)
-                            .speed(1),
-                    );
-                    ui.label(
-                        egui::RichText::new(lang.text("预热圈", "Warmup"))
-                            .size(11.0)
-                            .color(theme::palette().text_muted),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut app.physics.physics_bake_warmup)
-                            .range(0..=4)
-                            .speed(1),
-                    );
-                });
+                let row_h = theme::form_row_height();
+                theme::form_pair_row(
+                    ui,
+                    "FPS",
+                    |ui, w| {
+                        ui.add_sized([w, row_h], egui::DragValue::new(&mut app.physics.physics_bake_fps).range(12..=60).speed(1));
+                    },
+                    lang.text("预热圈", "Warmup"),
+                    |ui, w| {
+                        ui.add_sized([w, row_h], egui::DragValue::new(&mut app.physics.physics_bake_warmup).range(0..=4).speed(1));
+                    },
+                );
                 ui.checkbox(
                     &mut app.physics.physics_bake_disable_after,
                     lang.text("烘焙后关闭原物理（避免双重叠加）", "Disable physics after bake"),
@@ -150,6 +152,7 @@ pub(super) fn show_physics_constraint_card(
     has_track: bool,
     has_key_now: bool,
     effective: PhysicsOverride,
+    goal_field: Option<&str>,
     undo: &mut UndoCapture,
 ) -> PhysicsCardAction {
     let mut act = PhysicsCardAction::default();
@@ -253,7 +256,7 @@ pub(super) fn show_physics_constraint_card(
             } else if has_track {
                 lang.text("◇ 已挂载物理轨", "◇ Tracked")
             } else {
-                lang.text("未K帧（修改写入基准）", "Unkeyed")
+                lang.text("无关键帧（修改写入基准）", "Unkeyed")
             };
             ui.colored_label(badge_col, egui::RichText::new(badge_txt).size(10.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -292,6 +295,16 @@ pub(super) fn show_physics_constraint_card(
     );
     let r_grv = theme::parameter_slider(ui, &mut cur.gravity, -3.0..=4.0, lang.text("重力", "Gravity"))
         .on_hover_text(lang.text("沿重力方向施加的重力大小（0=失重，负值上浮）", "Gravity force magnitude"));
+    act.goal_rect = match goal_field {
+        Some("mix") => Some(&r_mix),
+        Some("inertia") => Some(&r_inr),
+        Some("strength") => Some(&r_str),
+        Some("damping") => Some(&r_dmp),
+        Some("mass") => Some(&r_mas),
+        Some("wind") => Some(&r_wnd),
+        Some("gravity") => Some(&r_grv),
+        _ => None,
+    }.map(|r| r.rect.intersect(ui.clip_rect()));
     for resp in [&r_mix, &r_inr, &r_str, &r_dmp, &r_mas, &r_wnd, &r_grv] {
         if !key_mode {
             dyn_changed |= undo.observe_drag(resp);

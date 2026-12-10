@@ -35,18 +35,18 @@ def copy(src, dst):
 
 
 @lru_cache(maxsize=1)
-def tracked_sources():
-    """从检出目录打包时使用版本清单，源码压缩包使用同一套发行文件规则。"""
+def workspace_sources():
+    """本地打包收录 Git 管理和可提交的发行源码，继续排除忽略的本机文件。"""
     if not (ROOT / ".git").exists():
         return None
     listing = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "runtimes", "locales", "tutorials", "plugins"], cwd=ROOT)
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "runtimes", "locales", "plugins"], cwd=ROOT)
     return {os.fsdecode(name) for name in listing.split(b"\0") if name}
 
 
 def copy_sources(src, dst, patterns):
     """只选取发行入口需要的文件，原生插件及其元数据由目标平台单独装配。"""
-    tracked = tracked_sources()
+    sources = workspace_sources()
     for pattern in patterns:
         if not any(char in pattern for char in "*?["):
             copy(src / pattern, dst / pattern)
@@ -55,7 +55,7 @@ def copy_sources(src, dst, patterns):
             rel = path.relative_to(src)
             if "Plugins" in rel.parts or any(part.startswith(".") for part in rel.parts):
                 continue
-            if tracked is not None and path.relative_to(ROOT).as_posix() not in tracked:
+            if sources is not None and path.relative_to(ROOT).as_posix() not in sources:
                 continue
             if path.is_file():
                 copy(path, dst / rel)

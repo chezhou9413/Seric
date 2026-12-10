@@ -71,6 +71,22 @@ enum DopeRow {
         slot_idx: usize,
         label: String,
     },
+    ParticleRate {
+        slot_idx: usize,
+        label: String,
+    },
+    ParticleBurst {
+        slot_idx: usize,
+        label: String,
+    },
+    TrailActive {
+        slot_idx: usize,
+        label: String,
+    },
+    BlendPadXY {
+        pad_idx: usize,
+        label: String,
+    },
     DrawOrder,
     AudioTrack {
         track_idx: usize,
@@ -121,7 +137,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         .map(|a| format!("{} ({:.2}s)", a.name, a.duration))
                         .unwrap_or_else(|| lang.text("无动画", "No Animation").to_string());
 
-                    egui::ComboBox::from_id_salt("timeline_anim_selector")
+                    let clip_selector = egui::ComboBox::from_id_salt("timeline_anim_selector")
                         .width(118.0)
                         .selected_text(selected_text)
                         .show_ui(ui, |ui| {
@@ -133,6 +149,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                                 }
                             }
                         });
+                    app.record_tutorial_target("timeline_clip", clip_selector.response.rect);
 
                     if svg_icons::svg_icon_btn(
                         ui,
@@ -254,7 +271,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     ),
                     ShortcutAction::ToggleAutoKey,
                 );
-                if svg_icons::svg_toggle_btn(
+                let auto_key_button = svg_icons::svg_toggle_btn(
                     ui,
                     SvgIcon::Record,
                     Vec2::new(24.0, 22.0),
@@ -263,14 +280,14 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     theme::AUTO_KEY_RED,
                     theme::palette().text_muted,
                     &auto_tip,
-                )
-                .clicked()
-                {
+                );
+                app.record_tutorial_target("timeline_auto_key", auto_key_button.rect.intersect(ui.clip_rect()));
+                if auto_key_button.clicked() {
                     app.document.auto_key = !app.document.auto_key;
                     app.status_message = if app.document.auto_key {
                         lang.text("自动关键帧已开启（按通道写入）", "Auto-Key ON (Per-Channel)").to_string()
                     } else {
-                        lang.text("自动关键帧已关闭（改动将标记为待 K 脏帧）", "Auto-Key OFF (Changes marked dirty)").to_string()
+                        lang.text("自动关键帧已关闭（改动将暂存等待写入）", "Auto-Key OFF (Changes marked dirty)").to_string()
                     };
                 }
                 if svg_icons::svg_toggle_btn(
@@ -282,7 +299,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     theme::palette().accent_primary,
                     theme::palette().text_muted,
                     lang.text(
-                        "IK+链：关闭时自动K帧仅写目标骨位移（推荐）；开启时同步写入 IK 链骨旋转",
+                        "IK+链：关闭时自动插帧仅写目标骨位移（推荐）；开启时同步写入 IK 链骨旋转",
                         "IK+Chain: OFF keys IK target only; ON also bakes solved IK chain rotations",
                     ),
                 )
@@ -321,7 +338,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         true,
                         theme::AUTO_KEY_RED,
                         lang.text(
-                            "提交全部未 K 帧手动改动到当前时间",
+                            "提交全部未写入的手动改动到当前时间",
                             "Commit all unsaved manual bone edits at current time",
                         ),
                     )
@@ -459,7 +476,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for ti in 0..app.document.skeleton.audio_tracks.len() {
                         let name = app.document.skeleton.audio_tracks[ti].name.clone();
-                        ui.label(egui::RichText::new(format!("♪ {name}")).size(10.5).color(Color32::from_rgb(122, 214, 178)));
+                        ui.label(egui::RichText::new(format!("♪ {name}")).size(10.5).color(theme::ink_color(Color32::from_rgb(122, 214, 178))));
                         ui.label(egui::RichText::new("BPM").size(10.0).color(pal.text_muted));
                         let mut bpm = app.document.skeleton.audio_tracks[ti].bpm;
                         let r_bpm = ui.add(
@@ -496,7 +513,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                             .small_button(
                                 egui::RichText::new(lang.text("自动口型", "Lip Sync"))
                                     .size(10.0)
-                                    .color(Color32::from_rgb(106, 224, 248)),
+                                    .color(theme::ink_color(Color32::from_rgb(106, 224, 248))),
                             )
                             .on_hover_text(lang.text(
                                 "根据当前音轨自动生成嘴部插槽附件帧或下巴/滑块控制骨口型帧",
@@ -551,16 +568,20 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         Pos2::new(track_right, ruler_bar_rect.bottom()),
     );
 
-    let (active_bpm, beat_start) = app
-        .document
-        .skeleton
-        .audio_tracks
-        .iter()
-        .find(|t| !t.muted)
-        .or_else(|| app.document.skeleton.audio_tracks.first())
-        .map(|t| (t.bpm, t.start_time))
-        .unwrap_or((120.0, 0.0));
-    let fps = app.config.default_fps.max(1);
+    use seric_plugin_api::TutorialGoal;
+    if let Some(TutorialGoal::EffectKey { time, .. } | TutorialGoal::PathPositionKey { time, .. }
+        | TutorialGoal::BonePositionKeys { time: Some(time), .. }) =
+        app.tutorial.current_step().map(|step| &step.goal)
+    {
+        let x = app.document.dopesheet.time_to_x(*time, track_left, track_w);
+        let mark = Rect::from_x_y_ranges((x - 12.0)..=(x + 12.0), ruler_rect.y_range());
+        let mark = mark.intersect(ruler_rect);
+        if ruler_rect.x_range().contains(x) {
+            app.record_tutorial_target("lesson_key_time", mark);
+        } else {
+            app.record_tutorial_target("lesson_ruler_offscreen", ruler_rect);
+        }
+    }
 
     // 标尺区支持 Alt+滚轮 / Ctrl+滚轮 横向缩放、Shift+滚轮平移，否则滚轮单帧步进
     handle_timeline_wheel(app, ui, &ruler_resp, track_left, track_w, duration, true);
@@ -627,7 +648,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
         && pos.x >= track_left
     {
         let raw_t = app.document.dopesheet.x_to_time(pos.x, track_left, track_w, duration);
-        let snapped = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+        let snapped = app.snap_timeline_time(raw_t);
         app.seek_to_time(snapped);
     }
 
@@ -836,7 +857,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                             .document
                             .dopesheet
                             .x_to_time(pos.x, body_track_left, body_track_w, duration);
-                        let snapped = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                        let snapped = app.snap_timeline_time(raw_t);
                         app.seek_to_time(snapped);
                     }
                 } else {
@@ -879,9 +900,15 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                             DopeRow::SlotColor { slot_idx, .. }
                             | DopeRow::SlotVisible { slot_idx, .. }
                             | DopeRow::SlotAttachment { slot_idx, .. }
-                            | DopeRow::DeformTrack { slot_idx, .. } => {
+                            | DopeRow::DeformTrack { slot_idx, .. }
+                            | DopeRow::ParticleRate { slot_idx, .. }
+                            | DopeRow::ParticleBurst { slot_idx, .. }
+                            | DopeRow::TrailActive { slot_idx, .. } => {
                                 clicked_slot = Some(*slot_idx);
                                 open_target_tab = Some(PropertyTab::Slot);
+                            }
+                            DopeRow::BlendPadXY { .. } => {
+                                open_target_tab = Some(PropertyTab::Rig);
                             }
                             DopeRow::AudioTrack { track_idx, .. } => {
                                 pending_toggle_mute_audio = Some(*track_idx);
@@ -1015,7 +1042,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         .document
                         .dopesheet
                         .x_to_time(pos.x, track_left, track_w, duration);
-                    let snapped = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                    let snapped = app.snap_timeline_time(raw_t);
                     app.seek_to_time(snapped);
                 }
                 DopeDragMode::PanView {
@@ -1045,7 +1072,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         body_track_w_saved,
                         duration,
                     );
-                    let target_t = snap_timeline_time(app, raw_t + *grab_offset, active_bpm, beat_start, fps, duration);
+                    let target_t = app.snap_timeline_time(raw_t + *grab_offset);
                     let dt = (target_t - *anchor_time).clamp(delta_bounds.0, delta_bounds.1);
                     if dt != *last_delta && let Some(anim) = app.document.skeleton.animations.get_mut(*anim_idx) {
                         let new_sel = apply_batch_retime(orig_anim, anim, orig_keys, |t| {
@@ -1069,7 +1096,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                         .document
                         .dopesheet
                         .x_to_time(pos.x, track_left, track_w, duration);
-                    let new_edge = snap_timeline_time(app, raw_t, active_bpm, beat_start, fps, duration);
+                    let new_edge = app.snap_timeline_time(raw_t);
                     let old_span = *orig_edge_t - *pivot_t;
                     if old_span.abs() > 1e-3
                         && let Some(anim) = app.document.skeleton.animations.get_mut(*anim_idx)
@@ -1260,7 +1287,7 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                     ui.label(
                         egui::RichText::new(format!("[{a:.2}..{b:.2}]"))
                             .size(10.2)
-                            .color(Color32::from_rgb(96, 224, 178)),
+                            .color(theme::ink_color(Color32::from_rgb(96, 224, 178))),
                     );
                     if ui
                         .small_button("×")
@@ -1278,7 +1305,7 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                         egui::RichText::new(format!("{}{sel_cnt}", lang.text("已选 ", "Sel ")))
                             .size(10.5)
                             .strong()
-                            .color(Color32::from_rgb(108, 198, 255)),
+                            .color(theme::ink_color(Color32::from_rgb(108, 198, 255))),
                     );
                 }
                 if ui
@@ -1387,6 +1414,33 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                         app.load_builtin_demo_audio();
                         ui.close_menu();
                     }
+                    ui.separator();
+                    ui.menu_button(lang.text("偏置补间 (Favor / Breakdown)", "Favor / Breakdown"), |ui| {
+                        crate::ui::timeline_polish::show_favor_breakdown_menu(app, ui);
+                    });
+                    if ui
+                        .button(lang.text("清理冗余关键帧 (Key Clean Up)", "Clean Up Redundant Keys"))
+                        .on_hover_text(lang.text("删除与线性插值重合的无用关键帧以瘦身动画体积", "Remove redundant keys that match linear interpolation"))
+                        .clicked()
+                    {
+                        crate::ui::timeline_polish::clean_up_current_animation_keys(app);
+                        ui.close_menu();
+                    }
+                    ui.menu_button(lang.text("拆分 / 合并 X/Y 轴轨道", "Separate / Combine X/Y Axes"), |ui| {
+                        use crate::ui::timeline_polish::AxisPairKind;
+                        for (kind, lbl) in [
+                            (AxisPairKind::Translate, lang.text("位移 Translate X/Y", "Translate X/Y")),
+                            (AxisPairKind::Scale, lang.text("缩放 Scale X/Y", "Scale X/Y")),
+                            (AxisPairKind::Shear, lang.text("斜切 Shear X/Y", "Shear X/Y")),
+                        ] {
+                            let sep = crate::ui::timeline_polish::is_bone_axis_separated(app, app.selection.selected_bone, kind);
+                            let tag = if sep { lang.text("已分离 · 点击合并", "Split · Combine") } else { lang.text("已耦合 · 点击拆分", "Coupled · Split") };
+                            if ui.button(format!("{lbl}  [{tag}]")).clicked() {
+                                crate::ui::timeline_polish::toggle_separate_xy_for_selected(app, kind);
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.separator();
                     ui.menu_button(lang.text("循环偏移 (Offset)", "Cycle Offset"), |ui| {
                         ui.label(
@@ -1571,21 +1625,6 @@ fn show_zoom_pan_strip(app: &mut SericApp, ui: &mut egui::Ui, total_w: f32, dura
         Color32::from_rgb(76, 134, 198)
     };
     p.rect_filled(thumb, CornerRadius::same(3), col);
-}
-
-fn snap_timeline_time(
-    app: &SericApp,
-    raw_t: f32,
-    active_bpm: f32,
-    beat_start: f32,
-    fps: u32,
-    duration: f32,
-) -> f32 {
-    if app.audio.beat_snap {
-        app.audio.snap_time(raw_t, active_bpm, beat_start).clamp(0.0, duration)
-    } else {
-        app.document.dopesheet.snap_frame_time(raw_t, fps, duration)
-    }
 }
 
 // 处理时间轴滚轮交互：Alt+滚轮 / Ctrl+滚轮缩放时间视野，Shift+滚轮或横向滚轮平移，普通滚轮单帧步进
@@ -2222,7 +2261,7 @@ fn paint_dopesheet_body(
                     egui::Align2::LEFT_CENTER,
                     label,
                     egui::FontId::proportional(11.0),
-                    if *is_primary { Color32::WHITE } else { theme::palette().text_primary },
+                    if *is_primary { pal.accent_primary } else { pal.text_primary },
                 );
                 draw_keys(theme::KEY_YELLOW);
             }
@@ -2249,21 +2288,25 @@ fn paint_dopesheet_body(
                 );
                 draw_keys(theme::KEY_YELLOW);
             }
-            DopeRow::IkTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(76, 224, 198)),
+            DopeRow::IkTrack { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(76, 224, 198))),
             DopeRow::TransformTrack { label, .. } => draw_labeled_track(label, theme::palette().accent_warm),
-            DopeRow::PathTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(196, 152, 255)),
-            DopeRow::PhysicsTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(106, 178, 255)),
-            DopeRow::SlotColor { label, .. } => draw_labeled_track(label, Color32::from_rgb(245, 162, 112)),
-            DopeRow::SlotVisible { label, .. } => draw_labeled_track(label, Color32::from_rgb(138, 210, 152)),
-            DopeRow::SlotAttachment { label, .. } => draw_labeled_track(label, Color32::from_rgb(236, 198, 96)),
-            DopeRow::DeformTrack { label, .. } => draw_labeled_track(label, Color32::from_rgb(92, 224, 212)),
-            DopeRow::DrawOrder => draw_labeled_track(lang.text("[绘制顺序] DrawOrder", "[DrawOrder]"), Color32::from_rgb(218, 138, 255)),
+            DopeRow::PathTrack { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(196, 152, 255))),
+            DopeRow::PhysicsTrack { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(106, 178, 255))),
+            DopeRow::SlotColor { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(245, 162, 112))),
+            DopeRow::SlotVisible { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(138, 210, 152))),
+            DopeRow::SlotAttachment { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(236, 198, 96))),
+            DopeRow::DeformTrack { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(92, 224, 212))),
+            DopeRow::ParticleRate { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(255, 166, 76))),
+            DopeRow::ParticleBurst { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(255, 118, 96))),
+            DopeRow::TrailActive { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(86, 206, 255))),
+            DopeRow::BlendPadXY { label, .. } => draw_labeled_track(label, theme::ink_color(Color32::from_rgb(138, 198, 255))),
+            DopeRow::DrawOrder => draw_labeled_track(lang.text("[绘制顺序] DrawOrder", "[DrawOrder]"), theme::ink_color(Color32::from_rgb(218, 138, 255))),
             DopeRow::AudioTrack { track_idx, label } => {
                 if let Some(tr) = app.document.skeleton.audio_tracks.get(*track_idx) {
                     let col = if tr.muted {
                         theme::palette().text_muted
                     } else {
-                        Color32::from_rgb(104, 222, 168)
+                        theme::ink_color(Color32::from_rgb(104, 222, 168))
                     };
                     label_painter.text(
                         Pos2::new(body_rect.left() + 10.0, y_mid),
@@ -2421,10 +2464,7 @@ fn build_dopesheet_rows(app: &SericApp) -> Vec<DopeRow> {
             }
             if let Some(a) = anim {
                 for tr in &a.bone_tracks {
-                    let has_any = !tr.translate.is_empty()
-                        || !tr.rotate.is_empty()
-                        || !tr.scale.is_empty()
-                        || !tr.shear.is_empty();
+                    let has_any = !tr.is_empty();
                     if has_any && tr.bone_index < bone_count && !listed[tr.bone_index] {
                         listed[tr.bone_index] = true;
                         let (tag, tag_col) = role_tag(tr.bone_index);
@@ -2543,6 +2583,41 @@ fn build_dopesheet_rows(app: &SericApp) -> Vec<DopeRow> {
                 });
             }
         }
+        for pt in &a.particle_tracks {
+            if pt.slot_index < app.document.skeleton.slots.len() {
+                let sname = &app.document.skeleton.slots[pt.slot_index].name;
+                if !pt.rate_scale.is_empty() {
+                    rows.push(DopeRow::ParticleRate {
+                        slot_idx: pt.slot_index,
+                        label: format!("[粒子倍率] {sname}"),
+                    });
+                }
+                if !pt.burst.is_empty() {
+                    rows.push(DopeRow::ParticleBurst {
+                        slot_idx: pt.slot_index,
+                        label: format!("[粒子爆发] {sname}"),
+                    });
+                }
+            }
+        }
+        for tt in &a.trail_tracks {
+            if tt.slot_index < app.document.skeleton.slots.len() && !tt.active.is_empty() {
+                let sname = &app.document.skeleton.slots[tt.slot_index].name;
+                rows.push(DopeRow::TrailActive {
+                    slot_idx: tt.slot_index,
+                    label: format!("[刀光拖尾] {sname}"),
+                });
+            }
+        }
+        for bt in &a.blend_pad_tracks {
+            if bt.pad_index < app.document.skeleton.blend_pads.len() && !bt.xy.is_empty() {
+                let pname = &app.document.skeleton.blend_pads[bt.pad_index].name;
+                rows.push(DopeRow::BlendPadXY {
+                    pad_idx: bt.pad_index,
+                    label: format!("[2.5D盘] {pname}"),
+                });
+            }
+        }
     }
     // 当前选中的插槽即使尚无帧，也提供颜色与附件行方便查看或右键管理
     if let Some(si) = app.selection.selected_slot
@@ -2648,6 +2723,10 @@ fn row_to_key_target(row: &DopeRow) -> Option<DopeKeyTarget> {
         DopeRow::SlotVisible { slot_idx, .. } => Some(DopeKeyTarget::SlotVisible { slot_idx }),
         DopeRow::SlotAttachment { slot_idx, .. } => Some(DopeKeyTarget::SlotAttachment { slot_idx }),
         DopeRow::DeformTrack { slot_idx, .. } => Some(DopeKeyTarget::DeformTrack { slot_idx }),
+        DopeRow::ParticleRate { slot_idx, .. } => Some(DopeKeyTarget::ParticleRate { slot_idx }),
+        DopeRow::ParticleBurst { slot_idx, .. } => Some(DopeKeyTarget::ParticleBurst { slot_idx }),
+        DopeRow::TrailActive { slot_idx, .. } => Some(DopeKeyTarget::TrailActive { slot_idx }),
+        DopeRow::BlendPadXY { pad_idx, .. } => Some(DopeKeyTarget::BlendPadXY { pad_idx }),
         DopeRow::DrawOrder => Some(DopeKeyTarget::DrawOrder),
         DopeRow::AudioTrack { .. } => None,
     }

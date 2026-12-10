@@ -20,6 +20,9 @@ pub enum ExportTarget {
     SpineJson,
     TextureAtlas,
     AnimatedGif,
+    AnimatedApng,
+    AnimatedWebp,
+    SpriteSheet,
     PngSequence,
     SingleFramePng,
     Video,
@@ -36,6 +39,9 @@ impl ExportTarget {
     ];
     const MEDIA_TARGETS: &'static [Self] = &[
         Self::AnimatedGif,
+        Self::AnimatedApng,
+        Self::AnimatedWebp,
+        Self::SpriteSheet,
         Self::PngSequence,
         Self::SingleFramePng,
         Self::Video,
@@ -73,6 +79,21 @@ impl ExportTarget {
                 SvgIcon::Film,
                 lang.text("循环动图 (.gif)", "Animated GIF"),
                 lang.text("支持真透明、自定义分辨率/帧率/画质与倍速", "Transparent / solid GIF with full control"),
+            ),
+            Self::AnimatedApng => (
+                SvgIcon::Film,
+                lang.text("高清透明动图 (.apng)", "Animated PNG (.apng)"),
+                lang.text("纯内置 8-bit 全彩半透明无损动图，无黑边杂点", "Pure built-in full-alpha lossless APNG"),
+            ),
+            Self::AnimatedWebp => (
+                SvgIcon::Film,
+                lang.text("动态 WebP (.webp)", "Animated WebP (.webp)"),
+                lang.text("高压缩比透明动图（需系统 FFmpeg libwebp）", "High-compression alpha WebP via FFmpeg"),
+            ),
+            Self::SpriteSheet => (
+                SvgIcon::AtlasPack,
+                lang.text("单张雪碧图 (SpriteSheet)", "SpriteSheet (PNG + JSON)"),
+                lang.text("按指定列数合并为单张整图及帧坐标清单", "Packed animation grid PNG + frame JSON"),
             ),
             Self::PngSequence => (
                 SvgIcon::Sequence,
@@ -131,6 +152,9 @@ pub struct ExportState {
     pub frame_digits: usize,
     pub export_spritesheet: bool,
     pub spritesheet_cols: u32,
+    pub use_crop_bounds: bool,
+    pub crop_bounds: [f32; 4],
+    pub edit_crop_in_viewport: bool,
     // Spine JSON / 二进制专属
     pub spine_scale: f32,
     pub spine_pretty_json: bool,
@@ -186,6 +210,9 @@ impl Default for ExportState {
             frame_digits: 4,
             export_spritesheet: false,
             spritesheet_cols: 0,
+            use_crop_bounds: false,
+            crop_bounds: [-160.0, -40.0, 160.0, 280.0],
+            edit_crop_in_viewport: false,
             spine_scale: 1.0,
             spine_pretty_json: true,
             spine_export_atlas: true,
@@ -269,6 +296,7 @@ impl ExportState {
             frame_digits: self.frame_digits,
             export_spritesheet: self.export_spritesheet,
             spritesheet_cols: self.spritesheet_cols,
+            crop_bounds: self.use_crop_bounds.then_some(self.crop_bounds),
         }
     }
 }
@@ -469,6 +497,9 @@ fn show_export_config_body(app: &mut SericApp, ui: &mut egui::Ui) {
             ExportTarget::SpineJson => show_spine_params(app, ui),
             ExportTarget::TextureAtlas => show_atlas_params(app, ui),
             ExportTarget::AnimatedGif
+            | ExportTarget::AnimatedApng
+            | ExportTarget::AnimatedWebp
+            | ExportTarget::SpriteSheet
             | ExportTarget::PngSequence
             | ExportTarget::SingleFramePng
             | ExportTarget::Video => {
@@ -649,24 +680,41 @@ fn show_spine_params(app: &mut SericApp, ui: &mut egui::Ui) {
         &mut app.panels.export_state.spine_export_atlas,
         lang.text("同步生成配套 .atlas 并复制贴图 PNG", "Write Companion .atlas & Copy PNGs"),
     );
+    let has_particles = app
+        .document
+        .skeleton
+        .attachments()
+        .any(|a| matches!(a, seric_core::Attachment::Particle(_) | seric_core::Attachment::Trail(_)));
+    if has_particles {
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(lang.text(
+                "提示：当前骨架包含内置粒子发射器。第三方骨骼格式会将其降级为挂点定位；如需完整保留内置粒子，请选择 .srb / 引擎角色包 或 序列帧/GIF/APNG/WebP/视频/HTML5 导出。",
+                "Note: Built-in particle emitters export as point anchors in third-party skeleton JSON. Use .srb / Engine Package or media/HTML5 export to keep live particles.",
+            ))
+            .size(11.0)
+            .color(theme::palette().accent_warm),
+        );
+    }
 }
 
 fn show_html_params(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
-    ui.horizontal(|ui| {
-        ui.label(lang.text("网页标题:", "Page Title:"));
+    theme::form_row_with_label_w(ui, lang.text("网页标题", "Page Title"), 88.0, |ui, w| {
         ui.add_sized(
-            [240.0, 22.0],
+            [w.min(280.0), theme::form_row_height()],
             egui::TextEdit::singleline(&mut app.panels.export_state.html_title)
                 .hint_text(app.document.skeleton.name.clone()),
         );
     });
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label(lang.text("默认画布尺寸:", "Canvas Size:"));
-        ui.add(egui::DragValue::new(&mut app.panels.export_state.width).range(320..=2048).suffix("px"));
-        ui.label("×");
-        ui.add(egui::DragValue::new(&mut app.panels.export_state.height).range(240..=2048).suffix("px"));
+    theme::form_row_with_label_w(ui, lang.text("默认画布尺寸", "Canvas Size"), 88.0, |ui, _| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_sized([78.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.width).range(320..=2048).suffix("px"));
+            ui.label("×");
+            ui.add_sized([78.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.height).range(240..=2048).suffix("px"));
+        });
     });
     ui.add_space(4.0);
     ui.small(lang.text(
@@ -709,10 +757,9 @@ fn show_animation_picker(app: &mut SericApp, ui: &mut egui::Ui, id: &str) {
         .get(app.panels.export_state.anim_index)
         .map(|a| format!("{} ({:.2}s)", a.name, a.duration))
         .unwrap_or_default();
-    ui.horizontal(|ui| {
-        ui.label(lang.text("目标动画:", "Animation:"));
+    theme::form_row_with_label_w(ui, lang.text("目标动画", "Animation"), 88.0, |ui, w| {
         egui::ComboBox::from_id_salt(id)
-            .width(230.0)
+            .width(w.min(260.0))
             .selected_text(cur_name)
             .show_ui(ui, |ui| {
                 for (i, a) in app.document.skeleton.animations.iter().enumerate() {
@@ -743,89 +790,102 @@ fn show_media_params(app: &mut SericApp, ui: &mut egui::Ui, target: ExportTarget
         .unwrap_or(1.0);
 
     // 1. 输出分辨率（支持独立宽高 + 等比锁定 + 常用预设）
-    ui.horizontal_wrapped(|ui| {
-        ui.label(lang.text("分辨率 (宽×高):", "Resolution:"));
-        let prev_w = app.panels.export_state.width;
-        let prev_h = app.panels.export_state.height;
-        let rw = ui.add(egui::DragValue::new(&mut app.panels.export_state.width).range(32..=4096).speed(4.0).suffix("px"));
-        ui.label("×");
-        let rh = ui.add(egui::DragValue::new(&mut app.panels.export_state.height).range(32..=4096).speed(4.0).suffix("px"));
-        if svg_icons::svg_toggle_btn(
-            ui,
-            SvgIcon::Link,
-            Vec2::new(22.0, 20.0),
-            12.5,
-            app.panels.export_state.lock_aspect,
-            theme::palette().accent_primary,
-            theme::palette().text_muted,
-            lang.text("锁定宽高比", "Lock Aspect Ratio"),
-        )
-        .clicked()
-        {
-            app.panels.export_state.lock_aspect = !app.panels.export_state.lock_aspect;
-        }
-        if app.panels.export_state.lock_aspect {
-            if rw.changed() && prev_w > 0 {
-                let ratio = prev_h as f32 / prev_w as f32;
-                app.panels.export_state.height = ((app.panels.export_state.width as f32 * ratio).round() as u32).clamp(32, 4096);
-            } else if rh.changed() && prev_h > 0 {
-                let ratio = prev_w as f32 / prev_h as f32;
-                app.panels.export_state.width = ((app.panels.export_state.height as f32 * ratio).round() as u32).clamp(32, 4096);
+    theme::form_row_with_label_w(ui, lang.text("分辨率 (宽×高)", "Resolution"), 88.0, |ui, _| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let prev_w = app.panels.export_state.width;
+            let prev_h = app.panels.export_state.height;
+            let rw = ui.add_sized([74.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.width).range(32..=4096).speed(4.0).suffix("px"));
+            ui.label("×");
+            let rh = ui.add_sized([74.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.height).range(32..=4096).speed(4.0).suffix("px"));
+            if svg_icons::svg_toggle_btn(
+                ui,
+                SvgIcon::Link,
+                Vec2::new(22.0, 20.0),
+                12.5,
+                app.panels.export_state.lock_aspect,
+                theme::palette().accent_primary,
+                theme::palette().text_muted,
+                lang.text("锁定宽高比", "Lock Aspect Ratio"),
+            )
+            .clicked()
+            {
+                app.panels.export_state.lock_aspect = !app.panels.export_state.lock_aspect;
             }
-        }
+            if app.panels.export_state.lock_aspect {
+                if rw.changed() && prev_w > 0 {
+                    let ratio = prev_h as f32 / prev_w as f32;
+                    app.panels.export_state.height = ((app.panels.export_state.width as f32 * ratio).round() as u32).clamp(32, 4096);
+                } else if rh.changed() && prev_h > 0 {
+                    let ratio = prev_w as f32 / prev_h as f32;
+                    app.panels.export_state.width = ((app.panels.export_state.height as f32 * ratio).round() as u32).clamp(32, 4096);
+                }
+            }
+        });
     });
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(lang.text("常用预设:", "Presets:")).size(11.0).color(pal.text_muted));
-        for (w, h, lbl) in [
-            (256u32, 256u32, "256²"),
-            (512, 512, "512²"),
-            (768, 768, "768²"),
-            (1024, 1024, "1024²"),
-            (1280, 720, "720p"),
-            (1920, 1080, "1080p"),
-        ] {
-            let active = app.panels.export_state.width == w && app.panels.export_state.height == h;
-            if ui.selectable_label(active, lbl).clicked() {
-                app.panels.export_state.width = w;
-                app.panels.export_state.height = h;
+    theme::form_row_with_label_w(ui, lang.text("常用预设", "Presets"), 88.0, |ui, _| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+            for (w, h, lbl) in [
+                (256u32, 256u32, "256²"),
+                (512, 512, "512²"),
+                (768, 768, "768²"),
+                (1024, 1024, "1024²"),
+                (1280, 720, "720p"),
+                (1920, 1080, "1080p"),
+            ] {
+                let active = app.panels.export_state.width == w && app.panels.export_state.height == h;
+                if ui.selectable_label(active, lbl).clicked() {
+                    app.panels.export_state.width = w;
+                    app.panels.export_state.height = h;
+                }
             }
-        }
+        });
     });
 
     ui.add_space(4.0);
     // 2. 帧率 / 时间点 / 时间片段与倍速
     if target == ExportTarget::SingleFramePng {
         app.panels.export_state.sample_time = app.panels.export_state.sample_time.clamp(0.0, anim_dur);
-        ui.add(
-            egui::Slider::new(&mut app.panels.export_state.sample_time, 0.0..=anim_dur)
-                .suffix(" s")
-                .text(lang.text("抓取时间点", "Timestamp")),
-        );
-    } else {
-        let max_fps = if target == ExportTarget::AnimatedGif { 50 } else { 120 };
-        app.panels.export_state.fps = app.panels.export_state.fps.clamp(1, max_fps);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(lang.text("导出帧率:", "FPS:"));
-            let presets: &[u32] = if target == ExportTarget::AnimatedGif {
-                &[12, 15, 24, 30, 50]
-            } else {
-                &[12, 24, 30, 60]
-            };
-            for &f in presets {
-                if ui.selectable_label(app.panels.export_state.fps == f, format!("{f}")).clicked() {
-                    app.panels.export_state.fps = f;
-                }
-            }
-            ui.add(egui::DragValue::new(&mut app.panels.export_state.fps).range(1..=max_fps).suffix(" FPS"));
-            ui.add_space(8.0);
-            ui.label(lang.text("倍速:", "Speed:"));
+        theme::form_row_with_label_w(ui, lang.text("抓取时间点", "Timestamp"), 88.0, |ui, w| {
+            ui.spacing_mut().slider_width = (w - 68.0).clamp(90.0, 260.0);
             ui.add(
-                egui::DragValue::new(&mut app.panels.export_state.speed_scale)
-                    .range(0.25..=4.0)
-                    .speed(0.05)
-                    .max_decimals(2)
-                    .suffix("x"),
+                egui::Slider::new(&mut app.panels.export_state.sample_time, 0.0..=anim_dur)
+                    .suffix(" s"),
             );
+        });
+    } else {
+        let max_fps = match target {
+            ExportTarget::AnimatedGif => 50,
+            ExportTarget::AnimatedApng | ExportTarget::AnimatedWebp => 60,
+            _ => 120,
+        };
+        app.panels.export_state.fps = app.panels.export_state.fps.clamp(1, max_fps);
+        theme::form_row_with_label_w(ui, lang.text("导出帧率", "FPS"), 88.0, |ui, _| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                let presets: &[u32] = if target == ExportTarget::AnimatedGif {
+                    &[12, 15, 24, 30, 50]
+                } else {
+                    &[12, 24, 30, 60]
+                };
+                for &f in presets {
+                    if ui.selectable_label(app.panels.export_state.fps == f, format!("{f}")).clicked() {
+                        app.panels.export_state.fps = f;
+                    }
+                }
+                ui.add_sized([68.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.fps).range(1..=max_fps).suffix(" FPS"));
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(lang.text("倍速", "Speed")).size(11.0).color(pal.text_muted));
+                ui.add_sized(
+                    [58.0, 20.0],
+                    egui::DragValue::new(&mut app.panels.export_state.speed_scale)
+                        .range(0.25..=4.0)
+                        .speed(0.05)
+                        .max_decimals(2)
+                        .suffix("x"),
+                );
+            });
         });
 
         ui.horizontal(|ui| {
@@ -836,73 +896,107 @@ fn show_media_params(app: &mut SericApp, ui: &mut egui::Ui, target: ExportTarget
             if app.panels.export_state.use_time_range {
                 app.panels.export_state.start_time = app.panels.export_state.start_time.clamp(0.0, anim_dur);
                 app.panels.export_state.end_time = app.panels.export_state.end_time.clamp(app.panels.export_state.start_time + 0.01, anim_dur.max(0.02));
-                ui.add(egui::DragValue::new(&mut app.panels.export_state.start_time).range(0.0..=anim_dur).speed(0.02).suffix("s"));
+                ui.add_sized([62.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.start_time).range(0.0..=anim_dur).speed(0.02).suffix("s"));
                 ui.label("→");
-                ui.add(egui::DragValue::new(&mut app.panels.export_state.end_time).range(0.01..=anim_dur.max(0.02)).speed(0.02).suffix("s"));
+                ui.add_sized([62.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.end_time).range(0.01..=anim_dur.max(0.02)).speed(0.02).suffix("s"));
             }
         });
     }
 
     ui.add_space(4.0);
     // 3. 背景与抗锯齿画质
-    ui.horizontal_wrapped(|ui| {
-        ui.label(lang.text("背景模式:", "Background:"));
-        for (mode, lbl) in [
-            (0u8, lang.text("透明背景", "Transparent")),
-            (1u8, lang.text("深炭灰", "Charcoal")),
-            (2u8, lang.text("纯黑", "Black")),
-            (3u8, lang.text("纯白", "White")),
-            (4u8, lang.text("自定义色", "Custom")),
-        ] {
-            if ui.selectable_label(app.panels.export_state.bg_mode == mode, lbl).clicked() {
-                app.panels.export_state.bg_mode = mode;
+    theme::form_row_with_label_w(ui, lang.text("背景模式", "Background"), 88.0, |ui, _| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+            for (mode, lbl) in [
+                (0u8, lang.text("透明背景", "Transparent")),
+                (1u8, lang.text("深炭灰", "Charcoal")),
+                (2u8, lang.text("纯黑", "Black")),
+                (3u8, lang.text("纯白", "White")),
+                (4u8, lang.text("自定义色", "Custom")),
+            ] {
+                if ui.selectable_label(app.panels.export_state.bg_mode == mode, lbl).clicked() {
+                    app.panels.export_state.bg_mode = mode;
+                }
             }
-        }
-        if app.panels.export_state.bg_mode == 4 {
-            ui.color_edit_button_srgb(&mut app.panels.export_state.custom_bg_rgb);
-        }
+            if app.panels.export_state.bg_mode == 4 {
+                ui.color_edit_button_srgb(&mut app.panels.export_state.custom_bg_rgb);
+            }
+        });
     });
 
-    ui.horizontal_wrapped(|ui| {
+    if target != ExportTarget::SingleFramePng {
+        theme::equal_columns_row(ui, 2, 10.0, |ui, ci, _| match ci {
+            0 => {
+                ui.checkbox(
+                    &mut app.panels.export_state.supersample_2x,
+                    lang.text("2x 超采样抗锯齿（边缘更平滑）", "2x Supersampling AA"),
+                );
+            }
+            _ => {
+                ui.checkbox(
+                    &mut app.panels.export_state.physics_warmup,
+                    lang.text("物理预热一圈（无缝循环）", "Physics Loop Warmup"),
+                );
+            }
+        });
+    } else {
         ui.checkbox(
             &mut app.panels.export_state.supersample_2x,
             lang.text("2x 超采样抗锯齿（边缘更平滑，耗时稍增）", "2x Supersampling AA"),
         );
-        if target != ExportTarget::SingleFramePng {
-            ui.checkbox(
-                &mut app.panels.export_state.physics_warmup,
-                lang.text("物理预热一圈（无缝循环）", "Physics Loop Warmup"),
-            );
-        }
-    });
+    }
 
-    // 4. 构图与镜头控制
+    // 4. 构图与镜头控制（支持视口拖拽世界空间导出裁剪框）
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(
-            &mut app.panels.export_state.auto_frame,
-            lang.text("自动居中适配包围盒", "Auto-Frame Bounds"),
+            &mut app.panels.export_state.use_crop_bounds,
+            lang.text("使用世界空间导出裁剪框", "Use World Crop Bounds"),
         );
-        if app.panels.export_state.auto_frame {
-            ui.label(lang.text("留白边距:", "Margin:"));
-            ui.add(
-                egui::DragValue::new(&mut app.panels.export_state.margin_pct)
-                    .range(0.0..=35.0)
-                    .speed(0.5)
-                    .suffix("%"),
-            );
+        if app.panels.export_state.use_crop_bounds {
+            if ui
+                .button(lang.text("在视口拖拽裁剪框", "Edit Crop Box in Viewport"))
+                .clicked()
+            {
+                app.panels.export_state.edit_crop_in_viewport = true;
+                app.panels.show_export_window = false;
+                app.panels.screen = crate::app::AppScreen::Editor;
+            }
+            ui.label("X:");
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.crop_bounds[0]).speed(2.0).max_decimals(0));
+            ui.label("..");
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.crop_bounds[2]).speed(2.0).max_decimals(0));
+            ui.label("Y:");
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.crop_bounds[1]).speed(2.0).max_decimals(0));
+            ui.label("..");
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.crop_bounds[3]).speed(2.0).max_decimals(0));
         } else {
-            ui.label(lang.text("缩放:", "Zoom:"));
-            ui.add(
-                egui::DragValue::new(&mut app.panels.export_state.manual_zoom)
-                    .range(0.1..=8.0)
-                    .speed(0.05)
-                    .max_decimals(2)
-                    .suffix("x"),
+            ui.checkbox(
+                &mut app.panels.export_state.auto_frame,
+                lang.text("自动居中适配包围盒", "Auto-Frame Bounds"),
             );
+            if app.panels.export_state.auto_frame {
+                ui.label(lang.text("留白边距:", "Margin:"));
+                ui.add(
+                    egui::DragValue::new(&mut app.panels.export_state.margin_pct)
+                        .range(0.0..=35.0)
+                        .speed(0.5)
+                        .suffix("%"),
+                );
+            } else {
+                ui.label(lang.text("缩放:", "Zoom:"));
+                ui.add(
+                    egui::DragValue::new(&mut app.panels.export_state.manual_zoom)
+                        .range(0.1..=8.0)
+                        .speed(0.05)
+                        .max_decimals(2)
+                        .suffix("x"),
+                );
+            }
+            ui.label(lang.text("偏移:", "Offset:"));
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.offset_x).speed(1.0).prefix("X "));
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.offset_y).speed(1.0).prefix("Y "));
         }
-        ui.label(lang.text("偏移:", "Offset:"));
-        ui.add(egui::DragValue::new(&mut app.panels.export_state.offset_x).speed(1.0).prefix("X "));
-        ui.add(egui::DragValue::new(&mut app.panels.export_state.offset_y).speed(1.0).prefix("Y "));
     });
 
     // 5. GIF 专属高级参数（调色板画质 & 循环次数）
@@ -920,6 +1014,21 @@ fn show_media_params(app: &mut SericApp, ui: &mut egui::Ui, target: ExportTarget
         ui.horizontal(|ui| {
             ui.label(lang.text("循环次数 (0=无限):", "Loop Count (0=∞):"));
             ui.add(egui::DragValue::new(&mut app.panels.export_state.gif_repeat).range(0..=999));
+        });
+    }
+
+    if matches!(target, ExportTarget::AnimatedApng | ExportTarget::AnimatedWebp) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(lang.text("循环次数 (0=无限):", "Loop Count (0=∞):"));
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.gif_repeat).range(0..=999));
+        });
+    }
+    if target == ExportTarget::SpriteSheet {
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(lang.text("雪碧图每行列数 (0=自动方阵):", "Sheet Columns (0=Auto):"));
+            ui.add(egui::DragValue::new(&mut app.panels.export_state.spritesheet_cols).range(0..=64));
         });
     }
 
@@ -1036,6 +1145,24 @@ fn build_preview_manifest(app: &SericApp) -> Vec<String> {
             app.panels.export_state.height,
             app.panels.export_state.fps.min(50),
         )],
+        ExportTarget::AnimatedApng => vec![format!(
+            "{}  （{}×{} · {} FPS · 约 {est_frames} 帧 · 全彩透明 APNG）",
+            dir.join(format!("{stem}.apng.png")).display(),
+            app.panels.export_state.width,
+            app.panels.export_state.height,
+            app.panels.export_state.fps.min(60),
+        )],
+        ExportTarget::AnimatedWebp => vec![format!(
+            "{}  （{}×{} · {} FPS · 约 {est_frames} 帧）",
+            dir.join(format!("{stem}.webp")).display(),
+            app.panels.export_state.width,
+            app.panels.export_state.height,
+            app.panels.export_state.fps.min(60),
+        )],
+        ExportTarget::SpriteSheet => vec![
+            dir.join(format!("{stem}_spritesheet.png")).display().to_string(),
+            dir.join(format!("{stem}_spritesheet.json")).display().to_string(),
+        ],
         ExportTarget::PngSequence => {
             let sub = dir.join(format!("{stem}_frames"));
             let pfx = if app.panels.export_state.frame_prefix.trim().is_empty() {

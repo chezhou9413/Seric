@@ -91,7 +91,9 @@ def stage(args, base, system, arch, version, metadata):
         copy(args.artifacts / file.name, file)
         file.chmod(0o755)
     copy_sources(ROOT / "locales", resources / "locales", ("README.md", "??-??.json"))
-    copy_sources(ROOT / "tutorials", resources / "tutorials", ("README.md", "[0-9][0-9]_*.json"))
+    tutorials = ROOT / "tutorials"
+    for name in ["README.md", "official.txt", *(tutorials / "official.txt").read_text(encoding="utf-8").splitlines()]:
+        copy(tutorials / name, resources / "tutorials" / name)
     for plugin, entry in (("js_bounce_anim", "main.js"), ("lua_pose_tools", "main.lua")):
         copy_sources(ROOT / "plugins" / plugin, resources / "plugins" / plugin, ("plugin.json", entry))
     plugin = "seric_plugin_sample.dll" if win else "libseric_plugin_sample." + ("dylib" if mac else "so")

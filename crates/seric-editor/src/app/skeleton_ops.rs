@@ -272,6 +272,223 @@ impl SericApp {
         self.status_message = format!("已为当前骨骼新建挂点附件 '{name}'");
     }
 
+    // 为当前骨骼新建内置粒子发射器附件（自动匹配推荐混合模式并即时预热预览）
+    pub fn add_particle_slot_to_selected_bone(&mut self, preset: seric_core::ParticlePreset) {
+        let bone_idx = self.selection.selected_bone.min(self.document.skeleton.bones.len().saturating_sub(1));
+        self.push_history_snapshot();
+        let n = self.document.skeleton.slots.len() + 1;
+        let base_tag = match preset {
+            seric_core::ParticlePreset::Sparks => "火星",
+            seric_core::ParticlePreset::GlowDust => "光尘",
+            seric_core::ParticlePreset::Smoke => "烟雾",
+            seric_core::ParticlePreset::Petals => "飘瓣",
+            seric_core::ParticlePreset::BurstRing => "爆发环",
+            seric_core::ParticlePreset::MagicTrail => "魔法拖尾",
+        };
+        let name = format!("粒子_{base_tag}_{n}");
+        let ptl = seric_core::ParticleAttachment::from_preset(name.clone(), preset);
+        self.document.skeleton.slots.push(SlotData {
+            name: name.clone(),
+            bone_index: bone_idx,
+            color: Color::WHITE,
+            dark_color: Color::BLACK_ZERO,
+            blend_mode: preset.recommended_blend(),
+            visible: true,
+            attachment: Some(Attachment::Particle(ptl)),
+            extra_attachments: Vec::new(),
+        });
+        let idx = self.document.skeleton.slots.len() - 1;
+        self.selection.selected_slot = Some(idx);
+        self.selection.selected_slots = vec![idx];
+        self.view.particle_solo_preview = true;
+        self.document.instance.particle_preview_time_offset = 0.0;
+        self.refresh_pose();
+        self.tutorial.push_event("particle_created");
+        if self.tutorial.active.is_some() && preset == seric_core::ParticlePreset::Sparks {
+            self.tutorial.push_event(format!("sparks_created:{idx}"));
+        }
+        self.status_message = format!("已为当前骨骼新建粒子发射器 '{name}'（已自动开启实时试播预览）");
+    }
+
+    // 在当前动画时间点为指定粒子插槽写入发射倍率关键帧（0 暂停发射 / 1 正常发射）
+    pub fn key_particle_rate_at_playhead(&mut self, slot_idx: usize, rate_scale: f32) {
+        let Some(anim_idx) = self.document.instance.current_animation else {
+            self.status_message = "请先选中或创建一个动画后再记录粒子关键帧".to_string();
+            return;
+        };
+        let t = self.document.instance.time;
+        let curve = self.document.active_curve;
+        self.push_history_snapshot();
+        if let Some(anim) = self.document.skeleton.animations.get_mut(anim_idx) {
+            let track = match anim.particle_tracks.iter_mut().find(|tr| tr.slot_index == slot_idx) {
+                Some(tr) => tr,
+                None => {
+                    anim.particle_tracks.push(seric_core::ParticleTrack {
+                        slot_index: slot_idx,
+                        rate_scale: Vec::new(),
+                        burst: Vec::new(),
+                    });
+                    anim.particle_tracks.last_mut().unwrap()
+                }
+            };
+            let val = rate_scale.clamp(0.0, 10.0);
+            if let Some(existing) = track.rate_scale.iter_mut().find(|k| (k.time - t).abs() < 1e-3) {
+                existing.value = val;
+            } else {
+                track.rate_scale.push(seric_core::KeyframeF32 { time: t, value: val, curve });
+                track.rate_scale.sort_by(|a, b| a.time.total_cmp(&b.time));
+            }
+            if val == 0.0 {
+                self.tutorial.push_event("particle_stopped");
+            }
+            self.tutorial.push_event("particle_key_created");
+        }
+        self.refresh_pose();
+        self.status_message = format!("已在 {t:.2}s 写入粒子发射倍率关键帧 ({:.0}%)", rate_scale * 100.0);
+    }
+
+    // 在当前动画时间点为指定粒子插槽写入一次性爆发关键帧
+    pub fn key_particle_burst_at_playhead(&mut self, slot_idx: usize, burst_count: u32) {
+        let Some(anim_idx) = self.document.instance.current_animation else {
+            self.status_message = "请先选中或创建一个动画后再记录粒子爆发帧".to_string();
+            return;
+        };
+        let t = self.document.instance.time;
+        let count = burst_count.clamp(1, seric_core::MAX_PARTICLES_LIMIT);
+        self.push_history_snapshot();
+        if let Some(anim) = self.document.skeleton.animations.get_mut(anim_idx) {
+            let track = match anim.particle_tracks.iter_mut().find(|tr| tr.slot_index == slot_idx) {
+                Some(tr) => tr,
+                None => {
+                    anim.particle_tracks.push(seric_core::ParticleTrack {
+                        slot_index: slot_idx,
+                        rate_scale: Vec::new(),
+                        burst: Vec::new(),
+                    });
+                    anim.particle_tracks.last_mut().unwrap()
+                }
+            };
+            if let Some(existing) = track.burst.iter_mut().find(|k| (k.time - t).abs() < 1e-3) {
+                existing.value = count as f32;
+            } else {
+                track.burst.push(seric_core::KeyframeF32 {
+                    time: t,
+                    value: count as f32,
+                    curve: seric_core::Curve::Step,
+                });
+                track.burst.sort_by(|a, b| a.time.total_cmp(&b.time));
+            }
+            self.tutorial.push_event("particle_burst_keyed");
+            self.tutorial.push_event("particle_key_created");
+        }
+        self.refresh_pose();
+        self.status_message = format!("已在 {t:.2}s 写入粒子爆发关键帧（{count} 颗）");
+    }
+
+    // 清除指定插槽世界空间粒子池缓存并重新预热预览
+    pub fn reset_particle_sim(&mut self, slot_idx: usize) {
+        self.document.instance.particle_preview_time_offset = 0.0;
+        if let Some(sim) = self.document.instance.particle_sims.get_mut(slot_idx) {
+            sim.clear();
+        }
+        self.refresh_pose();
+    }
+
+    // 为当前选中骨骼挂载内置动态刀光 / 丝带拖尾附件
+    pub fn add_trail_slot_to_selected_bone(&mut self, preset: seric_core::TrailPreset) {
+        if self.document.skeleton.bones.is_empty() {
+            return;
+        }
+        self.push_history_snapshot();
+        let bone_idx = self.selection.selected_bone.min(self.document.skeleton.bones.len() - 1);
+        let n = self.document.skeleton.slots.len() + 1;
+        let tag = match preset {
+            seric_core::TrailPreset::SwordSlash => "刀光",
+            seric_core::TrailPreset::SilkRibbon => "丝带",
+            seric_core::TrailPreset::EnergyArc => "弧光",
+            seric_core::TrailPreset::CometFlame => "尾焰",
+        };
+        let name = format!("拖尾_{tag}_{n}");
+        let mut tr = seric_core::TrailAttachment::from_preset(name.clone(), preset);
+        // 若所选骨骼有明确长度，双挂点刀光自动对齐到骨骼 0..length 范围
+        let bone_len = self.document.skeleton.bones[bone_idx].length;
+        if tr.dual_edge && bone_len > 16.0 {
+            tr.tip_a = seric_core::Vec2::new(0.0, 0.0);
+            tr.tip_b = seric_core::Vec2::new(bone_len, 0.0);
+        }
+        let blend = match preset {
+            seric_core::TrailPreset::SilkRibbon => seric_core::BlendMode::Normal,
+            _ => seric_core::BlendMode::Additive,
+        };
+        self.document.skeleton.slots.push(SlotData {
+            name: name.clone(),
+            bone_index: bone_idx,
+            color: Color::WHITE,
+            dark_color: Color::BLACK_ZERO,
+            blend_mode: blend,
+            visible: true,
+            attachment: Some(Attachment::Trail(tr)),
+            extra_attachments: Vec::new(),
+        });
+        let idx = self.document.skeleton.slots.len() - 1;
+        self.selection.selected_slot = Some(idx);
+        self.selection.selected_slots = vec![idx];
+        self.refresh_pose();
+        self.tutorial.push_event("trail_created");
+        if self.tutorial.active.is_some() && preset == seric_core::TrailPreset::SwordSlash {
+            self.tutorial.push_event(format!("sword_slash_created:{idx}"));
+        }
+        self.status_message = format!("已为当前骨骼新建刀光/丝带拖尾 '{name}'（播放动画或拖拽骨骼即可拉出流光）");
+    }
+
+    // 在当前播放头为拖尾插槽写入开启/断开关键帧
+    pub fn key_trail_active_at_playhead(&mut self, slot_idx: usize, active: bool) {
+        let Some(anim_idx) = self.document.instance.current_animation else {
+            self.status_message = "请先选中或创建一个动画后再记录拖尾关键帧".to_string();
+            return;
+        };
+        let t = self.document.instance.time;
+        let val = if active { 1.0 } else { 0.0 };
+        self.push_history_snapshot();
+        if let Some(anim) = self.document.skeleton.animations.get_mut(anim_idx) {
+            let track = match anim.trail_tracks.iter_mut().find(|tr| tr.slot_index == slot_idx) {
+                Some(tr) => tr,
+                None => {
+                    anim.trail_tracks.push(seric_core::TrailTrack {
+                        slot_index: slot_idx,
+                        active: Vec::new(),
+                    });
+                    anim.trail_tracks.last_mut().unwrap()
+                }
+            };
+            if let Some(existing) = track.active.iter_mut().find(|k| (k.time - t).abs() < 1e-3) {
+                existing.value = val;
+            } else {
+                track.active.push(seric_core::KeyframeF32 {
+                    time: t,
+                    value: val,
+                    curve: seric_core::Curve::Step,
+                });
+                track.active.sort_by(|a, b| a.time.total_cmp(&b.time));
+            }
+            self.tutorial.push_event("trail_key_created");
+        }
+        self.refresh_pose();
+        self.status_message = if active {
+            format!("已在 {t:.2}s 写入拖尾关键帧（开启拖尾）")
+        } else {
+            format!("已在 {t:.2}s 写入拖尾关键帧（断开截尾）")
+        };
+    }
+
+    // 清空指定插槽当前拖尾历史残影
+    pub fn reset_trail_sim(&mut self, slot_idx: usize) {
+        if let Some(sim) = self.document.instance.trail_sims.get_mut(slot_idx) {
+            sim.clear();
+        }
+        self.refresh_pose();
+    }
+
     // 从当前选中的网格插槽创建共享拓扑与权重的跨插槽链接网格
     pub fn create_linked_mesh_from_selected(&mut self) {
         let Some(src_slot) = self.selection.selected_slot.filter(|&i| i < self.document.skeleton.slots.len()) else {
@@ -1394,6 +1611,17 @@ pub(crate) fn transform_rigid_attachment(att: &mut Attachment, rel: Affine2D) {
             p.y = next.ty;
             p.rotation = next.world_rotation_deg();
         }
+        Attachment::Particle(ptl) => {
+            let local = Affine2D::from_trs(ptl.x, ptl.y, ptl.rotation, 1.0, 1.0);
+            let next = rel.mul(local);
+            ptl.x = next.tx;
+            ptl.y = next.ty;
+            ptl.rotation = next.world_rotation_deg();
+        }
+        Attachment::Trail(tr) => {
+            tr.tip_a = rel.transform_point(tr.tip_a);
+            tr.tip_b = rel.transform_point(tr.tip_b);
+        }
         Attachment::BoundingBox(b) if b.weights.is_empty() => {
             for p in &mut b.polygon {
                 *p = rel.transform_point(*p);
@@ -1417,7 +1645,7 @@ pub(crate) fn transform_rigid_attachment(att: &mut Attachment, rel: Affine2D) {
 fn compensate_attachment_with_rels(att: &mut Attachment, slot_bone: usize, rels: &[Option<Affine2D>]) {
     let slot_rel = rels.get(slot_bone).copied().flatten();
     match att {
-        Attachment::Region(_) | Attachment::Point(_) => {
+        Attachment::Region(_) | Attachment::Point(_) | Attachment::Particle(_) | Attachment::Trail(_) => {
             if let Some(rel) = slot_rel {
                 transform_rigid_attachment(att, rel);
             }

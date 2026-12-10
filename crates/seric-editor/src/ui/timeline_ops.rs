@@ -8,7 +8,8 @@ use eframe::egui::Pos2;
 use seric_core::{
     Animation, BoneTrack, DeformTrack, DrawOrderKeyframe, EventKeyframe, IkTrack,
     KeyframeAttachment, KeyframeBool, KeyframeColor, KeyframeDeform, KeyframeF32, KeyframeIk,
-    KeyframePhysics, KeyframeTransform, KeyframeVec2, PathTrack, PhysicsTrack, SlotTrack,
+    KeyframePhysics, KeyframeTransform, KeyframeVec2, ParticleTrack, PathTrack, PhysicsTrack,
+    SlotTrack,
     TransformTrack,
 };
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,10 @@ pub enum DopeKeyTarget {
     SlotVisible { slot_idx: usize },
     SlotAttachment { slot_idx: usize },
     DeformTrack { slot_idx: usize },
+    ParticleRate { slot_idx: usize },
+    ParticleBurst { slot_idx: usize },
+    TrailActive { slot_idx: usize },
+    BlendPadXY { pad_idx: usize },
     DrawOrder,
 }
 
@@ -96,6 +101,10 @@ pub enum DopeClipboardEntry {
         rel_time: f32,
         key: KeyframeDeform,
     },
+    ParticleRate { slot_idx: usize, rel_time: f32, key: KeyframeF32 },
+    ParticleBurst { slot_idx: usize, rel_time: f32, key: KeyframeF32 },
+    TrailActive { slot_idx: usize, rel_time: f32, key: KeyframeF32 },
+    BlendPadXY { pad_idx: usize, rel_time: f32, key: KeyframeVec2 },
     DrawOrder { rel_time: f32, key: DrawOrderKeyframe },
     Event { rel_time: f32, key: EventKeyframe },
 }
@@ -362,6 +371,24 @@ pub fn apply_batch_retime(
             &remap,
         );
         remap_vec_keys(
+            &tr_s.translate_x,
+            &mut tr_d.translate_x,
+            orig_keys,
+            DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate },
+            |k| k.time,
+            |k, nt| k.time = nt,
+            &remap,
+        );
+        remap_vec_keys(
+            &tr_s.translate_y,
+            &mut tr_d.translate_y,
+            orig_keys,
+            DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate },
+            |k| k.time,
+            |k, nt| k.time = nt,
+            &remap,
+        );
+        remap_vec_keys(
             &tr_s.rotate,
             &mut tr_d.rotate,
             orig_keys,
@@ -380,8 +407,44 @@ pub fn apply_batch_retime(
             &remap,
         );
         remap_vec_keys(
+            &tr_s.scale_x,
+            &mut tr_d.scale_x,
+            orig_keys,
+            DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale },
+            |k| k.time,
+            |k, nt| k.time = nt,
+            &remap,
+        );
+        remap_vec_keys(
+            &tr_s.scale_y,
+            &mut tr_d.scale_y,
+            orig_keys,
+            DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale },
+            |k| k.time,
+            |k, nt| k.time = nt,
+            &remap,
+        );
+        remap_vec_keys(
             &tr_s.shear,
             &mut tr_d.shear,
+            orig_keys,
+            DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear },
+            |k| k.time,
+            |k, nt| k.time = nt,
+            &remap,
+        );
+        remap_vec_keys(
+            &tr_s.shear_x,
+            &mut tr_d.shear_x,
+            orig_keys,
+            DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear },
+            |k| k.time,
+            |k, nt| k.time = nt,
+            &remap,
+        );
+        remap_vec_keys(
+            &tr_s.shear_y,
+            &mut tr_d.shear_y,
             orig_keys,
             DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear },
             |k| k.time,
@@ -413,6 +476,19 @@ pub fn apply_batch_retime(
     }
     for (s, d) in orig.deform_tracks.iter().zip(dst.deform_tracks.iter_mut()) {
         remap_vec_keys(&s.keys, &mut d.keys, orig_keys, DopeKeyTarget::DeformTrack { slot_idx: s.slot_index }, |k| k.time, |k, nt| k.time = nt, &remap);
+    }
+    for (s, d) in orig.particle_tracks.iter().zip(dst.particle_tracks.iter_mut()) {
+        let si = s.slot_index;
+        remap_vec_keys(&s.rate_scale, &mut d.rate_scale, orig_keys, DopeKeyTarget::ParticleRate { slot_idx: si }, |k| k.time, |k, nt| k.time = nt, &remap);
+        remap_vec_keys(&s.burst, &mut d.burst, orig_keys, DopeKeyTarget::ParticleBurst { slot_idx: si }, |k| k.time, |k, nt| k.time = nt, &remap);
+    }
+    for (s, d) in orig.trail_tracks.iter().zip(dst.trail_tracks.iter_mut()) {
+        let si = s.slot_index;
+        remap_vec_keys(&s.active, &mut d.active, orig_keys, DopeKeyTarget::TrailActive { slot_idx: si }, |k| k.time, |k, nt| k.time = nt, &remap);
+    }
+    for (s, d) in orig.blend_pad_tracks.iter().zip(dst.blend_pad_tracks.iter_mut()) {
+        let pi = s.pad_index;
+        remap_vec_keys(&s.xy, &mut d.xy, orig_keys, DopeKeyTarget::BlendPadXY { pad_idx: pi }, |k| k.time, |k, nt| k.time = nt, &remap);
     }
     remap_vec_keys(&orig.draw_order, &mut dst.draw_order, orig_keys, DopeKeyTarget::DrawOrder, |k| k.time, |k, nt| k.time = nt, &remap);
     // 总览行整列拖动时同步重定时该时刻的动画事件
@@ -532,6 +608,35 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
                     rel_time: k.time - min_t,
                     key: k.clone(),
                 });
+            }
+        }
+    }
+    for tr in &anim.particle_tracks {
+        let si = tr.slot_index;
+        for k in &tr.rate_scale {
+            if matches_selection(keys, DopeKeyTarget::ParticleRate { slot_idx: si }, k.time) {
+                out.push(DopeClipboardEntry::ParticleRate { slot_idx: si, rel_time: k.time - min_t, key: *k });
+            }
+        }
+        for k in &tr.burst {
+            if matches_selection(keys, DopeKeyTarget::ParticleBurst { slot_idx: si }, k.time) {
+                out.push(DopeClipboardEntry::ParticleBurst { slot_idx: si, rel_time: k.time - min_t, key: *k });
+            }
+        }
+    }
+    for tr in &anim.trail_tracks {
+        let si = tr.slot_index;
+        for k in &tr.active {
+            if matches_selection(keys, DopeKeyTarget::TrailActive { slot_idx: si }, k.time) {
+                out.push(DopeClipboardEntry::TrailActive { slot_idx: si, rel_time: k.time - min_t, key: *k });
+            }
+        }
+    }
+    for tr in &anim.blend_pad_tracks {
+        let pi = tr.pad_index;
+        for k in &tr.xy {
+            if matches_selection(keys, DopeKeyTarget::BlendPadXY { pad_idx: pi }, k.time) {
+                out.push(DopeClipboardEntry::BlendPadXY { pad_idx: pi, rel_time: k.time - min_t, key: *k });
             }
         }
     }
@@ -734,6 +839,50 @@ pub fn paste_clipboard_keys(
                 upsert_key_by_time(&mut tr.keys, k, |x| x.time);
                 record(DopeKeyTarget::DeformTrack { slot_idx: *slot_idx }, t);
             }
+            DopeClipboardEntry::ParticleRate { slot_idx, rel_time, key } => {
+                let t = (paste_at + *rel_time).clamp(0.0, duration);
+                let mut k = *key;
+                k.time = t;
+                let tr = find_or_push_particle_track(anim, *slot_idx);
+                upsert_key_by_time(&mut tr.rate_scale, k, |x| x.time);
+                record(DopeKeyTarget::ParticleRate { slot_idx: *slot_idx }, t);
+            }
+            DopeClipboardEntry::ParticleBurst { slot_idx, rel_time, key } => {
+                let t = (paste_at + *rel_time).clamp(0.0, duration);
+                let mut k = *key;
+                k.time = t;
+                let tr = find_or_push_particle_track(anim, *slot_idx);
+                upsert_key_by_time(&mut tr.burst, k, |x| x.time);
+                record(DopeKeyTarget::ParticleBurst { slot_idx: *slot_idx }, t);
+            }
+            DopeClipboardEntry::TrailActive { slot_idx, rel_time, key } => {
+                let t = (paste_at + *rel_time).clamp(0.0, duration);
+                let mut k = *key;
+                k.time = t;
+                let tr = match anim.trail_tracks.iter_mut().find(|x| x.slot_index == *slot_idx) {
+                    Some(x) => x,
+                    None => {
+                        anim.trail_tracks.push(seric_core::TrailTrack { slot_index: *slot_idx, active: Vec::new() });
+                        anim.trail_tracks.last_mut().unwrap()
+                    }
+                };
+                upsert_key_by_time(&mut tr.active, k, |x| x.time);
+                record(DopeKeyTarget::TrailActive { slot_idx: *slot_idx }, t);
+            }
+            DopeClipboardEntry::BlendPadXY { pad_idx, rel_time, key } => {
+                let t = (paste_at + *rel_time).clamp(0.0, duration);
+                let mut k = *key;
+                k.time = t;
+                let tr = match anim.blend_pad_tracks.iter_mut().find(|x| x.pad_index == *pad_idx) {
+                    Some(x) => x,
+                    None => {
+                        anim.blend_pad_tracks.push(seric_core::BlendPadTrack { pad_index: *pad_idx, xy: Vec::new() });
+                        anim.blend_pad_tracks.last_mut().unwrap()
+                    }
+                };
+                upsert_key_by_time(&mut tr.xy, k, |x| x.time);
+                record(DopeKeyTarget::BlendPadXY { pad_idx: *pad_idx }, t);
+            }
             DopeClipboardEntry::DrawOrder { rel_time, key } => {
                 let t = (paste_at + *rel_time).clamp(0.0, duration);
                 let mut k = key.clone();
@@ -759,6 +908,14 @@ fn find_or_push_bone_track(anim: &mut Animation, bone_idx: usize) -> &mut BoneTr
     }
     anim.bone_tracks.push(BoneTrack { bone_index: bone_idx, ..Default::default() });
     anim.bone_tracks.last_mut().unwrap()
+}
+
+fn find_or_push_particle_track(anim: &mut Animation, slot_idx: usize) -> &mut ParticleTrack {
+    if let Some(pos) = anim.particle_tracks.iter().position(|t| t.slot_index == slot_idx) {
+        return &mut anim.particle_tracks[pos];
+    }
+    anim.particle_tracks.push(ParticleTrack { slot_index: slot_idx, ..Default::default() });
+    anim.particle_tracks.last_mut().unwrap()
 }
 
 fn find_or_push_path_track(anim: &mut Animation, constraint_idx: usize) -> &mut PathTrack {
@@ -787,18 +944,39 @@ pub fn delete_selected_dope_keys(anim: &mut Animation, keys: &[DopeKeyId]) -> us
 
     for tr in &mut anim.bone_tracks {
         let bi = tr.bone_index;
+        let tr_t = DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate };
         let b = tr.translate.len();
-        tr.translate.retain(|k| !matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate }, k.time));
+        tr.translate.retain(|k| !matches_selection(keys, tr_t, k.time));
         purge(b, tr.translate.len());
+        let b = tr.translate_x.len();
+        tr.translate_x.retain(|k| !matches_selection(keys, tr_t, k.time));
+        purge(b, tr.translate_x.len());
+        let b = tr.translate_y.len();
+        tr.translate_y.retain(|k| !matches_selection(keys, tr_t, k.time));
+        purge(b, tr.translate_y.len());
         let b = tr.rotate.len();
         tr.rotate.retain(|k| !matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Rotate }, k.time));
         purge(b, tr.rotate.len());
+        let sc_t = DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale };
         let b = tr.scale.len();
-        tr.scale.retain(|k| !matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale }, k.time));
+        tr.scale.retain(|k| !matches_selection(keys, sc_t, k.time));
         purge(b, tr.scale.len());
+        let b = tr.scale_x.len();
+        tr.scale_x.retain(|k| !matches_selection(keys, sc_t, k.time));
+        purge(b, tr.scale_x.len());
+        let b = tr.scale_y.len();
+        tr.scale_y.retain(|k| !matches_selection(keys, sc_t, k.time));
+        purge(b, tr.scale_y.len());
+        let sh_t = DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear };
         let b = tr.shear.len();
-        tr.shear.retain(|k| !matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear }, k.time));
+        tr.shear.retain(|k| !matches_selection(keys, sh_t, k.time));
         purge(b, tr.shear.len());
+        let b = tr.shear_x.len();
+        tr.shear_x.retain(|k| !matches_selection(keys, sh_t, k.time));
+        purge(b, tr.shear_x.len());
+        let b = tr.shear_y.len();
+        tr.shear_y.retain(|k| !matches_selection(keys, sh_t, k.time));
+        purge(b, tr.shear_y.len());
     }
     for tr in &mut anim.ik_tracks {
         let b = tr.keys.len();
@@ -846,6 +1024,27 @@ pub fn delete_selected_dope_keys(anim: &mut Animation, keys: &[DopeKeyId]) -> us
         let b = tr.keys.len();
         tr.keys.retain(|k| !matches_selection(keys, DopeKeyTarget::DeformTrack { slot_idx: tr.slot_index }, k.time));
         purge(b, tr.keys.len());
+    }
+    for tr in &mut anim.particle_tracks {
+        let si = tr.slot_index;
+        let b = tr.rate_scale.len();
+        tr.rate_scale.retain(|k| !matches_selection(keys, DopeKeyTarget::ParticleRate { slot_idx: si }, k.time));
+        purge(b, tr.rate_scale.len());
+        let b = tr.burst.len();
+        tr.burst.retain(|k| !matches_selection(keys, DopeKeyTarget::ParticleBurst { slot_idx: si }, k.time));
+        purge(b, tr.burst.len());
+    }
+    for tr in &mut anim.trail_tracks {
+        let si = tr.slot_index;
+        let b = tr.active.len();
+        tr.active.retain(|k| !matches_selection(keys, DopeKeyTarget::TrailActive { slot_idx: si }, k.time));
+        purge(b, tr.active.len());
+    }
+    for tr in &mut anim.blend_pad_tracks {
+        let pi = tr.pad_index;
+        let b = tr.xy.len();
+        tr.xy.retain(|k| !matches_selection(keys, DopeKeyTarget::BlendPadXY { pad_idx: pi }, k.time));
+        purge(b, tr.xy.len());
     }
     let b = anim.draw_order.len();
     anim.draw_order.retain(|k| !matches_selection(keys, DopeKeyTarget::DrawOrder, k.time));
@@ -898,15 +1097,21 @@ pub fn offset_cycle_tracks(
         let bi = tr.bone_index;
         if has_target(DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate }) {
             count += wrap_shift_vec(&mut tr.translate, delta_t, dur, |k| k.time, |k, t| k.time = t);
+            count += wrap_shift_vec(&mut tr.translate_x, delta_t, dur, |k| k.time, |k, t| k.time = t);
+            count += wrap_shift_vec(&mut tr.translate_y, delta_t, dur, |k| k.time, |k, t| k.time = t);
         }
         if has_target(DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Rotate }) {
             count += wrap_shift_vec(&mut tr.rotate, delta_t, dur, |k| k.time, |k, t| k.time = t);
         }
         if has_target(DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale }) {
             count += wrap_shift_vec(&mut tr.scale, delta_t, dur, |k| k.time, |k, t| k.time = t);
+            count += wrap_shift_vec(&mut tr.scale_x, delta_t, dur, |k| k.time, |k, t| k.time = t);
+            count += wrap_shift_vec(&mut tr.scale_y, delta_t, dur, |k| k.time, |k, t| k.time = t);
         }
         if has_target(DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear }) {
             count += wrap_shift_vec(&mut tr.shear, delta_t, dur, |k| k.time, |k, t| k.time = t);
+            count += wrap_shift_vec(&mut tr.shear_x, delta_t, dur, |k| k.time, |k, t| k.time = t);
+            count += wrap_shift_vec(&mut tr.shear_y, delta_t, dur, |k| k.time, |k, t| k.time = t);
         }
     }
     for tr in &mut anim.ik_tracks {
@@ -949,6 +1154,27 @@ pub fn offset_cycle_tracks(
             count += wrap_shift_vec(&mut tr.keys, delta_t, dur, |k| k.time, |k, t| k.time = t);
         }
     }
+    for tr in &mut anim.particle_tracks {
+        let si = tr.slot_index;
+        if has_target(DopeKeyTarget::ParticleRate { slot_idx: si }) {
+            count += wrap_shift_vec(&mut tr.rate_scale, delta_t, dur, |k| k.time, |k, t| k.time = t);
+        }
+        if has_target(DopeKeyTarget::ParticleBurst { slot_idx: si }) {
+            count += wrap_shift_vec(&mut tr.burst, delta_t, dur, |k| k.time, |k, t| k.time = t);
+        }
+    }
+    for tr in &mut anim.trail_tracks {
+        let si = tr.slot_index;
+        if has_target(DopeKeyTarget::TrailActive { slot_idx: si }) {
+            count += wrap_shift_vec(&mut tr.active, delta_t, dur, |k| k.time, |k, t| k.time = t);
+        }
+    }
+    for tr in &mut anim.blend_pad_tracks {
+        let pi = tr.pad_index;
+        if has_target(DopeKeyTarget::BlendPadXY { pad_idx: pi }) {
+            count += wrap_shift_vec(&mut tr.xy, delta_t, dur, |k| k.time, |k, t| k.time = t);
+        }
+    }
     if has_target(DopeKeyTarget::DrawOrder) {
         count += wrap_shift_vec(&mut anim.draw_order, delta_t, dur, |k| k.time, |k, t| k.time = t);
     }
@@ -976,6 +1202,7 @@ mod tests {
                 ],
                 scale: Vec::new(),
                 shear: Vec::new(),
+                ..Default::default()
             }],
             path_tracks: vec![PathTrack {
                 constraint_index: 0,
@@ -993,6 +1220,9 @@ mod tests {
             ik_tracks: Vec::new(),
             transform_tracks: Vec::new(),
             physics_tracks: Vec::new(),
+            particle_tracks: Vec::new(),
+            trail_tracks: Vec::new(),
+            blend_pad_tracks: Vec::new(),
         }
     }
 

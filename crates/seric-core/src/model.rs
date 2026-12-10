@@ -35,6 +35,7 @@ pub enum InheritMode {
     OnlyTranslation = 1,
     NoRotation = 2,
     NoScale = 3,
+    NoScaleOrReflection = 4,
 }
 
 impl InheritMode {
@@ -44,6 +45,7 @@ impl InheritMode {
             1 => Ok(Self::OnlyTranslation),
             2 => Ok(Self::NoRotation),
             3 => Ok(Self::NoScale),
+            4 => Ok(Self::NoScaleOrReflection),
             _ => Err(format!("无效的继承模式编号: {v}")),
         }
     }
@@ -100,18 +102,28 @@ impl Default for BonePose {
 impl BonePose {
     // 姿态插值（混合阶段自动按最短弧插值旋转，避免跨 360° 甩骨弹跳）
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
+        self.lerp_with_mode(other, alpha, true)
+    }
+
+    // 支持可选最短弧或线性角插值（shortest_rotation=false 用于多圈连续旋转）
+    pub fn lerp_with_mode(self, other: Self, alpha: f32, shortest_rotation: bool) -> Self {
         if alpha >= 1.0 - 1e-6 {
             return other;
         }
         if alpha <= 1e-6 {
             return self;
         }
-        let mut drot = (other.rotation - self.rotation) % 360.0;
-        if drot > 180.0 {
-            drot -= 360.0;
-        } else if drot < -180.0 {
-            drot += 360.0;
-        }
+        let drot = if shortest_rotation {
+            let mut d = (other.rotation - self.rotation) % 360.0;
+            if d > 180.0 {
+                d -= 360.0;
+            } else if d < -180.0 {
+                d += 360.0;
+            }
+            d
+        } else {
+            other.rotation - self.rotation
+        };
         Self {
             x: self.x + (other.x - self.x) * alpha,
             y: self.y + (other.y - self.y) * alpha,
@@ -384,6 +396,8 @@ pub enum Attachment {
     Path(PathAttachment),
     BoundingBox(BoundingBoxAttachment),
     Point(PointAttachment),
+    Particle(crate::particles::ParticleAttachment),
+    Trail(crate::trails::TrailAttachment),
 }
 
 impl Attachment {
@@ -395,6 +409,8 @@ impl Attachment {
             Self::Path(p) => &p.name,
             Self::BoundingBox(b) => &b.name,
             Self::Point(pt) => &pt.name,
+            Self::Particle(ptl) => &ptl.name,
+            Self::Trail(tr) => &tr.name,
         }
     }
 }
@@ -511,6 +527,16 @@ pub enum PathSpacingMode {
     Fixed,
     Percent,
     Length,
+    Proportional,
+}
+
+// 路径约束骨骼朝向模式（切线、链式首尾对齐或链式拉伸对齐）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PathRotateMode {
+    #[default]
+    Tangent,
+    Chain,
+    ChainScale,
 }
 
 // Path 路径跟随约束
@@ -527,6 +553,8 @@ pub struct PathConstraint {
     pub position_percent: bool,
     #[serde(default)]
     pub spacing_mode: PathSpacingMode,
+    #[serde(default)]
+    pub rotate_mode: PathRotateMode,
     #[serde(default)]
     pub offset_rotation: f32,
 }
@@ -824,10 +852,22 @@ pub struct KeyframeDeform {
 pub struct BoneTrack {
     pub bone_index: usize,
     pub translate: Vec<KeyframeVec2>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translate_x: Vec<KeyframeF32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translate_y: Vec<KeyframeF32>,
     pub rotate: Vec<KeyframeF32>,
     pub scale: Vec<KeyframeVec2>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scale_x: Vec<KeyframeF32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scale_y: Vec<KeyframeF32>,
     #[serde(default)]
     pub shear: Vec<KeyframeVec2>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shear_x: Vec<KeyframeF32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shear_y: Vec<KeyframeF32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -903,7 +943,17 @@ pub struct EventKeyframe {
     pub string_value: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+// 粒子发射器时间轴轨道（控制发射速率倍率与定点瞬间爆发数量）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ParticleTrack {
+    pub slot_index: usize,
+    #[serde(default)]
+    pub rate_scale: Vec<KeyframeF32>,
+    #[serde(default)]
+    pub burst: Vec<KeyframeF32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Animation {
     pub name: String,
     pub duration: f32,
@@ -920,6 +970,12 @@ pub struct Animation {
     pub path_tracks: Vec<PathTrack>,
     #[serde(default)]
     pub physics_tracks: Vec<PhysicsTrack>,
+    #[serde(default)]
+    pub particle_tracks: Vec<ParticleTrack>,
+    #[serde(default)]
+    pub trail_tracks: Vec<crate::trails::TrailTrack>,
+    #[serde(default)]
+    pub blend_pad_tracks: Vec<crate::blend_pad::BlendPadTrack>,
     #[serde(default)]
     pub draw_order: Vec<DrawOrderKeyframe>,
     #[serde(default)]
@@ -1010,6 +1066,12 @@ pub struct SkeletonData {
     pub control_pins: Vec<ControlPin>,
     #[serde(default)]
     pub audio_tracks: Vec<AudioClipTrack>,
+    // 2.5D 二维姿态混合盘列表（支持互动摇杆、视线追踪与时间轴动画）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blend_pads: Vec<crate::blend_pad::BlendPad2D>,
+    // 可选内置动画状态机配置（支持节点编排、1D 混合树与试玩按键）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_machine: Option<crate::state_machine::StateMachineData>,
     // 记录当前工程上次使用的自动网格生成参数（随工程持久化）
     #[serde(default, skip_serializing_if = "crate::mesh_autofit::AutoMeshSettings::is_default")]
     pub auto_mesh_settings: crate::mesh_autofit::AutoMeshSettings,

@@ -1,6 +1,7 @@
 // 图像与插槽属性页：仅保留选图、绑定骨骼、渲染混合、贴图、序列帧、链接网格与权重数据表
 
 use crate::app::{EditorMode, SericApp};
+use crate::config::keymap::ShortcutAction;
 use crate::ui::icons::{self, Icon};
 use crate::ui::shared_widgets;
 use crate::ui::theme::{self, bone_weight_color};
@@ -78,11 +79,10 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     };
 
     let mut slot_list_mutated = false;
-    theme::sub_panel(ui, "插槽属性、骨骼绑定与层级", true, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("名称").color(theme::palette().text_muted));
+    theme::sub_panel(ui, lang.text("插槽属性、骨骼绑定与层级", "Slot Properties & Layer"), true, |ui| {
+        theme::form_row(ui, lang.text("名称", "Name"), |ui, w| {
             let mut slot_name = app.document.skeleton.slots[slot_idx].name.clone();
-            let name_resp = ui.text_edit_singleline(&mut slot_name);
+            let name_resp = ui.add_sized([w, theme::form_row_height()], egui::TextEdit::singleline(&mut slot_name));
             shared_widgets::record_text_edit_undo(&name_resp, &mut app.document.history, &app.document.skeleton);
             if name_resp.changed() {
                 app.document.skeleton.slots[slot_idx].name = slot_name;
@@ -98,55 +98,53 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             .map(|b| b.name.clone())
             .unwrap_or_else(|| "-".to_string());
         let mut rebind_bone: Option<usize> = None;
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(app.config.language.text("绑定骨骼", "Bind Bone"))
-                    .color(theme::palette().text_muted),
-            );
-            egui::ComboBox::from_id_salt(("slot_rebind_bone", slot_idx))
-                .width(ui.available_width().max(110.0))
-                .selected_text(cur_bname)
-                .show_ui(ui, |ui| {
-                    for (bi, b) in app.document.skeleton.bones.iter().enumerate() {
-                        if ui.selectable_label(cur_bone == bi, &b.name).clicked() {
-                            rebind_bone = Some(bi);
-                        }
+        theme::form_combo(
+            ui,
+            ("slot_rebind_bone", slot_idx),
+            lang.text("绑定骨骼", "Bind Bone"),
+            cur_bname,
+            |ui| {
+                for (bi, b) in app.document.skeleton.bones.iter().enumerate() {
+                    if ui.selectable_label(cur_bone == bi, &b.name).clicked() {
+                        rebind_bone = Some(bi);
                     }
-                });
-        });
+                }
+            },
+        );
         if let Some(bi) = rebind_bone {
             app.rebind_slot_to_bone(slot_idx, bi);
         }
-        ui.horizontal(|ui| {
-            let lang = app.config.language;
+        theme::form_row(ui, lang.text("显隐层级", "Display"), |ui, _| {
             let mut vis = app.document.skeleton.slots[slot_idx].visible;
             if ui.checkbox(&mut vis, lang.text("可见", "Visible")).changed() {
                 app.push_history_snapshot();
                 app.document.skeleton.slots[slot_idx].visible = vis;
                 app.refresh_pose();
             }
-            if icons::flat_icon_button(ui, Icon::ArrowUp, 13.0, theme::palette().text_primary, lang.text("上移绘制层级", "Move Up"))
-                .clicked()
-            {
-                app.step_slot_draw_order(slot_idx, true);
-                slot_list_mutated = true;
-            } else if icons::flat_icon_button(ui, Icon::ArrowDown, 13.0, theme::palette().text_primary, lang.text("下移绘制层级", "Move Down"))
-                .clicked()
-            {
-                app.step_slot_draw_order(slot_idx, false);
-                slot_list_mutated = true;
-            } else if icons::flat_icon_button(ui, Icon::Trash, 13.0, theme::AUTO_KEY_RED, lang.text("删除插槽", "Delete Slot"))
-                .clicked()
-            {
-                app.remove_slot(slot_idx);
-                slot_list_mutated = true;
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if icons::flat_icon_button(ui, Icon::Trash, 13.0, theme::AUTO_KEY_RED, lang.text("删除插槽", "Delete Slot"))
+                    .clicked()
+                {
+                    app.remove_slot(slot_idx);
+                    slot_list_mutated = true;
+                } else if icons::flat_icon_button(ui, Icon::ArrowDown, 13.0, theme::palette().text_primary, lang.text("下移绘制层级", "Move Down"))
+                    .clicked()
+                {
+                    app.step_slot_draw_order(slot_idx, false);
+                    slot_list_mutated = true;
+                } else if icons::flat_icon_button(ui, Icon::ArrowUp, 13.0, theme::palette().text_primary, lang.text("上移绘制层级", "Move Up"))
+                    .clicked()
+                {
+                    app.step_slot_draw_order(slot_idx, true);
+                    slot_list_mutated = true;
+                }
+            });
         });
         if slot_list_mutated {
             return;
         }
 
-        let lang = app.config.language;
         let mut s_col = app
             .document.instance
             .slot_states
@@ -154,8 +152,7 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             .map(|s| s.color)
             .unwrap_or(app.document.skeleton.slots[slot_idx].color);
         let mut rgba = [s_col.r, s_col.g, s_col.b, s_col.a];
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(lang.text("插槽色/透明", "Slot Tint")).color(theme::palette().text_muted));
+        theme::form_row(ui, lang.text("插槽色", "Slot Tint"), |ui, _| {
             let col_resp = ui.color_edit_button_rgba_unmultiplied(&mut rgba);
             if app.view.mode == EditorMode::Setup {
                 let mut col_undo = shared_widgets::UndoCapture::default();
@@ -172,34 +169,37 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
             }
             if app.view.mode == EditorMode::Animate {
-                if icons::flat_icon_button(
-                    ui,
-                    Icon::Keyframe,
-                    13.0,
-                    theme::KEY_YELLOW,
-                    lang.text("在当前帧打插槽颜色关键帧", "Key Slot Color"),
-                )
-                .clicked()
-                {
-                    app.upsert_slot_color_keyframe(slot_idx, s_col);
-                }
-                let cur_vis = app
-                    .document.instance
-                    .slot_states
-                    .get(slot_idx)
-                    .map(|s| s.visible)
-                    .unwrap_or(true);
-                if icons::flat_icon_button(
-                    ui,
-                    if cur_vis { Icon::EyeOpen } else { Icon::EyeClosed },
-                    13.0,
-                    theme::palette().accent_warm,
-                    lang.text("在当前帧切换并写入显隐关键帧", "Toggle & Key Slot Visibility"),
-                )
-                .clicked()
-                {
-                    app.upsert_slot_visible_keyframe(slot_idx, !cur_vis);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let cur_vis = app
+                        .document.instance
+                        .slot_states
+                        .get(slot_idx)
+                        .map(|s| s.visible)
+                        .unwrap_or(true);
+                    if icons::flat_icon_button(
+                        ui,
+                        if cur_vis { Icon::EyeOpen } else { Icon::EyeClosed },
+                        13.0,
+                        theme::palette().accent_warm,
+                        lang.text("在当前帧切换并写入显隐关键帧", "Toggle & Key Slot Visibility"),
+                    )
+                    .clicked()
+                    {
+                        app.upsert_slot_visible_keyframe(slot_idx, !cur_vis);
+                    }
+                    if icons::flat_icon_button(
+                        ui,
+                        Icon::Keyframe,
+                        13.0,
+                        theme::KEY_YELLOW,
+                        lang.text("在当前帧打插槽颜色关键帧", "Key Slot Color"),
+                    )
+                    .clicked()
+                    {
+                        app.upsert_slot_color_keyframe(slot_idx, s_col);
+                    }
+                });
             }
         });
 
@@ -210,8 +210,7 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             .map(|s| s.dark_color)
             .unwrap_or(app.document.skeleton.slots[slot_idx].dark_color);
         let mut dark_rgb = [d_col.r, d_col.g, d_col.b];
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(lang.text("暗部染色(双色)", "Dark Tint")).color(theme::palette().text_muted));
+        theme::form_row(ui, lang.text("暗部染色", "Dark Tint"), |ui, _| {
             let dark_resp = ui.color_edit_button_rgb(&mut dark_rgb);
             if app.view.mode == EditorMode::Setup {
                 let mut dark_undo = shared_widgets::UndoCapture::default();
@@ -227,28 +226,35 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                     app.upsert_slot_dark_color_keyframe(slot_idx, d_col);
                 }
             }
-            if app.view.mode == EditorMode::Animate
-                && icons::flat_icon_button(
-                    ui,
-                    Icon::Keyframe,
-                    13.0,
-                    theme::KEY_YELLOW,
-                    lang.text("在当前帧打暗部染色关键帧", "Key Dark Tint"),
-                )
-                .clicked()
-            {
-                app.upsert_slot_dark_color_keyframe(slot_idx, d_col);
+            if app.view.mode == EditorMode::Animate {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::flat_icon_button(
+                        ui,
+                        Icon::Keyframe,
+                        13.0,
+                        theme::KEY_YELLOW,
+                        lang.text("在当前帧打暗部染色关键帧", "Key Dark Tint"),
+                    )
+                    .clicked()
+                    {
+                        app.upsert_slot_dark_color_keyframe(slot_idx, d_col);
+                    }
+                });
             }
         });
 
         let mut blend = app.document.skeleton.slots[slot_idx].blend_mode;
-        egui::ComboBox::from_label("混合模式")
-            .selected_text(blend_label(blend))
-            .show_ui(ui, |ui| {
+        theme::form_combo(
+            ui,
+            ("slot_blend_mode", slot_idx),
+            lang.text("混合模式", "Blend"),
+            blend_label(blend),
+            |ui| {
                 for m in [BlendMode::Normal, BlendMode::Additive, BlendMode::Multiply, BlendMode::Screen] {
                     ui.selectable_value(&mut blend, m, blend_label(m));
                 }
-            });
+            },
+        );
         if blend != app.document.skeleton.slots[slot_idx].blend_mode {
             app.push_history_snapshot();
             app.document.skeleton.slots[slot_idx].blend_mode = blend;
@@ -273,21 +279,22 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                 .resolve_attachment(&app.document.skeleton, slot_idx)
                 .map(|a| a.name().to_string());
             let mut key_att: Option<Option<String>> = None;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(lang.text("帧附件", "Key Att")).color(theme::palette().text_muted));
-                egui::ComboBox::from_id_salt(("slot_att_key", slot_idx))
-                    .selected_text(cur_att.as_deref().unwrap_or(lang.text("（空/隐藏）", "(None)")))
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(cur_att.is_none(), lang.text("（空/隐藏）", "(None)")).clicked() {
-                            key_att = Some(None);
+            theme::form_combo(
+                ui,
+                ("slot_att_key", slot_idx),
+                lang.text("帧附件", "Key Att"),
+                cur_att.as_deref().unwrap_or(lang.text("（空/隐藏）", "(None)")),
+                |ui| {
+                    if ui.selectable_label(cur_att.is_none(), lang.text("（空/隐藏）", "(None)")).clicked() {
+                        key_att = Some(None);
+                    }
+                    for name in &candidate_names {
+                        if ui.selectable_label(cur_att.as_deref() == Some(name.as_str()), name).clicked() {
+                            key_att = Some(Some(name.clone()));
                         }
-                        for name in &candidate_names {
-                            if ui.selectable_label(cur_att.as_deref() == Some(name.as_str()), name).clicked() {
-                                key_att = Some(Some(name.clone()));
-                            }
-                        }
-                    });
-            });
+                    }
+                },
+            );
             if let Some(next_att) = key_att {
                 app.upsert_slot_attachment_keyframe(slot_idx, next_att);
             }
@@ -331,12 +338,29 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     let mut do_sync_linked = false;
     let mut pending_link_to: Option<(usize, String)> = None;
     let mut clear_weights = false;
+    let mut pending_mirror_weights: Option<bool> = None;
+    let mut pending_mirror_partner = false;
+    let mut pending_prune_weights = false;
+    let mut pending_weld_weights = false;
+    let mut pending_particle_act = super::particle_panel::ParticlePanelActions::default();
+    let mut pending_trail_act = super::trail_panel::TrailPanelActions::default();
     let mut pending_vertex_weight: Option<(Vec<usize>, usize, f32, bool)> = None;
     let mut att_changed = false;
     let mut att_undo = shared_widgets::UndoCapture::default();
     let orig_att = app.document.attachment(slot_idx).cloned();
     let mut auto_max_bones = app.mesh.weight_auto_max_bones;
     let mut auto_falloff = app.mesh.weight_auto_falloff;
+    let mut weight_mirror_x = app.mesh.weight_mirror_x;
+    let ptl_live_count = app.document.instance.active_particle_count(slot_idx);
+    let tr_live_points = app.document.instance.active_trail_points(slot_idx);
+    let is_playing = app.document.playing;
+    let mut ptl_solo_preview = app.view.particle_solo_preview;
+    let mut ptl_quick_burst = app.view.particle_quick_burst;
+    let ptl_key_toggle = app.config.keymap.label(ShortcutAction::InsertKeyframe);
+    let ptl_key_burst = app.config.keymap.label(ShortcutAction::KeyAllChannels);
+    let partner_slot_name = app
+        .find_symmetric_mesh_slot(slot_idx)
+        .and_then(|pi| app.document.skeleton.slots.get(pi).map(|s| s.name.clone()));
     let paint_bone = app.mesh.weight_paint_bone.min(bone_names.len().saturating_sub(1));
     let selected_verts = app.selected_mesh_vertex_list(slot_idx);
     let subdiv_summary_lbl = app.image_subdiv_summary(slot_idx).map(|s| s.label());
@@ -355,9 +379,12 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                             .map(|(_, n)| n.clone())
                             .unwrap_or_else(|| format!("Texture #{}", reg.texture_id))
                     };
-                    egui::ComboBox::from_label(lang.text("绑定贴图", "Texture"))
-                        .selected_text(current_tex_name)
-                        .show_ui(ui, |ui| {
+                    theme::form_combo(
+                        ui,
+                        ("region_tex_pick", slot_idx),
+                        lang.text("绑定贴图", "Texture"),
+                        current_tex_name,
+                        |ui| {
                             if ui.selectable_value(&mut reg.texture_id, 0, lang.text("无（纯色块）", "None (Solid)")).changed() {
                                 att_undo.observe_discrete(true);
                                 att_changed = true;
@@ -368,11 +395,11 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                                     att_changed = true;
                                 }
                             }
-                        });
+                        },
+                    );
 
                     let mut rgba = [reg.color.r, reg.color.g, reg.color.b, reg.color.a];
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(lang.text("染色", "Color")).color(theme::palette().text_muted));
+                    theme::form_row(ui, lang.text("染色", "Color"), |ui, _| {
                         let c_resp = ui.color_edit_button_rgba_unmultiplied(&mut rgba);
                         if att_undo.observe_color(ui, &c_resp) {
                             reg.color = Color::new(rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -380,11 +407,27 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                         }
                     });
 
-                    let rx = theme::axis_drag_value(ui, lang.text("偏移 X", "Off X"), theme::AXIS_X, &mut reg.x, 0.5, "");
-                    let ry = theme::axis_drag_value(ui, lang.text("偏移 Y", "Off Y"), theme::AXIS_Y, &mut reg.y, 0.5, "");
+                    let (rx, ry) = theme::axis_pair_drag_value(
+                        ui,
+                        lang.text("偏移", "Offset"),
+                        &mut reg.x,
+                        &mut reg.y,
+                        0.5,
+                        "",
+                        theme::AXIS_X,
+                        theme::AXIS_Y,
+                    );
                     let rrot = theme::axis_drag_value(ui, lang.text("旋转", "Rot"), theme::AXIS_ROT, &mut reg.rotation, 0.5, "°");
-                    let rw = theme::axis_drag_value(ui, lang.text("宽度", "W"), theme::AXIS_X, &mut reg.width, 1.0, "");
-                    let rh = theme::axis_drag_value(ui, lang.text("高度", "H"), theme::AXIS_Y, &mut reg.height, 1.0, "");
+                    let (rw, rh) = theme::axis_pair_drag_value(
+                        ui,
+                        lang.text("尺寸", "Size"),
+                        &mut reg.width,
+                        &mut reg.height,
+                        1.0,
+                        "",
+                        theme::AXIS_X,
+                        theme::AXIS_Y,
+                    );
                     att_changed |= att_undo.observe_drag(&rx)
                         | att_undo.observe_drag(&ry)
                         | att_undo.observe_drag(&rrot)
@@ -432,7 +475,7 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                             if mesh.weights.is_empty() { lang.text("刚性", "Rigid") } else { lang.text("已绑定权重", "Weighted") }
                         ))
                         .size(11.5)
-                        .color(Color32::from_rgb(108, 232, 198)),
+                        .color(theme::ink_color(Color32::from_rgb(108, 232, 198))),
                     );
                     let mut rgba = [mesh.color.r, mesh.color.g, mesh.color.b, mesh.color.a];
                     ui.horizontal(|ui| {
@@ -449,7 +492,7 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                     if let Some(lm) = mesh.parent_mesh.as_mut() {
                         let src_slot_lbl = slot_names.get(lm.slot_index).map(String::as_str).unwrap_or("?");
                         ui.colored_label(
-                            Color32::from_rgb(76, 224, 212),
+                            theme::ink_color(Color32::from_rgb(76, 224, 212)),
                             egui::RichText::new(format!(
                                 "{} {} / {}",
                                 lang.text("链接源网格:", "Linked To:"),
@@ -493,24 +536,88 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                 theme::sub_panel(ui, lang.text("权重参数与顶点明细 (Weight Data)", "Weight Data"), true, |ui| {
                     if target_mesh_count > 1 {
                         ui.colored_label(
-                            Color32::from_rgb(76, 224, 212),
+                            theme::ink_color(Color32::from_rgb(76, 224, 212)),
                             egui::RichText::new(format!(
                                 "已多选 {target_mesh_count} 个网格：权重工具将同步生效"
                             ))
                             .size(11.0),
                         );
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(lang.text("自动绑定最多骨数", "Max Bones")).size(11.0).color(theme::palette().text_muted));
-                        ui.add(egui::DragValue::new(&mut auto_max_bones).range(1..=4));
-                        ui.label(egui::RichText::new(lang.text("距离衰减", "Falloff")).size(11.0).color(theme::palette().text_muted));
-                        ui.add(egui::DragValue::new(&mut auto_falloff).range(1.0..=5.0).speed(0.1).max_decimals(1));
+                    theme::form_pair_row(
+                        ui,
+                        lang.text("最多骨数", "Max Bones"),
+                        |ui, w| {
+                            ui.add_sized([w, theme::form_row_height()], egui::DragValue::new(&mut auto_max_bones).range(1..=4));
+                        },
+                        lang.text("距离衰减", "Falloff"),
+                        |ui, w| {
+                            ui.add_sized(
+                                [w, theme::form_row_height()],
+                                egui::DragValue::new(&mut auto_falloff).range(1.0..=5.0).speed(0.1).max_decimals(1),
+                            );
+                        },
+                    );
+                    if !mesh.weights.is_empty() {
+                        ui.add_space(3.0);
+                        let w = ui.available_width();
+                        if theme::tidy_button(ui, lang.text("恢复刚性绑定", "Restore Rigid Binding"), w).clicked() {
+                            clear_weights = true;
+                        }
+                    }
+                    ui.separator();
+                    ui.checkbox(
+                        &mut weight_mirror_x,
+                        lang.text("镜像笔刷 (X 对称实时绘制)", "Mirror Brush (Live X Symmetry)"),
+                    )
+                    .on_hover_text(lang.text(
+                        "开启后，权重笔刷沿 X = 0 同步绘制对侧顶点并自动配对左右骨骼",
+                        "Paint mirrored weights across X = 0 with automatic L/R bone pairing",
+                    ));
+                    ui.add_space(3.0);
+                    theme::equal_columns_row(ui, 2, 6.0, |ui, ci, w| match ci {
+                        0 => {
+                            if theme::tidy_button(ui, lang.text("左 → 右镜像", "Mirror L → R"), w)
+                                .on_hover_text(lang.text("按 X = 0 将左侧蒙皮权重对称镜像到右侧", "Mirror weights from left to right across X = 0"))
+                                .clicked()
+                            {
+                                pending_mirror_weights = Some(true);
+                            }
+                        }
+                        _ => {
+                            if theme::tidy_button(ui, lang.text("右 → 左镜像", "Mirror R → L"), w)
+                                .on_hover_text(lang.text("按 X = 0 将右侧蒙皮权重对称镜像到左侧", "Mirror weights from right to left across X = 0"))
+                                .clicked()
+                            {
+                                pending_mirror_weights = Some(false);
+                            }
+                        }
                     });
-                    if !mesh.weights.is_empty() && ui.small_button(lang.text("恢复刚性绑定", "Restore Rigid Binding")).clicked() {
-                        clear_weights = true;
+                    ui.add_space(4.0);
+                    theme::equal_columns_row(ui, 2, 6.0, |ui, ci, w| match ci {
+                        0 => {
+                            if theme::tidy_button(ui, lang.text("修剪碎权重", "Prune Weights"), w).clicked() {
+                                pending_prune_weights = true;
+                            }
+                        }
+                        _ => {
+                            if theme::tidy_button(ui, lang.text("缝合接缝", "Weld Seam"), w).clicked() {
+                                pending_weld_weights = true;
+                            }
+                        }
+                    });
+                    if let Some(pname) = &partner_slot_name {
+                        ui.add_space(4.0);
+                        let lbl = format!("{} → {pname}", lang.text("跨网格镜像到", "Mirror →"));
+                        let w = ui.available_width();
+                        if theme::tidy_button(ui, &lbl, w)
+                            .on_hover_text(lang.text("将当前网格权重跨插槽对称镜像到配对网格", "Mirror weights across to symmetric partner mesh"))
+                            .clicked()
+                        {
+                            pending_mirror_partner = true;
+                        }
                     }
 
-                    // 单顶点完整影响骨骼明细表（查看并逐骨微调权重）
+                    // 单顶点完整影响骨骼明细表（定宽骨名列 + 统一滑杆对齐）
                     if selected_verts.len() == 1 {
                         ui.separator();
                         let vi = selected_verts[0];
@@ -520,12 +627,20 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                                 .strong(),
                         );
                         if let Some(list) = mesh.weights.get(vi) && !list.is_empty() {
+                            let row_h = theme::form_row_height();
                             for bw in list {
                                 let bname = bone_names.get(bw.bone_index).map(String::as_str).unwrap_or("-");
                                 let mut pct = (bw.weight * 100.0).round();
                                 ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
                                     ui.colored_label(bone_weight_color(bw.bone_index), "●");
-                                    ui.label(egui::RichText::new(bname).size(11.0));
+                                    ui.add_sized(
+                                        [68.0, row_h],
+                                        egui::Label::new(egui::RichText::new(bname).size(11.0)).truncate(),
+                                    )
+                                    .on_hover_text(bname);
+                                    let sw = (ui.available_width() - 48.0).max(40.0);
+                                    ui.spacing_mut().slider_width = sw;
                                     let w_resp = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%"));
                                     if att_undo.observe_drag(&w_resp) {
                                         pending_vertex_weight = Some((vec![vi], bw.bone_index, (pct / 100.0).clamp(0.0, 1.0), false));
@@ -565,9 +680,12 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                         .and_then(|ei| slot_names.get(ei))
                         .map(String::as_str)
                         .unwrap_or(lang.text("裁剪至最顶层", "Clip To Top"));
-                    egui::ComboBox::from_label(lang.text("结束插槽", "End Slot"))
-                        .selected_text(end_label)
-                        .show_ui(ui, |ui| {
+                    theme::form_combo(
+                        ui,
+                        ("clip_end_slot", slot_idx),
+                        lang.text("结束插槽", "End Slot"),
+                        end_label,
+                        |ui| {
                             if ui.selectable_value(&mut clip.end_slot, None, lang.text("裁剪至最顶层", "Clip To Top")).changed() {
                                 att_undo.observe_discrete(true);
                                 att_changed = true;
@@ -578,7 +696,8 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                                     att_changed = true;
                                 }
                             }
-                        });
+                        },
+                    );
                     ui.label(
                         egui::RichText::new(format!("{} 个遮罩顶点", clip.polygon.len()))
                             .size(11.5)
@@ -648,6 +767,40 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                     }
                 });
             }
+            Attachment::Particle(ptl) => {
+                let ptl_ctx = super::particle_panel::ParticlePanelContext {
+                    live_count: ptl_live_count,
+                    playing: is_playing,
+                    solo_preview: &mut ptl_solo_preview,
+                    quick_burst: &mut ptl_quick_burst,
+                    key_toggle_shortcut: ptl_key_toggle.clone(),
+                    key_burst_shortcut: ptl_key_burst.clone(),
+                };
+                pending_particle_act = super::particle_panel::show_particle_inspector(
+                    ui,
+                    ptl,
+                    &tex_list,
+                    lang,
+                    &mut att_undo,
+                    ptl_ctx,
+                );
+                att_changed |= pending_particle_act.changed;
+            }
+            Attachment::Trail(tr) => {
+                let tr_ctx = super::trail_panel::TrailPanelContext {
+                    live_points: tr_live_points,
+                    key_toggle_shortcut: ptl_key_toggle.clone(),
+                };
+                pending_trail_act = super::trail_panel::show_trail_inspector(
+                    ui,
+                    tr,
+                    &tex_list,
+                    lang,
+                    &mut att_undo,
+                    tr_ctx,
+                );
+                att_changed |= pending_trail_act.changed;
+            }
             Attachment::Path(path) => {
                 theme::sub_panel(ui, lang.text("路径附件 (Path)", "Path Attachment"), true, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -710,7 +863,7 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                                 ui.label(
                                     egui::RichText::new(format!("K{k}"))
                                         .strong()
-                                        .color(Color32::from_rgb(80, 225, 175)),
+                                        .color(theme::ink_color(Color32::from_rgb(80, 225, 175))),
                                 );
                                 let rx = ui.add(egui::DragValue::new(&mut path.points[an_i].x).speed(1.0).prefix("X:"));
                                 let ry = ui.add(egui::DragValue::new(&mut path.points[an_i].y).speed(1.0).prefix("Y:"));
@@ -785,8 +938,79 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
 
     app.mesh.weight_auto_max_bones = auto_max_bones;
     app.mesh.weight_auto_falloff = auto_falloff;
+    app.mesh.weight_mirror_x = weight_mirror_x;
+    app.view.particle_solo_preview = ptl_solo_preview;
+    app.view.particle_quick_burst = ptl_quick_burst;
 
-    if do_create_linked {
+    if pending_particle_act.changed {
+        app.tutorial.push_event("particle_modified");
+    }
+    if pending_trail_act.changed {
+        app.tutorial.push_event("trail_modified");
+    }
+    for (target, rect) in [
+        ("preset_glow_dust", pending_particle_act.glow_dust_rect),
+        ("preset_energy_arc", pending_trail_act.energy_arc_rect),
+        ("property_particle_stop", pending_particle_act.stop_rect),
+        ("property_particle_burst", pending_particle_act.burst_rect),
+        ("property_trail_start", pending_trail_act.start_rect),
+        ("property_trail_cut", pending_trail_act.cut_rect),
+    ] {
+        if let Some(rect) = rect {
+            app.record_tutorial_target(target, rect);
+        }
+    }
+    if let Some(r) = pending_particle_act.presets_rect {
+        app.record_tutorial_target("panel_particle_presets", r);
+    }
+    if let Some(r) = pending_particle_act.key_buttons_rect {
+        app.record_tutorial_target("btn_particle_keys", r);
+    }
+    if let Some(r) = pending_trail_act.presets_rect {
+        app.record_tutorial_target("panel_trail_presets", r);
+    }
+    if let Some(r) = pending_trail_act.key_buttons_rect {
+        app.record_tutorial_target("btn_trail_keys", r);
+    }
+    if let Some(preset) = pending_particle_act.applied_preset
+        && let Some(slot) = app.document.skeleton.slots.get_mut(slot_idx)
+    {
+        slot.blend_mode = preset.recommended_blend();
+        if preset == seric_core::ParticlePreset::GlowDust {
+            app.tutorial.push_event("particle_glow_dust_applied");
+        }
+    }
+    let need_paused_sim_reset = pending_particle_act.changed
+        && !app.document.playing
+        && !app.view.particle_solo_preview
+        && matches!(
+            app.document.attachment(slot_idx),
+            Some(Attachment::Particle(p)) if p.world_space && p.prewarm
+        );
+    if pending_particle_act.reset_sim || need_paused_sim_reset {
+        app.reset_particle_sim(slot_idx);
+    }
+    if let Some(preset) = pending_trail_act.applied_preset
+        && let Some(slot) = app.document.skeleton.slots.get_mut(slot_idx)
+    {
+        slot.blend_mode = match preset {
+            seric_core::TrailPreset::SilkRibbon => BlendMode::Normal,
+            _ => BlendMode::Additive,
+        };
+        if preset == seric_core::TrailPreset::EnergyArc {
+            app.tutorial.push_event("trail_energy_arc_applied");
+        }
+    }
+    if pending_trail_act.reset_sim {
+        app.reset_trail_sim(slot_idx);
+    }
+    if let Some(active) = pending_trail_act.key_active {
+        app.key_trail_active_at_playhead(slot_idx, active);
+    } else if let Some(rate) = pending_particle_act.key_rate {
+        app.key_particle_rate_at_playhead(slot_idx, rate);
+    } else if let Some(burst) = pending_particle_act.key_burst {
+        app.key_particle_burst_at_playhead(slot_idx, burst);
+    } else if do_create_linked {
         app.create_linked_mesh_from_selected();
     } else if do_unlink_mesh {
         app.unlink_selected_mesh();
@@ -810,6 +1034,14 @@ pub(super) fn show_slot_tab(app: &mut SericApp, ui: &mut egui::Ui) {
         app.status_message = "已同步链接网格拓扑与权重".to_string();
     } else if clear_weights {
         app.clear_selected_mesh_weights();
+    } else if let Some(l2r) = pending_mirror_weights {
+        app.mirror_selected_mesh_weights(slot_idx, l2r);
+    } else if pending_mirror_partner {
+        app.mirror_selected_mesh_weights_to_partner(slot_idx);
+    } else if pending_prune_weights {
+        app.prune_selected_mesh_weights(slot_idx);
+    } else if pending_weld_weights {
+        app.weld_selected_mesh_seam_weights(slot_idx);
     } else if let Some((verts, b_idx, new_w, rec_undo)) = pending_vertex_weight {
         app.set_vertices_bone_weight(slot_idx, &verts, b_idx, new_w, rec_undo);
     } else if let Some(enable) = pending_path_bezier {

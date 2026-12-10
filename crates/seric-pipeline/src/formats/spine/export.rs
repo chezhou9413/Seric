@@ -85,6 +85,7 @@ pub fn export_skeleton_to_spine_json_versioned(
                     InheritMode::OnlyTranslation => "onlyTranslation",
                     InheritMode::NoRotation => "noRotationOrReflection",
                     InheritMode::NoScale => "noScale",
+                    InheritMode::NoScaleOrReflection => "noScaleOrReflection",
                 };
                 m.insert("transform".to_string(), json!(mode));
             }
@@ -392,6 +393,34 @@ fn scale_skeleton_for_export(src: &SkeletonData, scale: f32) -> SkeletonData {
             pt.x *= scale;
             pt.y *= scale;
         }
+        Attachment::Particle(ptl) => {
+            ptl.x *= scale;
+            ptl.y *= scale;
+            ptl.speed *= scale;
+            ptl.gravity_x *= scale;
+            ptl.gravity_y *= scale;
+            ptl.size_start *= scale;
+            ptl.size_end *= scale;
+            match &mut ptl.shape {
+                seric_core::ParticleEmitterShape::Point => {}
+                seric_core::ParticleEmitterShape::Circle { radius }
+                | seric_core::ParticleEmitterShape::Ring { radius } => *radius *= scale,
+                seric_core::ParticleEmitterShape::Line { half_length } => *half_length *= scale,
+                seric_core::ParticleEmitterShape::Box { half_width, half_height } => {
+                    *half_width *= scale;
+                    *half_height *= scale;
+                }
+            }
+        }
+        Attachment::Trail(tr) => {
+            tr.tip_a.x *= scale;
+            tr.tip_a.y *= scale;
+            tr.tip_b.x *= scale;
+            tr.tip_b.y *= scale;
+            tr.width_start *= scale;
+            tr.width_end *= scale;
+            tr.min_step *= scale;
+        }
     };
     for slot in &mut s.slots {
         if let Some(att) = slot.attachment.as_mut() {
@@ -411,6 +440,12 @@ fn scale_skeleton_for_export(src: &SkeletonData, scale: f32) -> SkeletonData {
             for k in &mut bt.translate {
                 k.x *= scale;
                 k.y *= scale;
+            }
+            for k in &mut bt.translate_x {
+                k.value *= scale;
+            }
+            for k in &mut bt.translate_y {
+                k.value *= scale;
             }
         }
         for dt in &mut anim.deform_tracks {
@@ -570,6 +605,12 @@ fn export_constraints(skeleton: &SkeletonData, root: &mut Map<String, Value>) {
                         PathSpacingMode::Fixed => "fixed",
                         PathSpacingMode::Percent => "percent",
                         PathSpacingMode::Length => "length",
+                        PathSpacingMode::Proportional => "proportional",
+                    };
+                    let rot_str = match pc.rotate_mode {
+                        seric_core::PathRotateMode::Tangent => "tangent",
+                        seric_core::PathRotateMode::Chain => "chain",
+                        seric_core::PathRotateMode::ChainScale => "chainScale",
                     };
                     paths.push(json!({
                         "name": pc.name,
@@ -578,6 +619,7 @@ fn export_constraints(skeleton: &SkeletonData, root: &mut Map<String, Value>) {
                         "target": slot.name,
                         "positionMode": if pc.position_percent { "percent" } else { "fixed" },
                         "spacingMode": spc_str,
+                        "rotateMode": rot_str,
                         "rotation": round4(pc.offset_rotation),
                         "position": round4(pc.position),
                         "spacing": round4(pc.spacing),
@@ -758,6 +800,23 @@ fn encode_attachment(skeleton: &SkeletonData, att: &Attachment) -> Value {
             }
             Value::Object(m)
         }
+        Attachment::Particle(ptl) => {
+            // 第三方骨骼格式不含内置粒子，降级导出为发射器原点挂点以便外部引擎挂接特效
+            let mut m = Map::new();
+            m.insert("type".to_string(), json!("point"));
+            if ptl.x.abs() > 1e-4 { m.insert("x".to_string(), json!(round4(ptl.x))); }
+            if ptl.y.abs() > 1e-4 { m.insert("y".to_string(), json!(round4(ptl.y))); }
+            if ptl.rotation.abs() > 1e-4 { m.insert("rotation".to_string(), json!(round4(ptl.rotation))); }
+            Value::Object(m)
+        }
+        Attachment::Trail(tr) => {
+            // 外部骨骼格式不含内置刀光，降级导出为刀柄挂点以便外部引擎挂接刀光
+            let mut m = Map::new();
+            m.insert("type".to_string(), json!("point"));
+            if tr.tip_a.x.abs() > 1e-4 { m.insert("x".to_string(), json!(round4(tr.tip_a.x))); }
+            if tr.tip_a.y.abs() > 1e-4 { m.insert("y".to_string(), json!(round4(tr.tip_a.y))); }
+            Value::Object(m)
+        }
         Attachment::Path(p) => {
             let (vc, verts) = if p.is_bezier {
                 (p.points.len(), encode_weighted_vertices(&p.points, &p.weights))
@@ -884,6 +943,44 @@ fn encode_animation(skeleton: &SkeletonData, anim: &Animation) -> Value {
                 })
                 .collect();
             bm.insert("shear".to_string(), Value::Array(arr));
+        }
+        let encode_1d_track = |keys: &[seric_core::KeyframeF32], default_val: f32| -> Value {
+            let arr: Vec<Value> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    let mut obj = Map::new();
+                    if k.time > 0.0 {
+                        obj.insert("time".to_string(), json!(k.time));
+                    }
+                    if (k.value - default_val).abs() > 1e-4 {
+                        obj.insert("value".to_string(), json!(round4(k.value)));
+                    }
+                    if let Some(n) = keys.get(i + 1) {
+                        insert_v4_curve_1d(&mut obj, k.curve, k.time, k.value, n.time, n.value);
+                    }
+                    Value::Object(obj)
+                })
+                .collect();
+            Value::Array(arr)
+        };
+        if !track.translate_x.is_empty() {
+            bm.insert("translatex".to_string(), encode_1d_track(&track.translate_x, 0.0));
+        }
+        if !track.translate_y.is_empty() {
+            bm.insert("translatey".to_string(), encode_1d_track(&track.translate_y, 0.0));
+        }
+        if !track.scale_x.is_empty() {
+            bm.insert("scalex".to_string(), encode_1d_track(&track.scale_x, 1.0));
+        }
+        if !track.scale_y.is_empty() {
+            bm.insert("scaley".to_string(), encode_1d_track(&track.scale_y, 1.0));
+        }
+        if !track.shear_x.is_empty() {
+            bm.insert("shearx".to_string(), encode_1d_track(&track.shear_x, 0.0));
+        }
+        if !track.shear_y.is_empty() {
+            bm.insert("sheary".to_string(), encode_1d_track(&track.shear_y, 0.0));
         }
         if !bm.is_empty() {
             bones_map.insert(bone.name.clone(), Value::Object(bm));

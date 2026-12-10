@@ -328,6 +328,8 @@ fn draw_chapter_card(
         SandboxPreset::PhysicsPortrait => localized("物理沙箱"),
         SandboxPreset::MeshPractice => localized("网格沙箱"),
         SandboxPreset::ProStudio => localized("进阶工坊"),
+        SandboxPreset::RetargetLab => localized("重定向双人沙箱"),
+        SandboxPreset::SwordEffects => localized("挥剑特效练习"),
         SandboxPreset::DemoFull => localized("演示沙箱"),
     };
 
@@ -405,7 +407,7 @@ fn draw_chapter_card(
                         localized("开始练习")
                     };
                     let btn_fill = if completed { pal.bg_elevated } else { pal.accent_primary };
-                    let txt_col = if completed { pal.text_primary } else { Color32::WHITE };
+                    let txt_col = if completed { pal.text_primary } else { theme::text_on_fill(btn_fill) };
                     let btn = egui::Button::new(RichText::new(btn_txt).size(11.5).color(txt_col))
                         .fill(btn_fill)
                         .min_size(Vec2::new(76.0, 24.0))
@@ -420,20 +422,21 @@ fn draw_chapter_card(
 }
 
 fn pill_tag(ui: &mut egui::Ui, text: &str, col: Color32) {
+    let fg = theme::ink_color(col);
     let font = egui::FontId::proportional(10.0);
-    let g = ui.painter().layout_no_wrap(text.to_string(), font, col);
+    let g = ui.painter().layout_no_wrap(text.to_string(), font, fg);
     let sz = Vec2::new(g.size().x + 10.0, g.size().y + 4.0);
     let (rect, _) = ui.allocate_exact_size(sz, Sense::hover());
     ui.painter().rect_filled(
         rect,
         CornerRadius::same(4),
-        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 24),
+        Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 24),
     );
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(4),
-        Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 88)),
+        Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 88)),
         StrokeKind::Inside,
     );
-    ui.painter().galley(rect.min + Vec2::new(5.0, 2.0), g, col);
+    ui.painter().galley(rect.min + Vec2::new(5.0, 2.0), g, fg);
 }

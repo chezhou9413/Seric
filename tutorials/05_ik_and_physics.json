@@ -196,7 +196,6 @@
           "title": "从单条丝带做到披风",
           "instruction": "暂停后移开风力再播放，检查根部固定、中段能支撑、末端会回摆。宽披风可沿左、中、右安排多条骨链，在相邻链之间刷平滑权重。",
           "hint": "这种做法驱动骨骼和蒙皮。单层布料之间的穿插需要检查动作和轮廓，这个练习不含布面自碰撞。",
-          "highlight_target": "viewport_canvas",
           "goal": {
             "type": "click_next"
           }
@@ -312,7 +311,8 @@
           "goal": {
             "type": "bone_position_keys",
             "bone": "ik_foot_L",
-            "count": 1
+            "count": 1,
+            "time": 0.0
           }
         },
         {
@@ -324,7 +324,8 @@
           "goal": {
             "type": "bone_position_keys",
             "bone": "ik_foot_L",
-            "count": 2
+            "count": 2,
+            "time": 0.8
           }
         },
         {
@@ -332,17 +333,16 @@
           "title": "按下播放看 IK 驱动脚步",
           "instruction": "点底部时间轴左侧的播放按钮（或按 {PlayPause}），观察目标骨在两帧之间移动，脚踝自动追随、膝盖自然弯曲。",
           "hint": "点播放后会先留在画布里让你观察运动效果，不会立刻结束本课。",
+          "shortcut": "PlayPause",
           "highlight_target": "timeline_play",
-          "goal": {
-            "type": "toggle_playback"
-          }
+          "demo": "play_anim",
+          "goal": { "type": "action_event", "event": "animation_playing" }
         },
         {
           "id": "play_observe",
           "title": "观察 IK 联动并自由微调",
           "instruction": "正在播放 IK 脚步动画！你可以暂停后回到右侧「IK」页签随时切换正弯/反弯或调节混合权重。看完点卡片「知道了，下一步」完成本课。",
           "hint": "同样的做法可用于用手抓物体。将目标放在手腕，用上臂和前臂作为受控链。",
-          "highlight_target": "viewport_canvas",
           "goal": {
             "type": "click_next"
           }

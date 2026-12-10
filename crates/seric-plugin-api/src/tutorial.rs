@@ -32,9 +32,31 @@ pub enum SandboxPreset {
     MeshPractice,
     // 进阶换装、链接网格、碰撞框与属性驱动综合演示
     ProStudio,
+    // 跨骨架动作重定向双角色练习沙箱（主骨架为双足冒险家，自动载入丝线剑士作为对照源骨架）
+    RetargetLab,
+    //保留挥剑动作，隐藏成品剑光供学员从零挂载特效。
+    SwordEffects,
     // 丝线灵偶完整演示工程
     #[default]
     DemoFull,
+}
+
+//特效教程在指定时间要求写入的关键帧类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectKeyAction {
+    StopEmission,
+    Burst,
+    StartTrail,
+    CutTrail,
+}
+
+//教程指定的特效创建预设。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectCreationPreset {
+    Sparks,
+    SwordSlash,
 }
 
 // 单个交互步骤的自动判定条件（纯声明式，支持按钮点击与快捷键双通道判定）
@@ -60,7 +82,12 @@ pub enum TutorialGoal {
     BrushBone { bone: String },
     PhysicsParameter { bone: String, field: String, min: f32, max: f32 },
     IkBound { first: String, second: String, target: String },
-    BonePositionKeys { bone: String, count: usize },
+    BonePositionKeys {
+        bone: String,
+        count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time: Option<f32>,
+    },
     // 新建至少一根子骨骼
     BoneCountIncreased,
     // 调整任意骨骼位移/旋转/缩放（含视口拖拽或底部精确数值输入）
@@ -70,8 +97,12 @@ pub enum TutorialGoal {
     },
     // 写入至少一个新的关键帧
     KeyframeCountIncreased,
+    //骨骼姿态已写入当前动作，覆盖已有帧也算完成。
+    BonePoseKeyed,
     // 切换动画播放状态（播放或暂停）
     TogglePlayback,
+    //回放进入步骤时选中的动作。
+    PlayCurrentClip,
     // 打开曲线编辑器窗口
     OpenCurveEditor,
     // 平移/缩放或复位视口相机
@@ -93,6 +124,12 @@ pub enum TutorialGoal {
     ToggleOnionSkin,
     // 执行一次撤销操作
     UndoTriggered,
+    //在时间标尺给出的位置为当前粒子或刀光插槽打帧。
+    EffectKey { action: EffectKeyAction, time: f32 },
+    //在指定骨骼上用给定预设新建特效插槽。
+    EffectCreated { bone: String, preset: EffectCreationPreset },
+    //在指定时刻记录范围内的路径进度。
+    PathPositionKey { time: f32, min: f32, max: f32 },
     // 通用自定义动作事件（用于新建/导入或插件扩展触发）
     ActionEvent { event: String },
 }
@@ -149,8 +186,8 @@ impl TutorialDemo {
                 Some("scale") => Self::DragScale,
                 _ => Self::DragMove,
             },
-            TutorialGoal::KeyframeCountIncreased => Self::ScrubAndKey,
-            TutorialGoal::TogglePlayback => Self::PlayAnim,
+            TutorialGoal::KeyframeCountIncreased | TutorialGoal::BonePoseKeyed | TutorialGoal::PathPositionKey { .. } => Self::ScrubAndKey,
+            TutorialGoal::TogglePlayback | TutorialGoal::PlayCurrentClip => Self::PlayAnim,
             TutorialGoal::ToggleOnionSkin => Self::OnionSkin,
             TutorialGoal::MeshModified => Self::MeshEdit,
             TutorialGoal::ToggleGridOrWireframe => Self::WireframeToggle,

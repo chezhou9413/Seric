@@ -276,13 +276,7 @@ pub(super) fn handle_transform_interaction(
         match app.view.tool {
             TransformTool::Select => {}
             TransformTool::Move => {
-                let eff_delta = match app.view.active_gizmo_axis {
-                    Some(AxisConstraint::X) => egui::Vec2::new(delta.x, 0.0),
-                    Some(AxisConstraint::Y) => egui::Vec2::new(0.0, delta.y),
-                    _ => delta,
-                };
-                if eff_delta.length_sq() > 0.0 {
-                    let world_delta = CoreVec2::new(eff_delta.x / app.view.zoom, -eff_delta.y / app.view.zoom);
+                if delta.length_sq() > 0.0 {
                     let (targets, redirect_from) = if let Some((src_b, tgt_b, _)) = app.view.active_ik_redirect {
                         (vec![tgt_b], Some(src_b))
                     } else {
@@ -290,10 +284,24 @@ pub(super) fn handle_transform_interaction(
                     };
                     let mut edits: Vec<(usize, BonePose)> = Vec::with_capacity(targets.len());
                     for idx in targets {
-                        let mut pose = app.editable_pose(idx);
-                        let local_delta = app.document.skeleton.bones[idx]
+                        let bone_w = app.document.instance.world_transforms.get(idx).copied().unwrap_or_default();
+                        let parent_w = app.document.skeleton.bones[idx]
                             .parent
-                            .and_then(|p| app.document.instance.world_transforms[p].inverse())
+                            .and_then(|p| app.document.instance.world_transforms.get(p).copied());
+                        let world_delta = crate::app::pose_tool::drag_world_delta_in_space(
+                            delta,
+                            app.view.zoom,
+                            app.view.active_gizmo_axis,
+                            app.view.transform_space,
+                            bone_w,
+                            parent_w,
+                        );
+                        if world_delta.x.abs() <= 1e-6 && world_delta.y.abs() <= 1e-6 {
+                            continue;
+                        }
+                        let mut pose = app.editable_pose(idx);
+                        let local_delta = parent_w
+                            .and_then(|pw| pw.inverse())
                             .map_or(world_delta, |inv| inv.transform_vector(world_delta));
                         pose.x += local_delta.x;
                         pose.y += local_delta.y;
@@ -306,10 +314,21 @@ pub(super) fn handle_transform_interaction(
                 }
             }
             TransformTool::Rotate => {
-                let Some(&pivot_world) = app.document.instance.world_transforms.get(app.selection.selected_bone) else {
+                let pivot_world_pos = if app.view.pivot_mode == crate::app::PivotMode::Common
+                    && app.selection.selected_bones.len() > 1
+                {
+                    crate::app::pose_tool::common_pivot_world(app, &app.selection.selected_bones)
+                } else {
+                    app.document
+                        .instance
+                        .world_transforms
+                        .get(app.selection.selected_bone)
+                        .map(|w| CoreVec2::new(w.tx, w.ty))
+                };
+                let Some(pivot_pos) = pivot_world_pos else {
                     return;
                 };
-                let pivot_screen = world_to_screen(rect, app.view.pan, app.view.zoom, pivot_world.tx, pivot_world.ty);
+                let pivot_screen = world_to_screen(rect, app.view.pan, app.view.zoom, pivot_pos.x, pivot_pos.y);
                 let v = pos - pivot_screen;
                 if v.length_sq() >= ROTATE_DEADZONE_PX * ROTATE_DEADZONE_PX {
                     let cur_angle = (-v.y).atan2(v.x).to_degrees();
@@ -319,15 +338,20 @@ pub(super) fn handle_transform_interaction(
                     };
                     app.view.rotate_drag_prev_angle = Some(cur_angle);
                     if delta_deg.abs() > 1e-4 {
-                        let mut edits: Vec<(usize, BonePose)> = Vec::with_capacity(app.selection.selected_bones.len());
-                        for &idx in &app.selection.selected_bones {
-                            let mut pose = app.editable_pose(idx);
-                            pose.rotation += delta_deg;
-                            edits.push((idx, pose));
-                        }
+                        let (edits, moved_pos) = crate::app::pose_tool::build_rotated_bone_edits(
+                            app,
+                            &app.selection.selected_bones,
+                            delta_deg,
+                            app.view.pivot_mode,
+                        );
                         if !edits.is_empty() {
                             app.view.viewport_drag_dirty = true;
-                            app.apply_edited_poses(&edits, KeyChannels::ROTATE, None);
+                            let ch = if moved_pos {
+                                KeyChannels { translate: true, rotate: true, scale: false, shear: false }
+                            } else {
+                                KeyChannels::ROTATE
+                            };
+                            app.apply_edited_poses(&edits, ch, None);
                         }
                     }
                 }
@@ -335,17 +359,77 @@ pub(super) fn handle_transform_interaction(
             TransformTool::Scale => {
                 let (fx, fy) = scale_factors_from_drag(delta, app.view.active_gizmo_axis);
                 if (fx - 1.0).abs() > 1e-4 || (fy - 1.0).abs() > 1e-4 {
+                    let use_common = app.view.pivot_mode == crate::app::PivotMode::Common
+                        && app.selection.selected_bones.len() > 1;
+                    let pivot = if use_common {
+                        crate::app::pose_tool::common_pivot_world(app, &app.selection.selected_bones)
+                            .unwrap_or_default()
+                    } else {
+                        CoreVec2::ZERO
+                    };
                     let mut edits: Vec<(usize, BonePose)> = Vec::with_capacity(app.selection.selected_bones.len());
                     for &idx in &app.selection.selected_bones {
                         let mut pose = app.editable_pose(idx);
                         pose.scale_x = (pose.scale_x * fx).clamp(0.05, 10.0);
                         pose.scale_y = (pose.scale_y * fy).clamp(0.05, 10.0);
+                        if use_common && let Some(&bw) = app.document.instance.world_transforms.get(idx) {
+                            let new_wx = pivot.x + (bw.tx - pivot.x) * fx;
+                            let new_wy = pivot.y + (bw.ty - pivot.y) * fy;
+                            let wd = CoreVec2::new(new_wx - bw.tx, new_wy - bw.ty);
+                            let ld = app.document.skeleton.bones[idx]
+                                .parent
+                                .and_then(|p| app.document.instance.world_transforms[p].inverse())
+                                .map_or(wd, |inv| inv.transform_vector(wd));
+                            pose.x += ld.x;
+                            pose.y += ld.y;
+                        }
                         edits.push((idx, pose));
                     }
                     if !edits.is_empty() {
                         app.view.viewport_drag_dirty = true;
-                        app.apply_edited_poses(&edits, KeyChannels::SCALE, None);
+                        let ch = if use_common {
+                            KeyChannels { translate: true, rotate: false, scale: true, shear: false }
+                        } else {
+                            KeyChannels::SCALE
+                        };
+                        app.apply_edited_poses(&edits, ch, None);
                     }
+                }
+            }
+            TransformTool::Shear => {
+                if delta.length_sq() > 0.0 {
+                    let d_sx = match app.view.active_gizmo_axis {
+                        Some(AxisConstraint::Y) => 0.0,
+                        _ => delta.x * 0.35,
+                    };
+                    let d_sy = match app.view.active_gizmo_axis {
+                        Some(AxisConstraint::X) => 0.0,
+                        _ => -delta.y * 0.35,
+                    };
+                    let mut edits: Vec<(usize, BonePose)> = Vec::with_capacity(app.selection.selected_bones.len());
+                    for &idx in &app.selection.selected_bones {
+                        let mut pose = app.editable_pose(idx);
+                        pose.shear_x = (pose.shear_x + d_sx).clamp(-85.0, 85.0);
+                        pose.shear_y = (pose.shear_y + d_sy).clamp(-85.0, 85.0);
+                        edits.push((idx, pose));
+                    }
+                    if !edits.is_empty() {
+                        app.view.viewport_drag_dirty = true;
+                        app.apply_edited_poses(&edits, KeyChannels::SHEAR, None);
+                    }
+                }
+            }
+            TransformTool::Pose => {
+                let target_world = screen_to_world(rect, app.view.pan, app.view.zoom, pos);
+                let edits = crate::app::pose_tool::solve_pose_chain_drag(
+                    app,
+                    app.selection.selected_bone,
+                    target_world,
+                    app.view.pose_chain_len,
+                );
+                if !edits.is_empty() {
+                    app.view.viewport_drag_dirty = true;
+                    app.apply_edited_poses(&edits, KeyChannels::ROTATE, None);
                 }
             }
         }
@@ -393,7 +477,7 @@ fn handle_object_image_transform_drag(
         return;
     };
     match app.view.tool {
-        TransformTool::Select => {}
+        TransformTool::Select | TransformTool::Shear | TransformTool::Pose => {}
         TransformTool::Move => {
             let eff_delta = match app.view.active_gizmo_axis {
                 Some(AxisConstraint::X) => egui::Vec2::new(delta.x, 0.0),
@@ -736,6 +820,48 @@ pub(super) fn compute_slot_screen_geom(
                 aabb,
                 opaque_aabb: aabb,
                 pivot: sp,
+                quad: Some(q),
+                verts: q.to_vec(),
+                uvs: Vec::new(),
+                texture_id: 0,
+                tris: vec![[0, 1, 2], [0, 2, 3]],
+            })
+        }
+        Attachment::Particle(ptl) => {
+            let bone_world = *app.document.instance.world_transforms.get(slot.bone_index)?;
+            let ew = ptl.emitter_world(bone_world);
+            let sp = world_to_screen(rect, app.view.pan, app.view.zoom, ew.tx, ew.ty);
+            let r = 12.0;
+            let q = [
+                Pos2::new(sp.x - r, sp.y - r),
+                Pos2::new(sp.x + r, sp.y - r),
+                Pos2::new(sp.x + r, sp.y + r),
+                Pos2::new(sp.x - r, sp.y + r),
+            ];
+            let aabb = Rect::from_center_size(sp, egui::Vec2::splat(r * 2.0));
+            Some(SlotScreenGeom {
+                aabb,
+                opaque_aabb: aabb,
+                pivot: sp,
+                quad: Some(q),
+                verts: q.to_vec(),
+                uvs: Vec::new(),
+                texture_id: 0,
+                tris: vec![[0, 1, 2], [0, 2, 3]],
+            })
+        }
+        Attachment::Trail(tr) => {
+            let bone_world = *app.document.instance.world_transforms.get(slot.bone_index)?;
+            let wa = bone_world.transform_point(tr.tip_a);
+            let wb = if tr.dual_edge { bone_world.transform_point(tr.tip_b) } else { wa };
+            let sa = world_to_screen(rect, app.view.pan, app.view.zoom, wa.x, wa.y);
+            let sb = world_to_screen(rect, app.view.pan, app.view.zoom, wb.x, wb.y);
+            let aabb = Rect::from_two_pos(sa, sb).expand(12.0);
+            let q = [aabb.left_top(), aabb.right_top(), aabb.right_bottom(), aabb.left_bottom()];
+            Some(SlotScreenGeom {
+                aabb,
+                opaque_aabb: aabb,
+                pivot: aabb.center(),
                 quad: Some(q),
                 verts: q.to_vec(),
                 uvs: Vec::new(),

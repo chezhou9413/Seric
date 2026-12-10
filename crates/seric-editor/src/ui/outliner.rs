@@ -209,10 +209,61 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
             };
             egui::ScrollArea::vertical()
                 .id_salt("outliner_main_anims")
-                .max_height(110.0)
+                .max_height(132.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    draw_anim_chips(ui, &main_anims, false, &mut switch_to);
+                    // 按「目录/名称」斜杠前缀自动分折叠文件夹，未带斜杠的根动画直接平铺
+                    let mut root_anims = Vec::new();
+                    let mut folders: std::collections::BTreeMap<String, Vec<usize>> = std::collections::BTreeMap::new();
+                    for &i in &main_anims {
+                        let raw = &app.document.skeleton.animations[i].name;
+                        if let Some((folder, _)) = raw.split_once('/') {
+                            folders.entry(folder.to_string()).or_default().push(i);
+                        } else {
+                            root_anims.push(i);
+                        }
+                    }
+                    if !root_anims.is_empty() {
+                        draw_anim_chips(ui, &root_anims, false, &mut switch_to);
+                    }
+                    for (folder, items) in folders {
+                        ui.add_space(2.0);
+                        egui::CollapsingHeader::new(
+                            egui::RichText::new(format!("📁 {folder} ({})", items.len()))
+                                .size(11.0)
+                                .color(pal.accent_warm),
+                        )
+                        .id_salt(("outliner_anim_folder", &folder))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                for &i in &items {
+                                    let active = app.document.instance.current_animation == Some(i);
+                                    let raw = &app.document.skeleton.animations[i].name;
+                                    let leaf = raw.split_once('/').map_or(raw.as_str(), |(_, r)| r);
+                                    let fill = if active { theme::palette().accent_primary } else { theme::palette().bg_input };
+                                    let text_col = if active { theme::text_on_fill(fill) } else { pal.text_primary };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(egui::RichText::new(leaf).size(11.2).color(text_col))
+                                                .fill(fill)
+                                                .stroke(Stroke::new(
+                                                    1.0_f32,
+                                                    if active { theme::palette().accent_primary } else { theme::palette().border_subtle },
+                                                ))
+                                                .corner_radius(CornerRadius::same(4))
+                                                .small(),
+                                        )
+                                        .on_hover_text(format!("{raw} ({:.2}s)", app.document.skeleton.animations[i].duration))
+                                        .clicked()
+                                    {
+                                        switch_to = Some(i);
+                                    }
+                                }
+                            });
+                        });
+                    }
                 });
             if !param_anims.is_empty() {
                 ui.add_space(2.0);
@@ -256,52 +307,107 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                 .id_salt("outliner_multi_skeleton")
                 .default_open(!app.scene.secondary.is_empty())
                 .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let dup_resp = ui.small_button(lang.text("+ 复制对照", "+ Duplicate"));
-                        app.record_tutorial_target("btn_scene_dup", dup_resp.rect);
-                        if dup_resp.clicked() {
-                            app.duplicate_active_as_secondary();
+                    let mut do_dup = false;
+                    let mut do_imp = false;
+                    let mut dup_rect = egui::Rect::NOTHING;
+                    theme::equal_columns_row(ui, 2, 6.0, |ui, ci, w| match ci {
+                        0 => {
+                            let dup_resp = theme::tidy_button(ui, lang.text("+ 复制对照", "+ Duplicate"), w);
+                            dup_rect = dup_resp.rect;
+                            if dup_resp.clicked() {
+                                do_dup = true;
+                            }
                         }
-                        if ui.small_button(lang.text("+ 导入骨架", "+ Import")).clicked() {
-                            app.import_secondary_skeleton_dialog(ui.ctx());
+                        _ => {
+                            if theme::tidy_button(ui, lang.text("+ 导入骨架", "+ Import"), w).clicked() {
+                                do_imp = true;
+                            }
                         }
                     });
+                    app.record_tutorial_target("btn_scene_dup", dup_rect);
+                    if do_dup {
+                        app.duplicate_active_as_secondary();
+                    } else if do_imp {
+                        app.import_secondary_skeleton_dialog(ui.ctx());
+                    }
+                    ui.add_space(3.0);
+                    let rt_w = ui.available_width();
+                    let rt_btn = theme::tidy_button(ui, lang.text("跨骨架动作重定向...", "Retarget Animations..."), rt_w)
+                        .on_hover_text(lang.text(
+                            "把对照骨架或外部工程的动画按语义骨骼与身高比例一键迁移到当前角色",
+                            "Transfer animations from a reference skeleton or project file with height compensation",
+                        ));
+                    app.record_tutorial_target("btn_open_retarget", rt_btn.rect);
+                    if rt_btn.clicked() {
+                        app.panels.show_retarget_window = true;
+                    }
+                    ui.add_space(3.0);
                     ui.horizontal(|ui| {
                         ui.colored_label(pal.accent_warm, "★");
-                        ui.label(
-                            egui::RichText::new(format!("{} {}", app.document.skeleton.name, lang.text("(编辑中)", "(Active)")))
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!(
+                                    "{} {}",
+                                    app.document.skeleton.name,
+                                    lang.text("(编辑中)", "(Active)")
+                                ))
                                 .size(11.0)
                                 .strong(),
+                            )
+                            .truncate(),
                         );
                     });
                     let mut switch_sec: Option<usize> = None;
                     let mut remove_sec: Option<usize> = None;
                     for si in 0..app.scene.secondary.len() {
                         let sec_name = app.scene.secondary[si].document.skeleton.name.clone();
+                        let row_w = ui.available_width();
+                        let right_w = 128.0;
+                        let name_w = (row_w - right_w - 26.0).max(52.0);
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             ui.checkbox(&mut app.scene.secondary[si].visible, "");
-                            if ui
-                                .selectable_label(false, egui::RichText::new(&sec_name).size(11.0))
-                                .on_hover_text(lang.text("点击切换为当前编辑骨架", "Click to edit this skeleton"))
-                                .clicked()
-                            {
-                                switch_sec = Some(si);
-                            }
-                            ui.add(
-                                egui::DragValue::new(&mut app.scene.secondary[si].offset.x)
-                                    .speed(2.0)
-                                    .prefix("X "),
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(name_w, theme::form_row_height()),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let resp = ui
+                                        .add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&sec_name)
+                                                    .size(11.0)
+                                                    .color(pal.text_primary),
+                                            )
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(lang.text("点击切换为当前编辑骨架", "Click to edit this skeleton"));
+                                    if resp.clicked() {
+                                        switch_sec = Some(si);
+                                    }
+                                },
                             );
-                            ui.add(
-                                egui::DragValue::new(&mut app.scene.secondary[si].offset.y)
-                                    .speed(2.0)
-                                    .prefix("Y "),
-                            );
-                            if icons::flat_icon_button(ui, Icon::Trash, 11.0, theme::AUTO_KEY_RED, lang.text("移出场景", "Remove"))
-                                .clicked()
-                            {
-                                remove_sec = Some(si);
-                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if icons::flat_icon_button(ui, Icon::Trash, 11.0, theme::AUTO_KEY_RED, lang.text("移出场景", "Remove"))
+                                    .clicked()
+                                {
+                                    remove_sec = Some(si);
+                                }
+                                ui.add_sized(
+                                    [46.0, 20.0],
+                                    egui::DragValue::new(&mut app.scene.secondary[si].offset.y)
+                                        .speed(2.0)
+                                        .prefix("Y "),
+                                );
+                                ui.add_sized(
+                                    [46.0, 20.0],
+                                    egui::DragValue::new(&mut app.scene.secondary[si].offset.x)
+                                        .speed(2.0)
+                                        .prefix("X "),
+                                );
+                            });
                         });
                     }
                     if let Some(si) = switch_sec {
@@ -333,7 +439,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         OutlinerTab::DrawOrder,
                         SvgIcon::Layers,
                         format!("{} ({})", lang.text("绘制顺序", "Draw Order"), app.document.skeleton.slots.len()),
-                        lang.text("可视化图层绘制顺序（前景→背景，拖动直接改前后遮挡并支持 K 帧）", "Visual slot draw order stack (drag to reorder & keyframe)"),
+                        lang.text("可视化图层绘制顺序（前景→背景，拖动直接改前后遮挡并支持关键帧）", "Visual slot draw order stack (drag to reorder & keyframe)"),
                     ),
                 ];
                 for (tab, icon, label, tip) in tabs {
@@ -467,11 +573,12 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         app.selection.outliner_search.clear();
                     }
                     let w = ui.available_width().max(72.0);
-                    ui.add_sized(
+                    let search = ui.add_sized(
                         [w, (20.0 * pal.button_scale).round()],
                         egui::TextEdit::singleline(&mut app.selection.outliner_search)
                             .hint_text(lang.text("搜索骨骼或插槽...", "Filter bones/slots...")),
                     );
+                    app.record_tutorial_target("outliner_search", search.rect);
                 });
             });
         });
@@ -587,7 +694,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                                     egui::Align2::CENTER_CENTER,
                                     lang.text("⏏ 移出分组", "⏏ Ungroup"),
                                     egui::FontId::proportional(10.5),
-                                    if hov { Color32::WHITE } else { pal.text_primary },
+                                    if hov { theme::text_on_fill(pal.accent_primary) } else { pal.text_primary },
                                 );
                                 if hov {
                                     hovered_drop = Some((
@@ -612,7 +719,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                                     egui::Align2::CENTER_CENTER,
                                     lang.text("⏏ 移出分组（归属骨下）", "⏏ Ungroup Slot"),
                                     egui::FontId::proportional(10.5),
-                                    if hov { Color32::WHITE } else { pal.text_primary },
+                                    if hov { theme::text_on_fill(pal.accent_primary) } else { pal.text_primary },
                                 );
                                 if hov {
                                     hovered_drop = Some((
@@ -697,6 +804,14 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     }
                 }
                 OutlinerRow::Bone { bone_idx, .. } => {
+                    use seric_plugin_api::TutorialGoal;
+                    if let Some(TutorialGoal::BoneSelected { bone } | TutorialGoal::EffectCreated { bone, .. } | TutorialGoal::PhysicsOnBone { bone }
+                        | TutorialGoal::PhysicsParameter { bone, .. } | TutorialGoal::BonePositionKeys { bone, .. }) =
+                        app.tutorial.current_step().map(|step| &step.goal)
+                        && &app.document.skeleton.bones[bone_idx].name == bone
+                    {
+                        app.record_tutorial_target("outliner_goal_bone", row_rect.intersect(ui.clip_rect()));
+                    }
                     if app.selection.selected_bone == bone_idx {
                         pal.accent_primary
                     } else if app.selection.selected_bones.contains(&bone_idx) {
@@ -848,7 +963,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                             painter.rect_filled(
                                 Rect::from_center_size(Pos2::new(x_col, cy), Vec2::splat(15.0)),
                                 CornerRadius::same(3),
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                pal.hover_sheen,
                             );
                         }
                         icons::paint_icon(
@@ -876,14 +991,14 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         painter.rect_filled(
                             eye_rect,
                             CornerRadius::same(3),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                            pal.hover_sheen,
                         );
                     }
                     icons::paint_icon(
                         &painter,
                         Rect::from_center_size(eye_rect.center(), Vec2::splat(12.0)),
                         if is_hidden { Icon::EyeClosed } else { Icon::EyeOpen },
-                        if is_hidden { theme::palette().accent_warm } else { gcol },
+                        if is_hidden { pal.accent_warm } else { theme::ink_color(gcol) },
                     );
                     if eye_resp
                         .on_hover_text(lang.text("一键显示/隐藏整组骨骼与插槽", "Toggle group visibility"))
@@ -914,9 +1029,9 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         Rect::from_center_size(key_rect.center(), Vec2::splat(11.5)),
                         SvgIcon::KeyAdd,
                         if key_resp.hovered() {
-                            Color32::from_rgb(255, 224, 108)
+                            theme::ink_color(Color32::from_rgb(255, 224, 108))
                         } else {
-                            theme::palette().accent_warm
+                            pal.accent_warm
                         },
                     );
                     if key_resp
@@ -1044,15 +1159,16 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                                 Pos2::new(right_x, y1),
                             );
                             let p_clip = ui.painter_at(clip);
+                            let grp_col = if is_hidden { pal.text_muted } else { pal.text_primary };
                             let g = p_clip.layout_no_wrap(
                                 group.name.clone(),
                                 egui::FontId::proportional(12.0),
-                                if is_hidden { Color32::from_rgb(122, 128, 142) } else { Color32::WHITE },
+                                grp_col,
                             );
                             p_clip.galley(
                                 Pos2::new(label_left, cy - g.size().y * 0.5),
                                 g,
-                                Color32::WHITE,
+                                grp_col,
                             );
                         }
                     }
@@ -1078,6 +1194,13 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     let self_col = (depth as usize).min(MAX_GUIDE_DEPTH - 1);
                     let x_col = tree_col_x(block_rect.left(), self_col);
 
+                    let sel_bg = if is_primary {
+                        pal.accent_primary
+                    } else {
+                        Color32::from_rgb(56, 84, 122)
+                    };
+                    let sel_fg = theme::text_on_fill(sel_bg);
+
                     // 父骨骼展开/折叠矢量箭头（严格居中在主干列正上方，向下直接引出子主干）
                     if has_kids && !filtering {
                         let arrow_hit = Rect::from_center_size(Pos2::new(x_col, cy), Vec2::new(14.0, ROW_H));
@@ -1091,15 +1214,15 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                             painter.rect_filled(
                                 hover_bg,
                                 CornerRadius::same(3),
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                pal.hover_sheen,
                             );
                         }
                         let arrow_col = if is_primary || is_multi {
-                            Color32::WHITE
+                            sel_fg
                         } else if aresp.hovered() {
-                            theme::palette().accent_warm
+                            pal.accent_warm
                         } else {
-                            Color32::from_rgb(176, 188, 210)
+                            pal.text_muted
                         };
                         let arrow_rect = Rect::from_center_size(Pos2::new(x_col, cy), Vec2::splat(9.0));
                         icons::paint_icon(
@@ -1131,7 +1254,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         painter.rect_filled(
                             eye_rect,
                             CornerRadius::same(3),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                            pal.hover_sheen,
                         );
                     }
                     let eye_icon = if is_eff_hidden {
@@ -1140,13 +1263,13 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         Icon::EyeOpen
                     };
                     let eye_col = if is_direct_hidden {
-                        theme::palette().accent_warm
+                        if is_primary || is_multi { sel_fg } else { pal.accent_warm }
                     } else if is_eff_hidden {
-                        Color32::from_rgb(94, 100, 114)
+                        pal.text_muted
                     } else if is_primary || is_multi {
-                        Color32::from_rgba_unmultiplied(235, 242, 255, 220)
+                        sel_fg
                     } else {
-                        Color32::from_rgba_unmultiplied(150, 160, 178, 180)
+                        pal.text_muted
                     };
                     let eye_tip = if is_direct_hidden {
                         lang.text("点击显影该骨骼及子层级（Alt+H 全部显影）", "Reveal bone subtree (Alt+H)")
@@ -1172,21 +1295,23 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         right_x -= 11.0;
                     }
                     if is_phys {
+                        let pcol = if is_primary || is_multi { sel_fg } else { theme::ink_color(Color32::from_rgb(132, 188, 255)) };
                         let g = painter.layout_no_wrap(
                             lang.text("物", "Physics Badge").to_string(),
                             egui::FontId::proportional(10.0),
-                            Color32::from_rgb(132, 188, 255),
+                            pcol,
                         );
                         let gx = right_x - g.size().x;
-                        painter.galley(Pos2::new(gx, cy - g.size().y * 0.5), g, Color32::from_rgb(132, 188, 255));
+                        painter.galley(Pos2::new(gx, cy - g.size().y * 0.5), g, pcol);
                         right_x = gx - 4.0;
                     }
                     if is_ik_tgt || is_ik_chain {
-                        let (txt, col) = if is_ik_tgt {
+                        let (txt, base_col) = if is_ik_tgt {
                             (lang.text("IK目", "IKT"), Color32::from_rgb(76, 236, 206))
                         } else {
                             ("IK", Color32::from_rgb(88, 204, 188))
                         };
+                        let col = if is_primary || is_multi { sel_fg } else { theme::ink_color(base_col) };
                         let g = painter.layout_no_wrap(txt.to_string(), egui::FontId::proportional(10.0), col);
                         let gx = right_x - g.size().x;
                         painter.galley(Pos2::new(gx, cy - g.size().y * 0.5), g, col);
@@ -1194,10 +1319,11 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     } else if let Some(ctrl) = &app.document.skeleton.bones[bone_idx].control
                         && ctrl.shape != seric_core::BoneControlShape::Bone
                     {
-                        let col = ctrl
+                        let base_col = ctrl
                             .color
                             .map(|[r, g, b]| Color32::from_rgb(r, g, b))
-                            .unwrap_or_else(|| theme::palette().accent_warm);
+                            .unwrap_or(pal.accent_warm);
+                        let col = if is_primary || is_multi { sel_fg } else { theme::ink_color(base_col) };
                         let g = painter.layout_no_wrap(
                             lang.text("控", "CTL").to_string(),
                             egui::FontId::proportional(10.0),
@@ -1237,19 +1363,17 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     let is_ctrl_shape =
                         ctrl_opt.is_some_and(|c| c.shape != seric_core::BoneControlShape::Bone);
                     let bone_col = if is_eff_hidden && !is_primary {
-                        Color32::from_rgb(92, 98, 112)
-                    } else if is_primary {
-                        theme::palette().accent_warm
-                    } else if is_multi {
-                        Color32::from_rgb(245, 206, 98)
+                        pal.text_muted
+                    } else if is_primary || is_multi {
+                        sel_fg
                     } else if let Some([r, g, b]) = ctrl_opt.and_then(|c| c.color) {
-                        Color32::from_rgb(r, g, b)
+                        theme::ink_color(Color32::from_rgb(r, g, b))
                     } else if is_ik_tgt || is_ik_chain {
-                        Color32::from_rgb(76, 224, 198)
+                        theme::ink_color(Color32::from_rgb(76, 224, 198))
                     } else if is_phys {
-                        Color32::from_rgb(132, 182, 255)
+                        theme::ink_color(Color32::from_rgb(132, 182, 255))
                     } else {
-                        theme::palette().text_muted
+                        pal.text_muted
                     };
                     if is_ctrl_shape {
                         svg_icons::paint_svg(
@@ -1268,11 +1392,11 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     }
 
                     let name_col = if is_eff_hidden && !is_primary && !is_multi {
-                        Color32::from_rgb(104, 110, 124)
+                        pal.text_muted
                     } else if is_primary || is_multi {
-                        Color32::WHITE
+                        sel_fg
                     } else {
-                        theme::palette().text_primary
+                        pal.text_primary
                     };
                     let label_left = icon_left + 16.0;
                     if right_x > label_left + 4.0 {
@@ -1325,6 +1449,16 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                             Color32::from_rgb(246, 200, 72),
                             Some((lang.text("挂点", "PT"), Color32::from_rgb(246, 200, 72))),
                         ),
+                        Some(Attachment::Particle(_)) => (
+                            Icon::Particle,
+                            Color32::from_rgb(255, 148, 66),
+                            Some((lang.text("粒子", "PTL"), Color32::from_rgb(255, 148, 66))),
+                        ),
+                        Some(Attachment::Trail(_)) => (
+                            Icon::Trail,
+                            Color32::from_rgb(86, 204, 255),
+                            Some((lang.text("刀光", "TRL"), Color32::from_rgb(86, 204, 255))),
+                        ),
                         Some(Attachment::Path(_)) => (Icon::Curve, theme::palette().accent_primary, None),
                         Some(Attachment::Region(r)) if r.texture_id > 0 => {
                             (Icon::SlotImage, Color32::from_rgb(122, 196, 146), None)
@@ -1344,20 +1478,28 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         ui.id().with(("ol_s_eye", row_num)),
                         egui::Sense::click(),
                     );
+                    let slot_sel_bg = if is_primary_slot {
+                        Color32::from_rgb(48, 86, 126)
+                    } else {
+                        Color32::from_rgb(46, 72, 102)
+                    };
+                    let slot_sel_fg = theme::text_on_fill(slot_sel_bg);
                     if eye_resp.hovered() {
                         painter.rect_filled(
                             eye_rect,
                             CornerRadius::same(3),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                            pal.hover_sheen,
                         );
                     }
                     let eye = if visible { Icon::EyeOpen } else { Icon::EyeClosed };
                     let eye_col = if is_direct_hidden {
-                        theme::palette().accent_warm
+                        if slot_sel { slot_sel_fg } else { pal.accent_warm }
                     } else if is_bone_hidden {
-                        Color32::from_rgb(90, 96, 110)
+                        pal.text_muted
+                    } else if slot_sel {
+                        slot_sel_fg
                     } else {
-                        theme::palette().text_muted
+                        pal.text_muted
                     };
                     let tip = if visible {
                         lang.text("隐藏该图像插槽 (H)", "Hide slot image (H)")
@@ -1396,10 +1538,12 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         }
                     });
 
-                    let icon_tint = if visible {
-                        att_col
+                    let icon_tint = if slot_sel {
+                        slot_sel_fg
+                    } else if visible {
+                        theme::ink_color(att_col)
                     } else {
-                        Color32::from_rgb(86, 92, 106)
+                        pal.text_muted
                     };
                     icons::paint_icon(
                         &painter,
@@ -1409,15 +1553,16 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     );
 
                     let text_col = if !visible && !slot_sel {
-                        Color32::from_rgb(100, 106, 120)
+                        pal.text_muted
                     } else if slot_sel {
-                        Color32::WHITE
+                        slot_sel_fg
                     } else {
-                        Color32::from_rgb(198, 206, 218)
+                        pal.text_primary
                     };
                     let label_left = icon_left + 15.0;
                     let mut right_x = eye_rect.left() - 3.0;
                     if let Some((b_txt, b_col)) = att_badge {
+                        let b_col = if slot_sel { slot_sel_fg } else { theme::ink_color(b_col) };
                         let g = painter.layout_no_wrap(b_txt.to_string(), egui::FontId::proportional(9.5), b_col);
                         let gx = right_x - g.size().x;
                         painter.galley(Pos2::new(gx, cy - g.size().y * 0.5), g, b_col);
@@ -1759,9 +1904,9 @@ fn draw_continuous_tree_lines(
         let branch_col = if is_selected {
             Color32::from_rgba_unmultiplied(240, 246, 255, 225)
         } else if is_slot {
-            Color32::from_rgba_unmultiplied(120, 178, 172, 165)
+            theme::ink_color(Color32::from_rgba_unmultiplied(120, 178, 172, 185))
         } else {
-            Color32::from_rgba_unmultiplied(138, 154, 184, 165)
+            theme::ink_color(Color32::from_rgba_unmultiplied(138, 154, 184, 185))
         };
         let branch_stroke = Stroke::new(1.0_f32, branch_col);
 

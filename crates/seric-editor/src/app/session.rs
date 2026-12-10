@@ -90,11 +90,13 @@ impl DocumentState {
         let mut instance = SkeletonInstance::new(&skeleton);
         instance.evaluate_at(&skeleton, 0.0);
         build_render_data(&skeleton, &mut instance);
+        let mut textures = TextureRegistry::default();
+        let _ = textures.sync_from_skeleton(&skeleton.textures);
         Self {
             skeleton,
             instance,
             history: History::new(),
-            textures: TextureRegistry::default(),
+            textures,
             playing: config.pages[config.active_page].mode == EditorMode::Animate,
             auto_key: config.default_auto_key,
             auto_key_bake_ik: false,
@@ -187,7 +189,6 @@ pub enum ModalTarget {
     ObjectImage {
         slot_idx: usize,
         bone_world: seric_core::Affine2D,
-        initial_attachment: seric_core::Attachment,
         pivot_local: seric_core::Vec2,
     },
     MeshVertices {
@@ -197,14 +198,14 @@ pub enum ModalTarget {
         weights: Vec<f32>,
         // 变换前每个受影响顶点的世界坐标、静态局部坐标与当前帧变形偏移基线
         initial_world: Vec<seric_core::Vec2>,
-        initial_local: Vec<(usize, seric_core::Vec2)>,
+        initial_local: Vec<seric_core::Vec2>,
         initial_deform: Vec<seric_core::Vec2>,
     },
     LatticePoints {
         slot_idx: usize,
         indices: Vec<usize>,
         initial_cage_points: Vec<seric_core::Vec2>,
-        initial_local: Vec<(usize, seric_core::Vec2)>,
+        initial_local: Vec<seric_core::Vec2>,
         initial_deform: Vec<seric_core::Vec2>,
     },
     ControlPins {
@@ -214,7 +215,7 @@ pub enum ModalTarget {
         initial_pin_world: Vec<seric_core::Vec2>,
         initial_pin_rest: Vec<seric_core::Vec2>,
         initial_mesh_world: Vec<seric_core::Vec2>,
-        initial_local: Vec<(usize, seric_core::Vec2)>,
+        initial_local: Vec<seric_core::Vec2>,
         initial_deform: Vec<seric_core::Vec2>,
     },
 }
@@ -231,6 +232,10 @@ pub struct ModalTransformState {
     pub accum_rot_deg: f32,
     pub pivot_world: seric_core::Vec2,
     pub initial_skeleton: SkeletonData,
+    //上次预览实际写帧的动作，用于撤销临时写入后重新求值。
+    pub preview_key_animation: Option<usize>,
+    //当前实际应用的变换量，零位移或单位缩放没有预览改动。
+    pub preview_values: Option<[f32; 2]>,
     pub initial_pending_manual: HashMap<usize, BonePose>,
     pub initial_dirty_bones: HashMap<usize, KeyChannels>,
     pub target: ModalTarget,
@@ -312,6 +317,15 @@ pub enum ViewportContextTarget {
 pub struct ViewportState {
     pub mode: EditorMode,
     pub tool: TransformTool,
+    pub transform_space: TransformSpace,
+    pub pivot_mode: PivotMode,
+    pub pose_chain_len: usize,
+    pub overdraw_heatmap: bool,
+    pub show_rulers: bool,
+    pub guides_h: Vec<f32>,
+    pub guides_v: Vec<f32>,
+    // 当前正在拖拽的参考线 (is_horizontal, index)
+    pub dragging_guide: Option<(bool, usize)>,
     pub pan: egui::Vec2,
     pub zoom: f32,
     pub box_select_start: Option<egui::Pos2>,
@@ -351,6 +365,10 @@ pub struct ViewportState {
     pub auto_mesh: Option<AutoMeshDraft>,
     // 当前打开的视口右键上下文菜单目标
     pub viewport_context_menu: Option<ViewportContextTarget>,
+    // 暂停态原地独立试播粒子（不推进时间轴与骨骼姿态，方便直接调粒子手感）
+    pub particle_solo_preview: bool,
+    // 粒子快捷爆发颗数（底部浮条与右侧面板共用）
+    pub particle_quick_burst: u32,
 }
 
 impl ViewportState {
@@ -359,6 +377,14 @@ impl ViewportState {
         Self {
             mode,
             tool: TransformTool::Rotate,
+            transform_space: TransformSpace::Local,
+            pivot_mode: PivotMode::Individual,
+            pose_chain_len: 3,
+            overdraw_heatmap: false,
+            show_rulers: false,
+            guides_h: Vec::new(),
+            guides_v: Vec::new(),
+            dragging_guide: None,
             pan: egui::Vec2::new(0.0, 32.0),
             zoom: 1.55,
             box_select_start: None,
@@ -388,6 +414,8 @@ impl ViewportState {
             mesh_subdivide: None,
             auto_mesh: None,
             viewport_context_menu: None,
+            particle_solo_preview: true,
+            particle_quick_burst: 24,
         }
     }
 }
@@ -428,8 +456,8 @@ pub struct MeshTools {
     pub soft_select_radius: f32,
     // 顶点拖拽期间的基线缓存（用于无累积误差的软选与蒙皮 FFD 实时求值）
     pub vertex_drag_targets: Vec<(usize, f32, seric_core::Vec2)>,
-    pub vertex_drag_base_local: Vec<(usize, seric_core::Vec2)>,
-    pub vertex_drag_base_deform: Vec<seric_core::Vec2>,
+    pub vertex_drag_base_local: std::sync::Arc<[seric_core::Vec2]>,
+    pub vertex_drag_base_deform: std::sync::Arc<[seric_core::Vec2]>,
     pub vertex_drag_start_world: Option<seric_core::Vec2>,
     // 控制点晶格变形笼（支持 2×2 / 3×3 / 4×4 等控制点网格拉伸与弯曲）
     pub lattice_cols: usize,
@@ -438,8 +466,8 @@ pub struct MeshTools {
     pub lattice_selected: Vec<usize>,
     pub lattice_box_start: Option<egui::Pos2>,
     pub lattice_drag_base_points: Vec<seric_core::Vec2>,
-    pub lattice_drag_base_local: Vec<(usize, seric_core::Vec2)>,
-    pub lattice_drag_base_deform: Vec<seric_core::Vec2>,
+    pub lattice_drag_base_local: std::sync::Arc<[seric_core::Vec2]>,
+    pub lattice_drag_base_deform: std::sync::Arc<[seric_core::Vec2]>,
     pub lattice_drag_start_world: Option<seric_core::Vec2>,
     // 自由控制点 / 操控钉选区与拖拽基线
     pub selected_control_pins: Vec<usize>,
@@ -448,12 +476,18 @@ pub struct MeshTools {
     pub pin_drag_all_indices: Vec<usize>,
     pub pin_drag_base_world: Vec<seric_core::Vec2>,
     pub pin_drag_base_rest: Vec<seric_core::Vec2>,
-    pub pin_drag_mesh_world: Vec<seric_core::Vec2>,
-    pub pin_drag_base_local: Vec<(usize, seric_core::Vec2)>,
-    pub pin_drag_base_deform: Vec<seric_core::Vec2>,
+    pub pin_drag_mesh_world: std::sync::Arc<[seric_core::Vec2]>,
+    pub pin_drag_base_local: std::sync::Arc<[seric_core::Vec2]>,
+    pub pin_drag_base_deform: std::sync::Arc<[seric_core::Vec2]>,
     // 路径/裁剪/碰撞框/挂点视口直接拖拽控制点状态
     pub special_selected_point: Option<(usize, usize)>,
     pub special_dragging: bool,
+    // 复制的单顶点权重剪贴板
+    pub copied_vertex_weights: Vec<seric_core::BoneWeight>,
+    // 权重修剪阈值、每顶点最大影响骨数与实时 X 对称镜像笔刷开关
+    pub weight_prune_threshold: f32,
+    pub weight_prune_max_bones: usize,
+    pub weight_mirror_x: bool,
 }
 
 impl MeshTools {
@@ -488,8 +522,8 @@ impl MeshTools {
             soft_select: false,
             soft_select_radius: 76.0,
             vertex_drag_targets: Vec::new(),
-            vertex_drag_base_local: Vec::new(),
-            vertex_drag_base_deform: Vec::new(),
+            vertex_drag_base_local: Default::default(),
+            vertex_drag_base_deform: Default::default(),
             vertex_drag_start_world: None,
             lattice_cols: 2,
             lattice_rows: 2,
@@ -497,8 +531,8 @@ impl MeshTools {
             lattice_selected: Vec::new(),
             lattice_box_start: None,
             lattice_drag_base_points: Vec::new(),
-            lattice_drag_base_local: Vec::new(),
-            lattice_drag_base_deform: Vec::new(),
+            lattice_drag_base_local: Default::default(),
+            lattice_drag_base_deform: Default::default(),
             lattice_drag_start_world: None,
             selected_control_pins: Vec::new(),
             pin_box_start: None,
@@ -506,11 +540,15 @@ impl MeshTools {
             pin_drag_all_indices: Vec::new(),
             pin_drag_base_world: Vec::new(),
             pin_drag_base_rest: Vec::new(),
-            pin_drag_mesh_world: Vec::new(),
-            pin_drag_base_local: Vec::new(),
-            pin_drag_base_deform: Vec::new(),
+            pin_drag_mesh_world: Default::default(),
+            pin_drag_base_local: Default::default(),
+            pin_drag_base_deform: Default::default(),
             special_selected_point: None,
             special_dragging: false,
+            copied_vertex_weights: Vec::new(),
+            weight_prune_threshold: 0.02,
+            weight_prune_max_bones: 4,
+            weight_mirror_x: false,
         }
     }
 }
@@ -555,6 +593,17 @@ pub struct PanelState {
     pub show_texture_tool_window: bool,
     pub show_diagnostics_window: bool,
     pub show_lipsync_window: bool,
+    pub show_preview_window: bool,
+    pub show_metrics_window: bool,
+    pub show_find_replace_window: bool,
+    pub show_blend_pad_window: bool,
+    pub selected_blend_pad: usize,
+    pub capture_blend_draw_order: bool,
+    pub show_state_machine_window: bool,
+    pub show_retarget_window: bool,
+    pub(crate) retarget: crate::ui::retarget_window::RetargetWindowState,
+    pub state_machine_playtest: bool,
+    pub show_reference_popover: bool,
     pub export_state: ExportState,
     pub texture_tool: TextureToolState,
     pub lipsync: super::lipsync_ops::LipSyncPanelState,
@@ -573,6 +622,17 @@ impl PanelState {
             show_texture_tool_window: false,
             show_diagnostics_window: false,
             show_lipsync_window: false,
+            show_preview_window: false,
+            show_metrics_window: false,
+            show_find_replace_window: false,
+            show_blend_pad_window: false,
+            selected_blend_pad: 0,
+            capture_blend_draw_order: false,
+            show_state_machine_window: false,
+            show_retarget_window: false,
+            retarget: Default::default(),
+            state_machine_playtest: false,
+            show_reference_popover: false,
             export_state: ExportState::default(),
             texture_tool: TextureToolState::default(),
             lipsync: super::lipsync_ops::LipSyncPanelState::default(),

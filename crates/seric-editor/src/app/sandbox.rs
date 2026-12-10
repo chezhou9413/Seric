@@ -3,7 +3,8 @@
 use super::session::{
     DocumentState, EditorSelection, MeshTools, PanelState, PhysicsTools, ViewportState,
 };
-use super::{SericApp, templates};
+use super::{AppScreen, EditorMode, SericApp, templates};
+use crate::ui::viewport::reference_ui::ReferenceImageState;
 use crate::config::{history::History, settings::EditorConfig};
 use eframe::egui;
 use seric_plugin_api::SandboxPreset;
@@ -18,6 +19,10 @@ pub struct SandboxBackup {
     mesh: MeshTools,
     physics: PhysicsTools,
     panels: PanelState,
+    backup: super::backup::BackupState,
+    asset_watch: super::asset_watch::AssetWatchState,
+    reference_image: ReferenceImageState,
+    plugin_windows: Vec<(String, String, bool)>,
     pub config: EditorConfig,
     status: String,
 }
@@ -40,22 +45,45 @@ impl SandboxBackup {
         };
         let mut document = std::mem::replace(&mut app.document, practice);
         document.history = history;
+        let mut plugin_windows = Vec::new();
+        for plugin in &mut app.plugin_host.plugins {
+            for panel in &mut plugin.ui_panels {
+                if panel.mount == seric_plugin_api::PluginUiMount::FloatingWindow {
+                    plugin_windows.push((plugin.manifest.id.clone(), panel.id.clone(), panel.open));
+                    panel.open = false;
+                }
+            }
+        }
+        let (selection, view, mesh, physics) = if preset == SandboxPreset::None {
+            (app.selection.clone(), app.view.clone(), app.mesh.clone(), app.physics.clone())
+        } else {
+            (
+                std::mem::replace(&mut app.selection, EditorSelection::new()),
+                std::mem::replace(&mut app.view, ViewportState::new(EditorMode::Setup)),
+                std::mem::replace(&mut app.mesh, MeshTools::new()),
+                std::mem::replace(&mut app.physics, PhysicsTools::new()),
+            )
+        };
         Self {
             document,
             scene,
             audio,
-            selection: app.selection.clone(),
-            view: app.view.clone(),
-            mesh: app.mesh.clone(),
-            physics: app.physics.clone(),
-            panels: app.panels.clone(),
+            selection,
+            view,
+            mesh,
+            physics,
+            panels: std::mem::replace(&mut app.panels, PanelState::new(AppScreen::Editor)),
+            backup: std::mem::take(&mut app.backup),
+            asset_watch: std::mem::take(&mut app.asset_watch),
+            reference_image: std::mem::replace(&mut app.reference_image, ReferenceImageState::new()),
+            plugin_windows,
             config: app.config.clone(),
             status: app.status_message.clone(),
         }
     }
 
     //还原运行实例与工具，仅将练习进度合入原配置。
-    fn restore_session(mut self, app: &mut SericApp) {
+    pub(crate) fn restore_session(mut self, app: &mut SericApp) {
         self.config.completed_tutorials = std::mem::take(&mut app.config.completed_tutorials);
         self.config.onboarding_seen = app.config.onboarding_seen;
         self.config.terms_accepted = app.config.terms_accepted;
@@ -72,6 +100,18 @@ impl SandboxBackup {
         app.mesh = self.mesh;
         app.physics = self.physics;
         app.panels = self.panels;
+        app.backup = self.backup;
+        app.asset_watch = self.asset_watch;
+        app.reference_image = self.reference_image;
+        for plugin in &mut app.plugin_host.plugins {
+            for panel in &mut plugin.ui_panels {
+                if panel.mount == seric_plugin_api::PluginUiMount::FloatingWindow {
+                    panel.open = self.plugin_windows.iter().any(|(id, window, open)| {
+                        id == &plugin.manifest.id && window == &panel.id && *open
+                    });
+                }
+            }
+        }
         app.status_message = self.status;
     }
 

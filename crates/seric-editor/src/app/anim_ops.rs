@@ -81,6 +81,9 @@ impl SericApp {
             transform_tracks: Vec::new(),
             path_tracks: Vec::new(),
             physics_tracks: Vec::new(),
+            particle_tracks: Vec::new(),
+            trail_tracks: Vec::new(),
+            blend_pad_tracks: Vec::new(),
             draw_order: Vec::new(),
             events: Vec::new(),
         });
@@ -291,9 +294,57 @@ impl SericApp {
         let Some(anim_idx) = self.document.instance.current_animation else {
             return;
         };
+        let now = self.document.instance.time;
+        if let Some(si) = self.selection.selected_slot
+            && matches!(self.document.attachment(si), Some(seric_core::Attachment::Particle(_)))
+        {
+            let has_ptl_key = self.document.skeleton.animations[anim_idx]
+                .particle_tracks
+                .iter()
+                .find(|t| t.slot_index == si)
+                .is_some_and(|t| {
+                    t.rate_scale.iter().any(|k| (k.time - now).abs() <= 0.03)
+                        || t.burst.iter().any(|k| (k.time - now).abs() <= 0.03)
+                });
+            if has_ptl_key {
+                self.push_history_snapshot();
+                if let Some(track) = self.document.skeleton.animations[anim_idx]
+                    .particle_tracks
+                    .iter_mut()
+                    .find(|t| t.slot_index == si)
+                {
+                    track.rate_scale.retain(|k| (k.time - now).abs() > 0.03);
+                    track.burst.retain(|k| (k.time - now).abs() > 0.03);
+                }
+                self.refresh_pose();
+                self.status_message = format!("已删除粒子插槽在 {now:.2}s 附近的关键帧");
+                return;
+            }
+        }
+        if let Some(si) = self.selection.selected_slot
+            && matches!(self.document.attachment(si), Some(seric_core::Attachment::Trail(_)))
+        {
+            let has_tr_key = self.document.skeleton.animations[anim_idx]
+                .trail_tracks
+                .iter()
+                .find(|t| t.slot_index == si)
+                .is_some_and(|t| t.active.iter().any(|k| (k.time - now).abs() <= 0.03));
+            if has_tr_key {
+                self.push_history_snapshot();
+                if let Some(track) = self.document.skeleton.animations[anim_idx]
+                    .trail_tracks
+                    .iter_mut()
+                    .find(|t| t.slot_index == si)
+                {
+                    track.active.retain(|k| (k.time - now).abs() > 0.03);
+                }
+                self.refresh_pose();
+                self.status_message = format!("已删除拖尾插槽在 {now:.2}s 附近的关键帧");
+                return;
+            }
+        }
         self.sanitize_bone_selection();
         let targets = self.selection.selected_bones.clone();
-        let now = self.document.instance.time;
         self.push_history_snapshot();
         for &bone_idx in &targets {
             if let Some(track) = self.document.skeleton.animations[anim_idx]

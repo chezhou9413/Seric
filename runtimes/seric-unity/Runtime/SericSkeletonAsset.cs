@@ -38,6 +38,14 @@ namespace Seric.Unity
         [Serializable] public sealed class Clip : Named { public float duration; }
         [Serializable] public sealed class Slot : Named { public int bone_index; }
         [Serializable] public sealed class Page : Named { public string path; }
+        [Serializable] public sealed class ConstraintInfo : Named { public string kind; }
+        [Serializable] public sealed class StateParamInfo : Named { public string kind; }
+        [Serializable] public sealed class StateMachineInfo : Named
+        {
+            public int default_state;
+            public string[] states = Array.Empty<string>();
+            public StateParamInfo[] parameters = Array.Empty<StateParamInfo>();
+        }
         [Serializable] public sealed class Pose { public float x, y, rotation, shear_x; }
         [Serializable] public sealed class Bone : Named
         {
@@ -52,6 +60,9 @@ namespace Seric.Unity
         [JsonProperty] public Clip[] animations = Array.Empty<Clip>();
         [JsonProperty] public Named[] skins = Array.Empty<Named>();
         [JsonProperty] public Page[] textures = Array.Empty<Page>();
+        [JsonProperty] public ConstraintInfo[] constraints = Array.Empty<ConstraintInfo>();
+        [JsonProperty] public Named[] blend_pads = Array.Empty<Named>();
+        [JsonProperty] public StateMachineInfo state_machine;
         [JsonProperty] public int[] update_order = Array.Empty<int>();
 
         //按导出名称查询骨骼，未命中时返回 -1。
@@ -62,6 +73,10 @@ namespace Seric.Unity
         public int FindAnimation(string name) => Array.FindIndex(animations, a => a.name == name);
         //按导出名称查询皮肤。
         public int FindSkin(string name) => Array.FindIndex(skins, s => s.name == name);
+        //按导出名称查询约束。
+        public int FindConstraint(string name) => Array.FindIndex(constraints, c => c.name == name);
+        //按导出名称查询 2.5D 混合盘。
+        public int FindBlendPad(string name) => Array.FindIndex(blend_pads, p => p.name == name);
 
         //校验 SRB 文件头、载荷长度和校验和，解压索引所需的轻量元数据。
         public static SericSkeletonInfo Read(byte[] bytes)

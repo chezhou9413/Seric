@@ -20,7 +20,6 @@
           "title": "第一步：画一条贝塞尔路径并绑定骨骼",
           "instruction": "点右侧大纲底部的「+ 新建... → 路径约束（画路径并绑定）」，在画布依次点 2～4 个锚点（按住拖拽可拉出弧线手柄），最后按 Enter 或右键完成绘制。",
           "hint": "创建完成后会自动切到右侧「约束」页签；若画歪了可按 Backspace 撤回上一个锚点，按 Esc 取消重画。",
-          "shortcut": "+ 新建... → 路径约束",
           "highlight_target": "btn_add_path_constraint",
           "demo": "mesh_edit",
           "goal": { "type": "constraint_count_increased", "kind": "path" },
@@ -31,32 +30,30 @@
           "title": "第二步：切到动画模式准备沿轨运动",
           "instruction": "点顶栏右侧的「动画」按钮，或按 {ToggleMode} 切入动画模式，让右侧「约束」页签里的路径约束卡片展开进度与 K 帧控制。",
           "hint": "想让整条飘带沿曲线蜿蜒弯曲，可在右侧路径约束卡片点「+ 添骨」把 seg_2 和 seg_3 也加入跟随骨骼链。",
-          "shortcut": "Tab",
+          "shortcut": "ToggleMode",
           "highlight_target": "mode_animate",
           "demo": "click_target",
           "goal": { "type": "switch_work_mode", "mode": "animate" },
-          "cheer": "已切到动画模式，右侧现在可以看到「路径进度」滑条和「K 路径帧」按钮。"
+          "cheer": "已切到动画模式，右侧现在可以看到「路径进度」滑条和「记录路径帧」按钮。"
         },
         {
           "id": "s3_key_path_start",
           "title": "第三步：在起点时刻记录第 1 个路径帧",
-          "instruction": "保持时间轴在开头（约 0.0s）且「路径进度」在起点附近（如 0.0），点右侧路径约束卡片的「K 路径帧」记下起点位置。",
+          "instruction": "保持时间轴在开头（约 0.0s）且「路径进度」在起点附近（如 0.0），点右侧路径约束卡片的「记录路径帧」记下起点位置。",
           "hint": "只打 1 个关键帧时进度全程不变，角色不会动；先记下起点帧，下一步再在不同时刻记终点帧才会产生滑行。",
-          "shortcut": "0.0s → K 路径帧",
           "highlight_target": "btn_key_path",
           "demo": "click_target",
-          "goal": { "type": "action_event", "event": "path_key_start" },
+          "goal": { "type": "path_position_key", "time": 0.0, "min": 0.0, "max": 0.05 },
           "cheer": "起点路径帧已记录。"
         },
         {
           "id": "s4_key_path_end",
           "title": "第四步：换个时刻拉动进度记第 2 帧",
-          "instruction": "在底部时间轴把播放头拖到约 0.9s，再把右侧「路径进度」滑条拖到 0.7～1.0（已有路径轨时拖动滑条会自动 K 帧，也可再点一次「K 路径帧」）。",
+          "instruction": "在底部时间轴把播放头拖到约 0.9s，再把右侧「路径进度」滑条拖到 0.7～1.0（已有路径轨时拖动滑条会自动插帧，也可再点一次「记录路径帧」）。",
           "hint": "两个不同时间点、不同进度的关键帧之间会自动插值滑行；还可以到 1.8s 再把进度拉回 0.0 形成往返循环。",
-          "shortcut": "拖时间轴 → 调路径进度",
           "highlight_target": "slider_path_position",
           "demo": "scrub_and_key",
-          "goal": { "type": "action_event", "event": "path_key_animated" },
+          "goal": { "type": "path_position_key", "time": 0.9, "min": 0.7, "max": 1.0 },
           "cheer": "起止两帧进度差已就绪，现在播放就能看到沿轨滑动了！"
         },
         {
@@ -64,10 +61,10 @@
           "title": "第五步：按下播放看骨骼沿路径滑行",
           "instruction": "按 {PlayPause} 或点底部时间轴左侧的播放按钮，观看骨骼顺着你画的贝塞尔曲线滑行。",
           "hint": "点播放后会先留在画布里让你观察运动效果，不会立刻结束教程。",
-          "shortcut": "Space",
+          "shortcut": "PlayPause",
           "highlight_target": "timeline_play",
           "demo": "play_anim",
-          "goal": { "type": "toggle_playback" },
+          "goal": { "type": "action_event", "event": "animation_playing" },
           "cheer": "已经在沿路径滑动了！"
         },
         {
@@ -75,9 +72,6 @@
           "title": "第六步：观察沿轨动画与实时变轨",
           "instruction": "正在播放沿轨动画！你可以趁播放时点右侧约束卡片的「+ 添骨」把 seg_2 / seg_3 加入骨骼链让整条飘带弯曲，或点「编辑路径」拖手柄实时改轨道。看完点「下一步」完成本课。",
           "hint": "选中路径插槽后在画布按 Alt+左键 可在线段上插点；点卡片里的「曲线」可精调路径进度的缓动节奏。",
-          "shortcut": "点击下一步",
-          "highlight_target": "viewport_canvas",
-          "demo": "pan_zoom",
           "goal": { "type": "click_next" },
           "cheer": "路径约束与沿轨动画已掌握。"
         }

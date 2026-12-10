@@ -132,6 +132,11 @@ define_svg_icons! {
     ExpandAll => "expand_all.svg",
     Locate => "locate.svg",
     ChevronDown => "chevron_down.svg",
+    Particle => "particle.svg",
+    Trail => "trail.svg",
+    BlendPad => "blend_pad.svg",
+    StateMachine => "state_machine.svg",
+    Retarget => "retarget.svg",
 }
 
 impl SvgIcon {
@@ -195,6 +200,11 @@ impl SvgIcon {
             "pause" => Some(Self::Pause),
             "plus" | "add" => Some(Self::Plus),
             "locate" => Some(Self::Locate),
+            "particle" | "particles" => Some(Self::Particle),
+            "trail" | "ribbon" => Some(Self::Trail),
+            "blend_pad" | "blendpad" => Some(Self::BlendPad),
+            "state_machine" | "fsm" => Some(Self::StateMachine),
+            "retarget" => Some(Self::Retarget),
             "help" | "tutorial" => Some(Self::Help),
             _ => None,
         }
@@ -301,7 +311,7 @@ pub fn svg_toggle_btn(
     let (eff_active_bg, eff_active_fg) = if pal.mono_white_buttons {
         (pal.active_btn_fill, pal.active_btn_fg)
     } else {
-        (active_bg, Color32::WHITE)
+        (active_bg, theme::text_on_fill(active_bg))
     };
     let idle_bg = lerp_color(Color32::TRANSPARENT, pal.hover_sheen, hov);
     let bg = lerp_color(idle_bg, eff_active_bg, act);
@@ -345,7 +355,7 @@ pub fn svg_chip_btn(
     let (eff_active_bg, eff_active_fg) = if pal.mono_white_buttons {
         (pal.active_btn_fill, pal.active_btn_fg)
     } else {
-        (active_bg, Color32::WHITE)
+        (active_bg, theme::text_on_fill(active_bg))
     };
     let fg_col = if active { eff_active_fg } else { pal.text_primary };
     let pad_x = 6.5 * bs;

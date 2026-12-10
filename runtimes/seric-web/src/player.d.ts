@@ -13,7 +13,10 @@ export interface SericSkeletonData {
 export type SericId = string | number;
 export type SericVector = [number, number];
 export type SericRect = [number, number, number, number];
-export interface SericTrackOptions { speed?: number; time?: number; alpha?: number; start?: number; end?: number; looping?: boolean; }
+export interface SericTrackOptions {
+  speed?: number; time?: number; alpha?: number; start?: number; end?: number; looping?: boolean;
+  holdPrevious?: boolean; eventThreshold?: number; attachmentThreshold?: number; drawOrderThreshold?: number; shortestRotation?: boolean;
+}
 export interface SericTrackState extends Required<SericTrackOptions> { track: number; entry: number; animation: number; queued: number; mixTime: number; mixDuration: number; }
 export interface SericPlaybackEvent {
   kind: 'start' | 'interrupt' | 'event' | 'complete' | 'end' | 'dispose';
@@ -25,6 +28,36 @@ export interface SericPackedAtlas {
   page: number; width: number; height: number; rgba: Uint8Array;
   regions: {x: number; y: number; width: number; height: number; uv: SericRect}[];
 }
+export interface SericBoneProportion {
+  offset?: SericVector; rotation?: number; scale?: SericVector; lengthScale?: number; motionScale?: SericVector;
+}
+export interface SericSlotTransform { offset?: SericVector; rotation?: number; scale?: SericVector; }
+export interface SericRigProportions {
+  scale?: SericVector | null;
+  bones?: (SericBoneProportion & { bone: SericId })[];
+  slots?: (SericSlotTransform & { slot: SericId })[];
+  clearExisting?: boolean;
+}
+export interface SericRetargetBoneMap { source: SericId; target: SericId; flipRotation?: boolean; }
+export interface SericRetargetOptions {
+  animations?: SericId[]; autoMap?: boolean; boneMap?: SericRetargetBoneMap[];
+  scaleRootTranslation?: boolean; customScale?: number; transferScaleShear?: boolean;
+  copyEvents?: boolean; nameSuffix?: string; overwrite?: boolean;
+}
+export interface SericRetargetPreview {
+  heightRatio: number;
+  pairs: { sourceIndex: number; sourceName: string; targetIndex: number; targetName: string; role: string | null; flipRotation: boolean }[];
+}
+export type SericTrackBlendMode = 'override' | 'additive';
+export interface SericRuntimeRegion {
+  textureId: number; width: number; height: number;
+  uv?: SericRect; x?: number; y?: number; rotation?: number; color?: SericRect;
+}
+export interface SericBoneAim {
+  target: SericVector; mix?: number; minAngle?: number; maxAngle?: number; angleOffset?: number; damping?: number;
+}
+export interface SericPhysicsParams { enabled?: boolean; wind?: number; windAngle?: number; gravity?: number; }
+export interface SericBounds { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number; }
 export interface SericSlotShaderContext {
   time: number;
   blend: number;
@@ -58,6 +91,53 @@ export class SericWebPlayer {
   setSlotAttachment(slot: SericId, attachment: string | null): void;
   remapAttachment(slot: SericId, attachment: string, page: number | null, uv?: SericRect, sourceUv?: SericRect): void;
   packAtlas(page: number, parts: SericAtlasPart[], rgba: Uint8Array, maxSize?: number, padding?: number): SericPackedAtlas;
+  setRigScale(scale: SericVector | null): void;
+  setBoneProportion(bone: SericId, proportion?: SericBoneProportion | null): void;
+  setSlotTransform(slot: SericId, transform?: SericSlotTransform | null): void;
+  setProportions(proportions: SericRigProportions): void;
+  clearProportions(): void;
+  setTrackMask(track: number, bones?: SericId[] | null, includeDescendants?: boolean, blendMode?: SericTrackBlendMode): void;
+  clearTrackMask(track: number): void;
+  setSlotDarkColor(slot: SericId, color: [number, number, number] | SericRect | null): void;
+  setBoneVisible(bone: SericId, visible: boolean, includeDescendants?: boolean): void;
+  clearBoneVisibility(): void;
+  setDrawOrder(slots: SericId[] | null): void;
+  setSlotCustomRegion(slot: SericId, region: SericRuntimeRegion | null): void;
+  setBoneAim(bone: SericId, aim: SericBoneAim | null): void;
+  clearBoneAim(bone: SericId): void;
+  triggerParticleBurst(slot: SericId, count: number): void;
+  setSlotParticleRate(slot: SericId, rateScale: number | null): void;
+  setSlotTrailActive(slot: SericId, active: boolean | null): void;
+  clearVfx(particles?: boolean, trails?: boolean): void;
+  setPhysicsParams(params: SericPhysicsParams): void;
+  setPhysicsWindAngle(angleDeg: number): void;
+  setBlendPad(pad: SericId, xy: SericVector | null): void;
+  clearBlendPad(pad: SericId): void;
+  setStateMachineFloat(param: string, value: number): boolean;
+  setStateMachineBool(param: string, value: boolean): boolean;
+  fireStateMachineTrigger(trigger: string): boolean;
+  setStateMachineFacing(facingX: number): void;
+  resetStateMachine(): boolean;
+  stepStateMachine(dt: number): boolean;
+  getStateMachineActiveState(): string | null;
+  getRenderBounds(): SericBounds | null;
+  resetInstance(): void;
+  setEmptyTrack(track: number, mix?: number): void;
+  queueEmptyTrack(track: number, mix?: number, delay?: number): void;
+  setDefaultMix(duration: number): void;
+  setMixDuration(from: SericId, to: SericId, duration: number | null): void;
+  setTimeScale(scale: number): void;
+  setSkeletonColor(color: SericRect | null): void;
+  setPremultipliedAlpha(enabled: boolean): void;
+  setFlip(x: boolean, y?: boolean): void;
+  setSliderValue(constraint: SericId, value: number | null): void;
+  rotatePhysics(originX: number, originY: number, degrees: number): boolean;
+  setSlotAttachmentFromSkin(slot: SericId, skin: SericId | null, attachment?: string | null): void;
+  setSlotSequenceFrame(slot: SericId, frame: number | null): void;
+  setRenderSeparators(slots: SericId[] | null): void;
+  commandPart(index: number): number;
+  previewRetargetFrom(source: SericWebPlayer): SericRetargetPreview;
+  retargetAnimationsFrom(source: SericWebPlayer, options?: SericRetargetOptions | null): void;
   private constructor();
   static create(skeleton: SericSkeletonData | ArrayBuffer | ArrayBufferView, moduleOrBytes?: WebAssembly.Module | BufferSource | string | URL): Promise<SericWebPlayer>;
   readonly skeleton: SericSkeletonData;

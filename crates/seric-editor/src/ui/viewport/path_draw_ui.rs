@@ -266,7 +266,7 @@ pub(super) fn show_path_draw_hud(app: &mut SericApp, ui: &egui::Ui, rect: Rect) 
                         ui.strong(
                             egui::RichText::new(format!("{title} · {knot_cnt} 点"))
                                 .size(11.5)
-                                .color(Color32::from_rgb(96, 236, 192)),
+                                .color(theme::ink_color(Color32::from_rgb(96, 236, 192))),
                         );
                         ui.label(
                             egui::RichText::new(lang.text(

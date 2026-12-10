@@ -144,40 +144,70 @@ pub fn show_diagnostics_window(app: &mut SericApp, ui: &mut egui::Ui) {
                             .inner_margin(Margin::symmetric(10, 8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
+                                let row_w = ui.available_width();
+                                let badge_w = 46.0;
+                                let btn_h = (22.0 * pal.button_scale).clamp(20.0, 26.0);
+                                let actions_w = 114.0;
+                                let title_w = (row_w - badge_w - actions_w - 18.0).max(120.0);
                                 ui.horizontal(|ui| {
-                                    egui::Frame::new()
-                                        .fill(Color32::from_rgba_unmultiplied(sev_col.r(), sev_col.g(), sev_col.b(), 34))
-                                        .stroke(Stroke::new(1.0_f32, sev_col))
-                                        .corner_radius(CornerRadius::same(4))
-                                        .inner_margin(Margin::symmetric(6, 2))
-                                        .show(ui, |ui| {
-                                            ui.label(egui::RichText::new(sev_label).size(10.5).strong().color(sev_col));
-                                        });
-                                    ui.label(
-                                        egui::RichText::new(&issue.title)
-                                            .size(12.5)
-                                            .strong()
-                                            .color(pal.text_primary),
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(badge_w, 20.0), egui::Sense::hover());
+                                    ui.painter().rect_filled(
+                                        badge_rect,
+                                        CornerRadius::same(4),
+                                        Color32::from_rgba_unmultiplied(sev_col.r(), sev_col.g(), sev_col.b(), 34),
                                     );
+                                    ui.painter().rect_stroke(
+                                        badge_rect,
+                                        CornerRadius::same(4),
+                                        Stroke::new(1.0_f32, sev_col),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.painter().text(
+                                        badge_rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        sev_label,
+                                        egui::FontId::proportional(10.5),
+                                        sev_col,
+                                    );
+
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(title_w, btn_h),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&issue.title)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(pal.text_primary),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&issue.title);
+                                        },
+                                    );
+
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
                                         if issue.fix.is_some()
                                             && ui
-                                                .add(
+                                                .add_sized(
+                                                    [52.0, btn_h],
                                                     egui::Button::new(
                                                         egui::RichText::new(lang.text("修复", "Fix"))
                                                             .size(11.0)
                                                             .color(pal.active_btn_fg),
                                                     )
                                                     .fill(pal.active_btn_fill)
-                                                    .corner_radius(CornerRadius::same(4))
-                                                    .small(),
+                                                    .corner_radius(CornerRadius::same(4)),
                                                 )
                                                 .clicked()
                                         {
                                             fix_index = Some(idx);
                                         }
                                         if !matches!(issue.target, DiagnosticTarget::Skeleton)
-                                            && ui.small_button(lang.text("定位", "Locate")).clicked()
+                                            && theme::tidy_button(ui, lang.text("定位", "Locate"), 52.0).clicked()
                                         {
                                             jump_target = Some(issue.target);
                                         }

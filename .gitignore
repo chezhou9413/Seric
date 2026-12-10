@@ -9,6 +9,7 @@
 !/README.en.md
 !/.github/
 !/.github/workflows/
+!/.github/workflows/ci.yml
 !/.github/workflows/desktop.yml
 !/.github/workflows/pages.yml
 !/scripts/
@@ -37,6 +38,7 @@
 !/crates/seric-plugin-sample/
 !/crates/*/Cargo.toml
 !/crates/seric-ffi/build.rs
+!/crates/seric-editor/build.rs
 !/crates/*/src/
 !/crates/*/src/**/
 !/crates/*/src/**/*.rs
@@ -45,6 +47,8 @@
 !/crates/seric-ffi/include/
 !/crates/seric-ffi/include/seric.h
 !/crates/seric-editor/assets/
+!/crates/seric-editor/assets/templates/
+!/crates/seric-editor/assets/templates/*.png
 !/crates/seric-editor/assets/icons/
 !/crates/seric-editor/assets/icons/*.svg
 !/assets/
@@ -56,6 +60,7 @@
 !/locales/??-??.json
 !/tutorials/
 !/tutorials/README.md
+!/tutorials/official.txt
 !/tutorials/[0-9][0-9]_*.json
 !/plugins/
 !/plugins/js_bounce_anim/

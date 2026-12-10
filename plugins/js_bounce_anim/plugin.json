@@ -15,8 +15,8 @@
     },
     {
       "id": "clean_empty_tracks",
-      "label_zh": "清理所有空动画轨道",
-      "label_en": "Prune Empty Tracks",
+      "label_zh": "清理空骨骼轨道",
+      "label_en": "Prune Empty Bone Tracks",
       "description": "移除没有任何关键帧的冗余骨骼轨道"
     }
   ]

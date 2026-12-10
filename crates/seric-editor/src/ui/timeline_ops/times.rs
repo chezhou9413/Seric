@@ -24,7 +24,18 @@ pub(crate) fn collect_target_times(
     match target {
         DopeKeyTarget::Summary => {
             for t in &anim.bone_tracks {
-                add!(t.translate, t.rotate, t.scale, t.shear);
+                add!(
+                    t.translate,
+                    t.translate_x,
+                    t.translate_y,
+                    t.rotate,
+                    t.scale,
+                    t.scale_x,
+                    t.scale_y,
+                    t.shear,
+                    t.shear_x,
+                    t.shear_y
+                );
             }
             for t in &anim.slot_tracks {
                 add!(t.color, t.dark_color, t.visible, t.attachment);
@@ -44,20 +55,40 @@ pub(crate) fn collect_target_times(
             for t in &anim.deform_tracks {
                 add!(t.keys);
             }
+            for t in &anim.particle_tracks {
+                add!(t.rate_scale, t.burst);
+            }
+            for t in &anim.trail_tracks {
+                add!(t.active);
+            }
+            for t in &anim.blend_pad_tracks {
+                add!(t.xy);
+            }
             add!(anim.draw_order, anim.events);
         }
         DopeKeyTarget::BoneHeader { bone_idx } => {
             if let Some(t) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) {
-                add!(t.translate, t.rotate, t.scale, t.shear);
+                add!(
+                    t.translate,
+                    t.translate_x,
+                    t.translate_y,
+                    t.rotate,
+                    t.scale,
+                    t.scale_x,
+                    t.scale_y,
+                    t.shear,
+                    t.shear_x,
+                    t.shear_y
+                );
             }
         }
         DopeKeyTarget::BoneChannel { bone_idx, channel } => {
             if let Some(t) = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx) {
                 match channel {
-                    BoneChannelKind::Translate => add!(t.translate),
+                    BoneChannelKind::Translate => add!(t.translate, t.translate_x, t.translate_y),
                     BoneChannelKind::Rotate => add!(t.rotate),
-                    BoneChannelKind::Scale => add!(t.scale),
-                    BoneChannelKind::Shear => add!(t.shear),
+                    BoneChannelKind::Scale => add!(t.scale, t.scale_x, t.scale_y),
+                    BoneChannelKind::Shear => add!(t.shear, t.shear_x, t.shear_y),
                 }
             }
         }
@@ -119,12 +150,33 @@ pub(crate) fn collect_target_times(
                 add!(t.keys);
             }
         }
+        DopeKeyTarget::ParticleRate { slot_idx } => {
+            if let Some(t) = anim.particle_tracks.iter().find(|t| t.slot_index == slot_idx) {
+                add!(t.rate_scale);
+            }
+        }
+        DopeKeyTarget::ParticleBurst { slot_idx } => {
+            if let Some(t) = anim.particle_tracks.iter().find(|t| t.slot_index == slot_idx) {
+                add!(t.burst);
+            }
+        }
+        DopeKeyTarget::TrailActive { slot_idx } => {
+            if let Some(t) = anim.trail_tracks.iter().find(|t| t.slot_index == slot_idx) {
+                add!(t.active);
+            }
+        }
+        DopeKeyTarget::BlendPadXY { pad_idx } => {
+            if let Some(t) = anim.blend_pad_tracks.iter().find(|t| t.pad_index == pad_idx) {
+                add!(t.xy);
+            }
+        }
         DopeKeyTarget::DrawOrder => add!(anim.draw_order),
     }
     if matches!(
         target,
         DopeKeyTarget::Summary
             | DopeKeyTarget::BoneHeader { .. }
+            | DopeKeyTarget::BoneChannel { .. }
             | DopeKeyTarget::PathTrack { .. }
             | DopeKeyTarget::SlotColor { .. }
             | DopeKeyTarget::DeformTrack { .. }

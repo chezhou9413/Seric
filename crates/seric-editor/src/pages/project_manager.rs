@@ -252,20 +252,25 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
 
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 ui.spacing_mut().item_spacing.x = 6.0;
+                                                let btn_h = (22.0 * pal.button_scale).clamp(20.0, 26.0);
                                                 if is_confirming {
                                                     if ui
-                                                        .add(
+                                                        .add_sized(
+                                                            [68.0, btn_h],
                                                             egui::Button::new(
-                                                                RichText::new(lang.text("确认删除", "Confirm")).color(Color32::WHITE),
+                                                                RichText::new(lang.text("确认删除", "Confirm"))
+                                                                    .size(11.0)
+                                                                    .color(Color32::WHITE),
                                                             )
-                                                            .fill(theme::AUTO_KEY_RED),
+                                                            .fill(theme::AUTO_KEY_RED)
+                                                            .corner_radius(CornerRadius::same(4)),
                                                         )
                                                         .clicked()
                                                     {
                                                         delete_item = Some((item.path.clone(), item.is_package));
                                                         app.pending_delete_project = None;
                                                     }
-                                                    if ui.small_button(lang.text("取消", "Cancel")).clicked() {
+                                                    if theme::tidy_button(ui, lang.text("取消", "Cancel"), 48.0).clicked() {
                                                         app.pending_delete_project = None;
                                                     }
                                                 } else if svg_icons::svg_icon_btn(
@@ -280,19 +285,21 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
                                                     app.pending_delete_project = Some(item.path.clone());
                                                 }
 
-                                                if ui.small_button(lang.text("编译 SRB", "Build SRB")).clicked() {
+                                                if theme::tidy_button(ui, lang.text("编译 SRB", "Build SRB"), 68.0).clicked() {
                                                     compile_item = Some((item.path.clone(), item.is_package));
                                                 }
-                                                if ui.small_button(lang.text("复制", "Duplicate")).clicked() {
+                                                if theme::tidy_button(ui, lang.text("复制", "Duplicate"), 50.0).clicked() {
                                                     duplicate_item = Some(item.path.clone());
                                                 }
                                                 if ui
-                                                    .add(
+                                                    .add_sized(
+                                                        [56.0, btn_h],
                                                         egui::Button::new(
-                                                            RichText::new(lang.text("打开", "Open")).color(Color32::WHITE),
+                                                            RichText::new(lang.text("打开", "Open"))
+                                                                .size(11.0)
+                                                                .color(Color32::WHITE),
                                                         )
                                                         .fill(pal.accent_primary)
-                                                        .min_size(Vec2::new(56.0, 22.0))
                                                         .corner_radius(CornerRadius::same(4)),
                                                     )
                                                     .clicked()

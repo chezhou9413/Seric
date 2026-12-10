@@ -79,6 +79,72 @@ pub(crate) fn validate_geometry(data: &SkeletonData) -> Result<(), String> {
                 }
                 continue;
             }
+            Attachment::Particle(ptl) => {
+                let shape_ok = match ptl.shape {
+                    crate::particles::ParticleEmitterShape::Point => true,
+                    crate::particles::ParticleEmitterShape::Circle { radius }
+                    | crate::particles::ParticleEmitterShape::Ring { radius } => {
+                        radius.is_finite() && radius >= 0.0
+                    }
+                    crate::particles::ParticleEmitterShape::Line { half_length } => {
+                        half_length.is_finite() && half_length >= 0.0
+                    }
+                    crate::particles::ParticleEmitterShape::Box { half_width, half_height } => {
+                        half_width.is_finite()
+                            && half_height.is_finite()
+                            && half_width >= 0.0
+                            && half_height >= 0.0
+                    }
+                };
+                let color_ok = |c: crate::math::Color| {
+                    [c.r, c.g, c.b, c.a].iter().all(|v| v.is_finite())
+                };
+                let seq_ok = ptl.sequence.is_none_or(|s| s.fps.is_finite());
+                if !shape_ok
+                    || !seq_ok
+                    || !color_ok(ptl.color_start)
+                    || !color_ok(ptl.color_mid)
+                    || !color_ok(ptl.color_end)
+                    || ![
+                        ptl.x, ptl.y, ptl.rotation, ptl.emit_rate, ptl.emit_over_distance,
+                        ptl.lifetime, ptl.lifetime_var, ptl.speed, ptl.speed_var, ptl.angle_deg,
+                        ptl.spread_deg, ptl.gravity_x, ptl.gravity_y, ptl.drag,
+                        ptl.noise_strength, ptl.noise_frequency, ptl.size_start, ptl.size_end,
+                        ptl.size_var, ptl.spin_deg, ptl.spin_var, ptl.fade_in, ptl.fade_out,
+                    ]
+                    .iter()
+                    .chain(&ptl.uv)
+                    .all(|v| v.is_finite())
+                    || ptl.emit_over_distance < 0.0
+                    || ptl.noise_strength < 0.0
+                    || ptl.noise_frequency < 0.0
+                {
+                    return Err(format!("粒子发射器 '{}' 含有无效数值", ptl.name));
+                }
+                continue;
+            }
+            Attachment::Trail(tr) => {
+                let color_ok = |c: crate::math::Color| {
+                    [c.r, c.g, c.b, c.a].iter().all(|v| v.is_finite())
+                };
+                if !color_ok(tr.color_start)
+                    || !color_ok(tr.color_mid)
+                    || !color_ok(tr.color_end)
+                    || ![
+                        tr.tip_a.x, tr.tip_a.y, tr.tip_b.x, tr.tip_b.y, tr.width_start,
+                        tr.width_end, tr.lifetime, tr.min_step, tr.fade_in, tr.fade_out,
+                        tr.uv_tile,
+                    ]
+                    .iter()
+                    .all(|v| v.is_finite())
+                    || tr.lifetime <= 0.0
+                    || tr.min_step < 0.0
+                    || tr.uv_tile <= 0.0
+                {
+                    return Err(format!("刀光拖尾 '{}' 含有无效数值", tr.name));
+                }
+                continue;
+            }
             Attachment::Region(r) => {
                 if ![r.x, r.y, r.rotation, r.width, r.height]
                     .iter()
@@ -163,6 +229,25 @@ pub(crate) fn validate_geometry(data: &SkeletonData) -> Result<(), String> {
             )
         }) {
             return Err(format!("动画 '{}' 的轨道与目标约束类型不匹配", a.name));
+        }
+        if a.particle_tracks.iter().any(|pt| {
+            pt.slot_index >= slots
+                || pt.rate_scale.iter().any(|k| !k.time.is_finite() || !k.value.is_finite())
+                || pt.burst.iter().any(|k| !k.time.is_finite() || !k.value.is_finite())
+        }) {
+            return Err(format!("动画 '{}' 的粒子轨道引用越界或含有无效数值", a.name));
+        }
+        if a.trail_tracks.iter().any(|tt| {
+            tt.slot_index >= slots
+                || tt.active.iter().any(|k| !k.time.is_finite() || !k.value.is_finite())
+        }) {
+            return Err(format!("动画 '{}' 的刀光拖尾轨道引用越界或含有无效数值", a.name));
+        }
+        if a.blend_pad_tracks.iter().any(|bt| {
+            bt.pad_index >= data.blend_pads.len()
+                || bt.xy.iter().any(|k| !k.time.is_finite() || !k.x.is_finite() || !k.y.is_finite())
+        }) {
+            return Err(format!("动画 '{}' 的 2.5D 混合盘轨道引用越界或含有无效数值", a.name));
         }
     }
     Ok(())

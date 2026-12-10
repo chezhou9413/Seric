@@ -24,6 +24,12 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 }
 ```
 
+## 姿态混合盘与状态机
+
+用 `seric_instance_set_blend_pad(pose, data, pad_index, x, y)` 设置当前实例的二维姿态。X、Y 的范围均为 -1 到 1，随后照常更新实例和读取渲染数据。手动坐标持续生效，调用 `seric_instance_clear_blend_pad(pose, pad_index)` 可以让该混合盘重新跟随动画轨道。
+
+工程含状态机时，先向实例调用 `seric_instance_sm_set_float`、`seric_instance_sm_set_bool` 或 `seric_instance_sm_fire_trigger` 提交本帧输入。每帧依次调用 `seric_instance_sm_step(pose, data, dt)` 和 `seric_instance_update(pose, data, dt)`，分别选择轨道与推进动画。两个调用使用同一帧的秒数。
+
 ## 每帧调用顺序
 
 | 环节 | 接口与约定 |
@@ -56,7 +62,7 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 | `queue` | `track, animation, looping, alpha, mix, delay` | 延迟相对于当前片段结束或循环的下一圈末尾，负数提前切入。空轨正延迟等待起播。mix 为过渡秒数 |
 | `getTrack` | `track` | 返回当前条目或 null，含 entry、animation、time、start、end、looping、speed、alpha、queued 和过渡时间 |
 | `getQueue` / `clearQueue` | `track` | 按接播顺序列出后续动作，或取消后续动作。直接 set_track 会替换该轨的原队列 |
-| `setTrackOptions` | `track, options` | options 的 time、start、end、speed、alpha、looping 可独立传入。时间以秒计，速度非负，权重为 0 至 1。speed 为 0 时暂停该轨 |
+| `setTrackOptions` | `track, options` | options 的 time、start、end、speed（支持负速倒放）、alpha、looping、holdPrevious、eventThreshold、attachmentThreshold、drawOrderThreshold、shortestRotation 可独立传入；speed 为 0 时暂停该轨 |
 | `events` | 无 | 返回最近一次 update 的事件快照，每项含 kind、track、entry、animation、time |
 | `boneTarget` | `bone, position, rotation` | 位置是角色空间像素对 [x,y]，角度为度。省略的通道恢复动画 |
 | `boneChannels` | `bone, scale, shear` | 单骨骼的局部缩放和两轴斜切，均为两个数。斜切以度计 |
@@ -65,9 +71,45 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 | `slotAttachment` | `slot, attachment` | 原名选择，空串隐藏，null 恢复 |
 | `remap` | `slot, attachment, page, uv?, sourceUv?` | 把现有区域或网格的 UV 映射至纹理页。保留原权重、顶点和变形。page 为 null 时恢复原图 |
 | `packAtlas` | `page, maxSize, padding, parts`，另传 pixels | 返回 width、height、regions，像素在 reply 的二进制缓冲。使用独立的非零页号；重打同页会替换该页的旧映射 |
+| `rigScale` | `scale` | 实例整体缩放 `[sx, sy]`，作用于全部根骨及其根位移（保留镜像符号）；`null` 恢复 `[1, 1]` |
+| `boneProportion` | `bone, offset?, rotation?, scale?, lengthScale?, motionScale?` | 单骨逐实例比例微调：`offset` 为局部装配位移、`rotation` 为角度偏移、`scale` 与动画缩放相乘、`lengthScale`（>0）同步缩放 IK/物理/路径有效骨长与直属子骨沿轴起点、`motionScale` 缩放动画位移幅度；字段全省略/为 `null` 时清除该骨覆盖 |
+| `slotTransform` | `slot, offset?, rotation?, scale?` | 单个插槽的局部附件变换（仅影响绘制、挂点、碰撞与特效，不影响骨骼层级）；字段全省略/为 `null` 时清除 |
+| `setProportions` | `scale?, bones?, slots?, clearExisting?` | 原子化批量应用整体缩放、骨骼比例和插槽局部变换；`clearExisting` 默认 `true` |
+| `clearProportions` | 无 | 清除实例上全部整体缩放、骨骼比例和插槽局部变换 |
+| `trackMask` | `track, bones?, includeDescendants?, blendMode?` | 设置轨道骨骼遮罩（`includeDescendants` 展开整棵子树）及混合模式（`override` 或 `additive`）；不传 `bones` 且模式为 `override` 时清除 |
+| `slotDarkColor` | `slot, color` | 覆盖单插槽双色染色暗部 `[r, g, b]`（或 4 元组）；`null` 恢复动画/默认暗部色 |
+| `boneVisible` | `bone, visible, includeDescendants?` | 按骨骼（默认连同全部后代）控制部位显隐 |
+| `clearBoneVisibility` | 无 | 恢复全部骨骼可见 |
+| `drawOrder` | `slots` | 运行时覆盖完整插槽绘制顺序（插槽名或索引的完整排列）；`null` 恢复默认/动画顺序 |
+| `slotCustomRegion` | `slot, region` | 向任意插槽动态注入独立尺寸的矩形贴图附件（`textureId, width, height, uv?, x?, y?, rotation?, color?`），不依赖模板占位图；`null` 清除 |
+| `boneAim` | `bone, target?, mix?, minAngle?, maxAngle?, angleOffset?, damping?` | 单骨平滑限位瞄准（兼容镜像与骨骼自带旋转限位）；`target` 为 `null` 时清除 |
+| `particleBurst` | `slot, count` | 向指定粒子插槽预约一次立即爆发 |
+| `slotParticleRate` | `slot, rateScale` | 覆盖指定插槽的粒子发射倍率（与动画相乘）；`null` 恢复 |
+| `slotTrailActive` | `slot, active` | 覆盖指定插槽的拖尾开关；`null` 恢复动画/默认 |
+| `clearVfx` | `particles?, trails?` | 清空世界空间粒子池和/或拖尾历史采样（默认两者全清） |
+| `physicsParams` | `enabled?, wind?, windAngle?, gravity?` | 设置物理模拟开关、风力偏移、2D 风向角（度）与重力倍率 |
+| `blendPad` | `pad, xy` | 按名称或索引设置 2.5D 混合盘 `[x, y]`（-1..1）；`null` 归还给动画轨道 |
+| `setEmptyTrack` | `track, mix?` | 在 `mix` 秒内平滑淡出清空指定轨道（省略或负值查默认混合表） |
+| `queueEmpty` | `track, mix?, delay?` | 在当前轨道片段结束后平滑淡出清空该轨道 |
+| `defaultMix` | `duration` | 设置实例默认过渡混合时长（秒） |
+| `mixDuration` | `from, to, duration` | 设置指定「源动作 → 目标动作」的默认混合时长；`null` 移除 |
+| `timeScale` | `scale` | 设置实例全局时间倍率（0 顿帧冻结，0.25 慢动作） |
+| `skeletonColor` | `color` | 设置整骨架全局 RGBA 乘色（与所有插槽相乘）；`null` 恢复纯白不透明 |
+| `premultipliedAlpha` | `enabled` | 切换顶点颜色输出是否为预乘 Alpha（PMA） |
+| `flip` | `x, y` | 设置独立的整角色水平/垂直翻转开关 |
+| `sliderValue` | `constraint, value` | 运行时直接驱动指定 Slider 滑块约束的归一化进度（0..1）；`null` 归还给默认或骨骼驱动 |
+| `rotatePhysics` | `origin, degrees` | 向物理模拟注入绕 `[x, y]` 原点的旋转惯性（度），产生离心与角速度摆动 |
+| `slotAttachmentFromSkin` | `slot, skin?, attachment?` | 从任意皮肤借用单槽附件（不影响其他插槽）；`skin` 为 `null` 恢复 |
+| `slotSequenceFrame` | `slot, frame` | 锁定指定插槽上序列帧附件的显示帧号；`null` 恢复按时间与帧率轮播 |
+| `renderSeparators` | `slots` | 指定插槽拆层点（在这些插槽之前强制拆批并递增 `seric_instance_command_part` 层号，供插入外部物件）；`null` 清除 |
+| `resetInstance` | 无 | 一键完全复位实例（轨道、队列、换装、比例、特效、物理与状态机），适合对象池零残留复用 |
 
 骨骼、插槽、动作和约束都可以按原名或从零开始的索引指定。纹理页使用持久 ID。合图输入按 parts 顺序连接各张图片，行从上向下，像素为非预乘 RGBA8。每项含 slot、attachment、width、height 和可选的 sourceUv。UV 矩形为左上与右下角的归一化坐标，未指定源矩形时从模板附件读取。裁过边的网格可显式传入原图在源图集中的完整矩形。运行时按高度排架并在四边扩展像素，单页放不下时返回错误。
 
 `kind` 的取值为 `start`、`interrupt`、`event`、`complete`、`end`、`dispose`。循环每圈触发一次 complete。被替换的未完成条目收到 interrupt，退场混合结束后发出 end 和 dispose。kind 为 event 时，marker 包含 time、name、int_value、float_value、string_value。重复播放同名动作时，可按 entry 区分。调用方可先用 `seric_playback_event_count` 判断本帧是否有事件，再复制到宿主回调。
 
-`seric_track_clock` 读取单条轨道的时钟，空轨返回 -1。`seric_instance_sample_track` 供外部时间轴逐帧采样带权重的单轨，传 -1 释放。绝对时间定位不补发沿途的关键帧事件。`seric_instance_refresh` 重求当前姿态并保留事件快照。C 和 .NET 宿主自己管理绘制设备，上传新页时须使用返回的同一 page ID。
+`seric_track_clock` 读取单条轨道的时钟，空轨返回 -1。`seric_instance_sample_track` 供外部时间轴逐帧采样带权重的单轨，传 -1 释放。绝对时间定位不补发沿途的关键帧事件。`seric_instance_refresh` 重求当前姿态并保留事件快照。`seric_instance_bounds` 读取最近一次 `build_render` 顶点的角色空间包围盒；`seric_instance_reset` / `seric_instance_clear_vfx` 用于对象池复用与瞬移清理；`seric_batch_update` 单次调用推进一批实例并按需跳过网格构建；`seric_instance_sm_reset` / `seric_instance_sm_set_facing` / `seric_instance_sm_active_state` 补齐状态机复位、朝向与激活状态查询；`seric_skeleton_animation_duration` / `seric_skeleton_constraint_count` / `seric_skeleton_blend_pad_count` 与扩展后的 `SERIC_CONSTRAINT` / `SERIC_BLEND_PAD` / `SERIC_SM_STATE` / `SERIC_SM_PARAM` 补齐元数据查询。C 和 .NET 宿主自己管理绘制设备，上传新页时须使用返回的同一 page ID。
+
+## 运行时跨骨架动作重定向
+
+`seric_skeleton_retarget_animations(source, target, options_json)` 在资源加载期将 `source` 骨架中的动画按骨骼映射和身高/肢长比例重定向并合并到 `target` 的副本中，返回独立的新 `SericSkeleton*`（由调用方用 `seric_skeleton_free` 释放），原骨架保持只读共享安全。`options_json` 传 `NULL` 或空串即启用全自动同名/语义角色映射与默认身高补偿；可选 JSON 字段：`animations`（源动画名或索引列表，省略则迁移全部）、`autoMap`（默认 `true`）、`boneMap`（手动映射 `[{source, target, flipRotation?}]`）、`scaleRootTranslation`（默认 `true`）、`customScale`、`transferScaleShear`（默认 `true`）、`copyEvents`（默认 `true`）、`nameSuffix`、`overwrite`（默认 `false`，不覆盖目标已有同名动画）。`seric_skeleton_retarget_preview(source, target)` 返回包含 `heightRatio` 与 `pairs` 的 `SericReply*` 供检查自动映射。

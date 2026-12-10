@@ -167,7 +167,7 @@ impl SericApp {
                 } else {
                     self.rebuild_render_data();
                     self.status_message = format!(
-                        "已调整当前帧绘制顺序：'{sname}' → 第 {} 层（点击「◆ K 绘制顺序」写入关键帧）",
+                        "已调整当前帧绘制顺序：'{sname}' → 第 {} 层（点击「记录绘制顺序」写入关键帧）",
                         n - target_draw_idx
                     );
                 }

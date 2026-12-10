@@ -292,7 +292,7 @@ pub(super) fn show_mesh_subdivide_hud(app: &mut SericApp, ui: &egui::Ui, rect: R
                             egui::RichText::new(lang.text("网格细分", "Mesh Grid"))
                                 .size(11.5)
                                 .strong()
-                                .color(Color32::from_rgb(122, 238, 222)),
+                                .color(theme::ink_color(Color32::from_rgb(122, 238, 222))),
                         );
                         let dc = ui.add(
                             egui::DragValue::new(&mut cols)

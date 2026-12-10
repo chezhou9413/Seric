@@ -7,11 +7,21 @@ use crate::pages::{
 };
 use crate::plugins;
 use crate::tutorial;
-use crate::ui::{curve_editor, dock_layout, lipsync_window, theme, topbar};
+use crate::ui::{
+    blend_pad_panel, curve_editor, dock_layout, find_replace_window, lipsync_window,
+    metrics_window, preview_window, retarget_window, state_machine_window, theme, topbar,
+};
 use eframe::egui::{self, Stroke};
 
 impl eframe::App for SericApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 首帧渲染后由 eframe 先显示窗口，紧接着在 handle_viewport_output 中干净地执行 SW_MAXIMIZE 铺满全屏
+        let startup_max_key = egui::Id::new("seric_startup_maximize_sent");
+        if !ctx.data(|d| d.get_temp::<bool>(startup_max_key).unwrap_or(false)) {
+            ctx.data_mut(|d| d.insert_temp(startup_max_key, true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            ctx.request_repaint();
+        }
         ctx.set_zoom_factor(self.config.ui_scale.clamp(0.80, 1.50));
         theme::apply_theme_from_config(ctx, &self.config);
         self.poll_plugin_action(ctx);
@@ -30,9 +40,12 @@ impl eframe::App for SericApp {
         }
         let frame_dt = ctx.input(|i| i.stable_dt).min(0.05);
         super::backup::tick_auto_backup(self, ctx);
+        super::asset_watch::tick_texture_hot_reload(self, ctx);
         tutorial::tick_tutorial(self, ctx, frame_dt);
 
         if self.panels.screen == AppScreen::Editor && ctx.output(|o| o.num_completed_passes == 0) {
+            let playback_dt = frame_dt * self.document.dopesheet.playback_speed.clamp(0.1, 4.0);
+            state_machine_window::step_state_machine_playtest(self, ctx, playback_dt);
             advance_editor_frame(self, ctx, frame_dt);
         }
 
@@ -120,13 +133,21 @@ fn advance_editor_frame(app: &mut SericApp, ctx: &egui::Context, dt: f32) {
         app.rebuild_render_data();
         // 播放态跟随显示器刷新率逐帧重绘，避免固定间隔丢帧
         ctx.request_repaint();
-    } else if app.physics.live_physics_preview
-        && app.has_active_physics()
-    {
+    } else if app.physics.live_physics_preview && app.has_active_physics() {
         app.sync_audio_playback();
         app.tick_secondary_skeletons(dt);
+        if app.view.particle_solo_preview && app.has_active_particles() {
+            app.document.instance.particle_preview_time_offset =
+                (app.document.instance.particle_preview_time_offset + dt.clamp(0.0, 0.1)) % 3600.0;
+        }
         // 暂停态下保持物理实时解算，方便拖拽骨骼或调风力时直观观察
         app.refresh_pose_with_dt(dt);
+        ctx.request_repaint();
+    } else if app.view.particle_solo_preview && app.has_active_particles() {
+        app.sync_audio_playback();
+        // 冻结骨骼与时间轴，原地独立试播世界与局部空间粒子
+        app.document.instance.step_particles_preview(&app.document.skeleton, dt);
+        app.rebuild_render_data();
         ctx.request_repaint();
     } else {
         app.sync_audio_playback();
@@ -241,6 +262,105 @@ fn show_popup_windows(app: &mut SericApp, ctx: &egui::Context) {
             app.stop_audio_playback();
         }
         app.panels.show_lipsync_window = still_open;
+    }
+
+    if app.panels.show_preview_window {
+        let mut open = app.panels.show_preview_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_multitrack_preview_popup",
+            lang.text("多轨道动作混合预览 (Preview)", "Multi-Track Mix Preview"),
+            &mut open,
+            [520.0, 520.0],
+            [400.0, 340.0],
+            |ui| preview_window::show_preview_window(app, ui),
+        );
+        app.panels.show_preview_window = open;
+    }
+
+    if app.panels.show_metrics_window {
+        let mut open = app.panels.show_metrics_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_metrics_popup",
+            lang.text("性能指标与过绘统计 (Metrics)", "Performance Metrics & Overdraw"),
+            &mut open,
+            [440.0, 360.0],
+            [360.0, 280.0],
+            |ui| metrics_window::show_metrics_window(app, ui),
+        );
+        app.panels.show_metrics_window = open;
+    }
+
+    if app.panels.show_find_replace_window {
+        let mut open = app.panels.show_find_replace_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_find_replace_popup",
+            lang.text("批量查找替换与皮肤换皮", "Find & Replace / Skin Remap"),
+            &mut open,
+            [560.0, 480.0],
+            [440.0, 340.0],
+            |ui| find_replace_window::show_find_replace_window(app, ui),
+        );
+        app.panels.show_find_replace_window = open;
+    }
+
+    if app.panels.show_blend_pad_window {
+        let mut open = app.panels.show_blend_pad_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_blend_pad_popup",
+            lang.text("2.5D 二维姿态混合盘 (Blend Pad)", "2.5D Pose Blend Pad"),
+            &mut open,
+            [360.0, 520.0],
+            [300.0, 380.0],
+            |ui| blend_pad_panel::show_blend_pad_window(app, ui),
+        );
+        app.panels.show_blend_pad_window = open;
+    }
+
+    if app.panels.show_state_machine_window {
+        let mut open = app.panels.show_state_machine_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_state_machine_popup",
+            lang.text("动画状态机与试玩台 (State Machine)", "State Machine & Playtest"),
+            &mut open,
+            [860.0, 560.0],
+            [620.0, 400.0],
+            |ui| state_machine_window::show_state_machine_window(app, ui),
+        );
+        if !open && app.panels.state_machine_playtest {
+            state_machine_window::stop_state_machine_playtest(app);
+        }
+        app.panels.show_state_machine_window = open;
+    }
+
+    if app.panels.show_retarget_window {
+        let mut open = app.panels.show_retarget_window;
+        centered_tool_window(
+            ctx,
+            screen,
+            pal,
+            "seric_retarget_popup",
+            lang.text("跨骨架动作重定向 (Animation Retargeting)", "Cross-Skeleton Retargeting"),
+            &mut open,
+            [740.0, 520.0],
+            [560.0, 380.0],
+            |ui| retarget_window::show_retarget_window(app, ui),
+        );
+        app.panels.show_retarget_window = open;
     }
 
     plugins::ui_runtime::show_plugin_floating_windows(app, ctx);

@@ -80,6 +80,16 @@ pub fn compile_skeleton(data: &mut SkeletonData) -> Result<(), String> {
         for phy_t in &mut anim.physics_tracks {
             phy_t.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
         }
+        for ptl_t in &mut anim.particle_tracks {
+            ptl_t.rate_scale.sort_by(|a, b| a.time.total_cmp(&b.time));
+            ptl_t.burst.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
+        for tr_t in &mut anim.trail_tracks {
+            tr_t.active.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
+        for bp_t in &mut anim.blend_pad_tracks {
+            bp_t.xy.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
         anim.draw_order.sort_by(|a, b| a.time.total_cmp(&b.time));
         if anim.events.iter().any(|event| !event.time.is_finite()) {
             return Err(format!("动画 '{}' 包含无效的事件时间", anim.name));
@@ -189,7 +199,7 @@ pub fn remove_bone(data: &mut SkeletonData, bone_idx: usize) -> Result<(), Strin
                 &mut clip.weights
             }
             Attachment::BoundingBox(bbox) => &mut bbox.weights,
-            Attachment::Region(_) | Attachment::Point(_) => continue,
+            Attachment::Region(_) | Attachment::Point(_) | Attachment::Particle(_) | Attachment::Trail(_) => continue,
         };
         for influences in weights {
             influences.retain_mut(|w| {
@@ -292,6 +302,20 @@ pub fn remove_bone(data: &mut SkeletonData, bone_idx: usize) -> Result<(), Strin
         anim.deform_tracks.retain_mut(|dt| match slot_remap.get(dt.slot_index).copied().flatten() {
             Some(new_idx) => {
                 dt.slot_index = new_idx;
+                true
+            }
+            None => false,
+        });
+        anim.particle_tracks.retain_mut(|pt| match slot_remap.get(pt.slot_index).copied().flatten() {
+            Some(new_idx) => {
+                pt.slot_index = new_idx;
+                true
+            }
+            None => false,
+        });
+        anim.trail_tracks.retain_mut(|tt| match slot_remap.get(tt.slot_index).copied().flatten() {
+            Some(new_idx) => {
+                tt.slot_index = new_idx;
                 true
             }
             None => false,
@@ -485,6 +509,16 @@ pub fn reorder_slot(
         for dt in &mut anim.deform_tracks {
             if let Some(&ni) = old_to_new.get(dt.slot_index) {
                 dt.slot_index = ni;
+            }
+        }
+        for pt in &mut anim.particle_tracks {
+            if let Some(&ni) = old_to_new.get(pt.slot_index) {
+                pt.slot_index = ni;
+            }
+        }
+        for tt in &mut anim.trail_tracks {
+            if let Some(&ni) = old_to_new.get(tt.slot_index) {
+                tt.slot_index = ni;
             }
         }
         for dk in &mut anim.draw_order {

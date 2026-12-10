@@ -94,12 +94,15 @@ impl SericApp {
 
     //交换完整文档，使来回切换时可以继续撤销和编辑关键帧。
     pub fn switch_active_skeleton(&mut self, ctx: Option<&egui::Context>, index: usize) {
-        let Some(entry) = self.scene.secondary.get_mut(index) else {
-            return;
-        };
-        if entry.locked {
+        if self.scene.secondary.get(index).is_none_or(|entry| entry.locked) {
             return;
         }
+        if self.panels.state_machine_playtest {
+            crate::ui::state_machine_window::stop_state_machine_playtest(self);
+        }
+        self.panels.retarget = Default::default();
+        self.asset_watch.reset();
+        let entry = &mut self.scene.secondary[index];
         std::mem::swap(&mut self.document, &mut entry.document);
         std::mem::swap(&mut self.scene.active_offset, &mut entry.offset);
         self.stop_audio_playback();
@@ -124,6 +127,7 @@ impl SericApp {
     pub fn remove_secondary_skeleton(&mut self, index: usize) {
         if index < self.scene.secondary.len() {
             let removed = self.scene.secondary.remove(index);
+            self.panels.retarget = Default::default();
             self.status_message = format!("已从场景移除骨架「{}」", removed.document.skeleton.name);
         }
     }

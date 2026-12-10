@@ -1,6 +1,7 @@
 // 视口四大隔离模式专属上下文 HUD（仅展示当前模式与激活工具的实时参数及数值输入）
 
 use crate::app::{EditorMode, KeyChannels, MeshEditTool, SericApp, TransformTool, WeightPaintTool, WorkMode};
+use crate::config::keymap::ShortcutAction;
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Stroke, Vec2};
@@ -34,6 +35,8 @@ pub(super) fn show_mode_context_hud(app: &mut SericApp, ui: &mut egui::Ui, viewp
                             | Attachment::Clipping(_)
                             | Attachment::BoundingBox(_)
                             | Attachment::Point(_)
+                            | Attachment::Particle(_)
+                            | Attachment::Trail(_)
                     )
                 )
             })
@@ -44,7 +47,14 @@ pub(super) fn show_mode_context_hud(app: &mut SericApp, ui: &mut egui::Ui, viewp
         && obj_img_slot.is_none()
         && anim_img_slot.is_none()
         && special_slot.is_none()
-        && matches!(app.view.tool, TransformTool::Move | TransformTool::Rotate | TransformTool::Scale)
+        && matches!(
+            app.view.tool,
+            TransformTool::Move
+                | TransformTool::Rotate
+                | TransformTool::Scale
+                | TransformTool::Shear
+                | TransformTool::Pose
+        )
         && app.selection.selected_bone < app.document.skeleton.bones.len();
     let prec_t = ui.ctx().animate_bool_with_time(egui::Id::new("anim_hud_prec"), show_prec, dur);
 
@@ -110,18 +120,33 @@ fn show_special_points_hud(
     let lang = app.config.language;
     let pal = theme::palette();
     let slot_name = app.document.skeleton.slots[slot_idx].name.clone();
+    let is_particle = matches!(app.document.attachment(slot_idx), Some(Attachment::Particle(_)));
+    let is_trail = matches!(app.document.attachment(slot_idx), Some(Attachment::Trail(_)));
     let (kind_lbl, accent, pt_count, is_point) = match app.document.attachment(slot_idx) {
         Some(Attachment::Path(p)) => (lang.text("路径控制点", "Path Points"), Color32::from_rgb(80, 225, 175), p.points.len(), false),
         Some(Attachment::Clipping(c)) => (lang.text("裁剪遮罩控制点", "Clipping Points"), Color32::from_rgb(205, 110, 255), c.polygon.len(), false),
         Some(Attachment::BoundingBox(b)) => (lang.text("碰撞框控制点", "BBox Points"), Color32::from_rgb(78, 216, 122), b.polygon.len(), false),
         Some(Attachment::Point(_)) => (lang.text("挂点控制点", "Point Handle"), Color32::from_rgb(246, 200, 72), 1, true),
+        Some(Attachment::Particle(_)) => (lang.text("粒子发射器", "Particle Emitter"), Color32::from_rgb(255, 156, 68), 1, true),
+        Some(Attachment::Trail(_)) => (lang.text("刀光与丝带拖尾", "Ribbon & Trail"), Color32::from_rgb(86, 206, 255), 2, true),
         _ => return,
     };
 
     show_bottom_hud_card(ui, viewport_rect, "viewport_special_points_hud", accent, anim_t, 5, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        svg_icons::svg_inline(ui, SvgIcon::Crosshair, 13.5, accent);
+                        svg_icons::svg_inline(
+                            ui,
+                            if is_particle {
+                                SvgIcon::Particle
+                            } else if is_trail {
+                                SvgIcon::Trail
+                            } else {
+                                SvgIcon::Crosshair
+                            },
+                            13.5,
+                            accent,
+                        );
                         ui.label(egui::RichText::new(format!("{kind_lbl} · {slot_name}")).size(11.5).strong().color(accent));
                         if !is_point {
                             ui.label(egui::RichText::new(format!("{pt_count}点")).size(10.5).color(pal.text_muted));
@@ -150,7 +175,7 @@ fn show_special_points_hud(
                                     ui,
                                     SvgIcon::KeyAdd,
                                     pal.accent_warm,
-                                    lang.text("K 变形帧", "Key Deform"),
+                                    lang.text("插入变形帧", "Insert Deform Key"),
                                     false,
                                     pal.accent_warm,
                                     lang.text("在当前播放时间写入控制点 FFD 关键帧", "Key control points FFD at current time"),
@@ -168,6 +193,217 @@ fn show_special_points_hud(
                                     .size(10.0)
                                     .color(pal.text_muted),
                             );
+                        } else if is_particle {
+                            let (live_n, max_n) = match app.document.attachment(slot_idx) {
+                                Some(Attachment::Particle(p)) => (
+                                    app.document.instance.active_particle_count(slot_idx),
+                                    p.max_particles.clamp(1, seric_core::MAX_PARTICLES_LIMIT),
+                                ),
+                                _ => (0, 160),
+                            };
+                            let count_col = if live_n >= max_n.saturating_sub(max_n / 10).max(1) {
+                                Color32::from_rgb(255, 168, 72)
+                            } else {
+                                pal.text_muted
+                            };
+                            ui.label(
+                                egui::RichText::new(format!("{live_n}/{max_n}"))
+                                    .size(10.5)
+                                    .strong()
+                                    .color(count_col),
+                            )
+                            .on_hover_text(lang.text("当前活跃粒子数 / 最大上限", "Live particles / max cap"));
+
+                            if !app.document.playing {
+                                let solo_on = app.view.particle_solo_preview;
+                                let solo_btn = svg_icons::svg_chip_btn(
+                                    ui,
+                                    if solo_on { SvgIcon::Pause } else { SvgIcon::Play },
+                                    Color32::from_rgb(255, 168, 76),
+                                    if solo_on {
+                                        lang.text("暂停试播", "Pause")
+                                    } else {
+                                        lang.text("试播", "Preview")
+                                    },
+                                    solo_on,
+                                    Color32::from_rgb(218, 120, 42),
+                                    lang.text(
+                                        "原地独立试播粒子（不推进时间轴与骨骼动画）",
+                                        "Preview particles in place without advancing timeline",
+                                    ),
+                                );
+                                if solo_btn.clicked() {
+                                    app.view.particle_solo_preview = !solo_on;
+                                }
+                            }
+
+                            let key_shortcut = app.config.keymap.label(ShortcutAction::InsertKeyframe);
+                            let burst_shortcut = app.config.keymap.label(ShortcutAction::KeyAllChannels);
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(lang.text("时间轴关键帧", "Keyframes"))
+                                    .size(10.5)
+                                    .color(pal.text_muted),
+                            )
+                            .on_hover_text(format!(
+                                "{} ({key_shortcut} / {burst_shortcut})",
+                                lang.text(
+                                    "在当前播放头写入粒子关键帧：快捷切换启停 / 插入瞬时爆发",
+                                    "Insert particle keyframes at playhead: toggle emit / burst",
+                                )
+                            ));
+
+                            let on_tip = format!(
+                                "{} ({key_shortcut})",
+                                lang.text(
+                                    "在当前时间点插入关键帧：粒子发射倍率设为 100%（持续发射）",
+                                    "Insert keyframe at playhead: set emit rate to 100%",
+                                )
+                            );
+                            let r_on = svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::KeyAdd,
+                                Color32::from_rgb(76, 206, 146),
+                                lang.text("开启发射", "Emit 100%"),
+                                false,
+                                Color32::from_rgb(44, 152, 108),
+                                &on_tip,
+                            );
+                            if r_on.clicked() {
+                                app.key_particle_rate_at_playhead(slot_idx, 1.0);
+                            }
+                            let off_tip = format!(
+                                "{} ({key_shortcut})",
+                                lang.text(
+                                    "在当前时间点插入关键帧：粒子发射倍率设为 0%（已有粒子自然消散）",
+                                    "Insert keyframe at playhead: set emit rate to 0% (existing particles fade naturally)",
+                                )
+                            );
+                            let r_off = svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::KeyAdd,
+                                Color32::from_rgb(236, 118, 96),
+                                lang.text("停止发射", "Stop 0%"),
+                                false,
+                                Color32::from_rgb(186, 74, 62),
+                                &off_tip,
+                            );
+                            if r_off.clicked() {
+                                app.key_particle_rate_at_playhead(slot_idx, 0.0);
+                            }
+                            let burst_cap = max_n.max(1);
+                            app.view.particle_quick_burst = app.view.particle_quick_burst.clamp(1, burst_cap);
+                            let burst_tip = format!(
+                                "{} ({burst_shortcut})",
+                                lang.text(
+                                    "在当前时间点插入爆发关键帧：立即喷出右侧指定颗数的粒子",
+                                    "Insert burst keyframe at playhead with the particle count on the right",
+                                )
+                            );
+                            let r_burst = svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::KeyAdd,
+                                Color32::from_rgb(255, 178, 72),
+                                lang.text("瞬时爆发", "Burst Key"),
+                                false,
+                                Color32::from_rgb(218, 120, 42),
+                                &burst_tip,
+                            );
+                            if r_burst.clicked() {
+                                app.key_particle_burst_at_playhead(slot_idx, app.view.particle_quick_burst);
+                            }
+                            ui.add_sized(
+                                [54.0, 20.0],
+                                egui::DragValue::new(&mut app.view.particle_quick_burst)
+                                    .range(1..=burst_cap)
+                                    .speed(1.0)
+                                    .suffix(lang.text("颗", "")),
+                            )
+                            .on_hover_text(lang.text("设置「瞬时爆发」关键帧一次喷出的粒子颗数", "Particle count for Burst Key"));
+                            app.record_tutorial_target("hud_particle_stop", r_off.rect.intersect(ui.clip_rect()));
+                            app.record_tutorial_target("hud_particle_burst", r_burst.rect.intersect(ui.clip_rect()));
+                            app.record_tutorial_target(
+                                "btn_hud_particle_key",
+                                r_on.rect.union(r_off.rect).union(r_burst.rect),
+                            );
+                            ui.separator();
+                            if svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::Reset,
+                                pal.text_muted,
+                                lang.text("重置模拟", "Reset Sim"),
+                                false,
+                                pal.accent_primary,
+                                lang.text("清空场上残留粒子并从头重新模拟", "Clear active particles and restart simulation"),
+                            )
+                            .clicked()
+                            {
+                                app.reset_particle_sim(slot_idx);
+                            }
+                        } else if is_trail {
+                            let pts = app.document.instance.active_trail_points(slot_idx);
+                            ui.label(
+                                egui::RichText::new(format!("{pts}{}", lang.text("段", " segs")))
+                                    .size(10.5)
+                                    .strong()
+                                    .color(if pts > 0 { accent } else { pal.text_muted }),
+                            );
+                            let key_shortcut = app.config.keymap.label(ShortcutAction::InsertKeyframe);
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(lang.text("时间轴关键帧", "Keyframes"))
+                                    .size(10.5)
+                                    .color(pal.text_muted),
+                            );
+                            let on_tip = format!(
+                                "{} ({key_shortcut})",
+                                lang.text("在当前播放头插入关键帧：开始绘制拖尾", "Insert keyframe: start emitting trail")
+                            );
+                            let r_on = svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::KeyAdd,
+                                Color32::from_rgb(76, 206, 146),
+                                lang.text("开启拖尾", "Start Trail"),
+                                false,
+                                Color32::from_rgb(44, 152, 108),
+                                &on_tip,
+                            );
+                            if r_on.clicked() {
+                                app.key_trail_active_at_playhead(slot_idx, true);
+                            }
+                            let off_tip = format!(
+                                "{} ({key_shortcut})",
+                                lang.text("在当前播放头插入关键帧：断开拖尾并自然淡出", "Insert keyframe: stop and break trail")
+                            );
+                            let r_off = svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::KeyAdd,
+                                Color32::from_rgb(236, 118, 96),
+                                lang.text("断开拖尾", "Cut Trail"),
+                                false,
+                                Color32::from_rgb(186, 74, 62),
+                                &off_tip,
+                            );
+                            if r_off.clicked() {
+                                app.key_trail_active_at_playhead(slot_idx, false);
+                            }
+                            app.record_tutorial_target("hud_trail_start", r_on.rect.intersect(ui.clip_rect()));
+                            app.record_tutorial_target("hud_trail_cut", r_off.rect.intersect(ui.clip_rect()));
+                            app.record_tutorial_target("btn_hud_trail_key", r_on.rect.union(r_off.rect));
+                            ui.separator();
+                            if svg_icons::svg_chip_btn(
+                                ui,
+                                SvgIcon::Reset,
+                                pal.text_muted,
+                                lang.text("清空残影", "Clear Trail"),
+                                false,
+                                pal.accent_primary,
+                                lang.text("立即清空场上拖尾残影", "Clear trail history immediately"),
+                            )
+                            .clicked()
+                            {
+                                app.reset_trail_sim(slot_idx);
+                            }
                         } else {
                             ui.label(
                                 egui::RichText::new(lang.text("拖中心移位置 · 拖箭头尖改朝向", "Drag center to move · tip to rotate"))
@@ -239,14 +475,18 @@ fn show_animate_image_ffd_hud(
                             app.enter_animate_deform(MeshEditTool::MoveVertex);
                         }
                         if is_mesh {
+                            let kd_tip = app.config.keymap.tooltip(
+                                lang.text("在当前播放时间写入网格 FFD 变形关键帧", "Record FFD deform keyframe at playhead"),
+                                ShortcutAction::InsertKeyframe,
+                            );
                             let kd_resp = svg_icons::svg_chip_btn(
                                 ui,
                                 SvgIcon::KeyAdd,
                                 pal.accent_warm,
-                                lang.text("K 变形帧", "Key Deform"),
+                                lang.text("插入变形帧", "Insert Deform Key"),
                                 false,
                                 pal.accent_warm,
-                                lang.text("在当前播放时间写入网格 FFD 变形关键帧", "Record FFD deform keyframe at playhead"),
+                                &kd_tip,
                             );
                             app.record_tutorial_target("btn_hud_key_deform", kd_resp.rect);
                             if kd_resp.clicked() {
@@ -362,7 +602,7 @@ fn show_animate_deform_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect:
                     lang.text("骨骼姿态", "Bone Pose"),
                     false,
                     theme::palette().accent_primary,
-                    lang.text("切回骨骼姿态 K 帧 (Esc)", "Switch to Bone Pose (Esc)"),
+                    lang.text("切回骨骼姿态模式 (Esc)", "Switch to Bone Pose (Esc)"),
                 )
                 .clicked()
                 {
@@ -379,17 +619,21 @@ fn show_animate_deform_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect:
                 );
 
                 if slot_is_mesh && let Some(si) = slot_idx {
-                    let kd_resp = svg_icons::svg_chip_btn(
-                        ui,
-                        SvgIcon::KeyAdd,
-                        theme::palette().accent_warm,
-                        lang.text("K 变形帧", "Key FFD"),
-                        false,
-                        theme::palette().accent_warm,
+                    let kd_tip = app.config.keymap.tooltip(
                         lang.text(
                             "在当前播放时间写入网格 FFD 关键帧（可用于打零变形起止锚帧）",
                             "Insert FFD deform keyframe at current time",
                         ),
+                        ShortcutAction::InsertKeyframe,
+                    );
+                    let kd_resp = svg_icons::svg_chip_btn(
+                        ui,
+                        SvgIcon::KeyAdd,
+                        theme::palette().accent_warm,
+                        lang.text("插入变形帧", "Insert FFD Key"),
+                        false,
+                        theme::palette().accent_warm,
+                        &kd_tip,
                     );
                     app.record_tutorial_target("btn_hud_key_deform", kd_resp.rect);
                     if kd_resp.clicked() {
@@ -506,7 +750,7 @@ fn show_mesh_edit_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect
                                             app.mesh.pen_trace_contour.len()
                                         ))
                                         .size(10.5)
-                                        .color(Color32::from_rgb(106, 224, 248)),
+                                        .color(theme::ink_color(Color32::from_rgb(106, 224, 248))),
                                     );
                                     ui.label(egui::RichText::new(lang.text("内点", "Inner")).size(10.5).color(theme::palette().text_muted));
                                     for (d, lbl) in [
@@ -700,7 +944,7 @@ fn show_lattice_hud_controls(
     ui.label(
         egui::RichText::new(lang.text("晶格控制点", "Lattice"))
             .size(10.5)
-            .color(Color32::from_rgb(138, 198, 255)),
+            .color(theme::ink_color(Color32::from_rgb(138, 198, 255))),
     );
     for (cells, lbl) in [(1usize, "2×2"), (2, "3×3"), (3, "4×4")] {
         let active = app.mesh.lattice_cols == cells && app.mesh.lattice_rows == cells;
@@ -768,7 +1012,7 @@ fn show_control_pins_hud_controls(
             pin_list.len()
         ))
         .size(10.5)
-        .color(Color32::from_rgb(248, 136, 178)),
+        .color(theme::ink_color(Color32::from_rgb(248, 136, 178))),
     );
     let sel_pin = app
         .mesh
@@ -873,7 +1117,7 @@ fn show_selected_vertex_xy_row(
                 }
             ))
             .size(11.0)
-            .color(Color32::from_rgb(255, 220, 96)),
+            .color(theme::ink_color(Color32::from_rgb(255, 220, 96))),
         );
         let rx = ui.add(egui::DragValue::new(&mut px).speed(0.5).prefix("X ").max_decimals(1));
         let ry = ui.add(egui::DragValue::new(&mut py).speed(0.5).prefix("Y ").max_decimals(1));
@@ -1030,7 +1274,7 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                     egui::RichText::new(format!("{}×{}", lang.text("多骨", "Multi"), group.len()))
                                         .size(10.0)
                                         .strong()
-                                        .color(Color32::from_rgb(245, 206, 98)),
+                                        .color(theme::ink_color(Color32::from_rgb(245, 206, 98))),
                                 );
                                 for &bi in group.iter().take(4) {
                                     let bn = app
@@ -1045,7 +1289,7 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                             bi == pb,
                                             egui::RichText::new(format!("● {bn}"))
                                                 .size(10.0)
-                                                .color(theme::bone_weight_color(bi)),
+                                                .color(theme::ink_color(theme::bone_weight_color(bi))),
                                         )
                                         .on_hover_text(lang.text(
                                             "左键切为主骨（保留多选）· 右键移出多选组",
@@ -1112,17 +1356,17 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
 
                             // 只读展示当前在左侧 T-Panel 选中的权重工具名称与网格统计
                             let (tool_name, tool_col) = match app.mesh.weight_tool {
-                                WeightPaintTool::Select => (lang.text("选点 (V)", "Select (V)"), Color32::from_rgb(235, 188, 56)),
-                                WeightPaintTool::HardBind => (lang.text("点绑硬权重 (D)", "Hard Bind (D)"), Color32::from_rgb(255, 152, 52)),
-                                WeightPaintTool::Add => (lang.text("涂增", "Add"), Color32::from_rgb(235, 114, 56)),
-                                WeightPaintTool::Subtract => (lang.text("擦减", "Sub"), Color32::from_rgb(66, 144, 232)),
-                                WeightPaintTool::Erase => (lang.text("橡皮擦", "Erase"), Color32::from_rgb(225, 76, 94)),
-                                WeightPaintTool::Decay => (lang.text("衰减", "Decay"), Color32::from_rgb(76, 168, 236)),
-                                WeightPaintTool::Replace => (lang.text("定值", "Set"), Color32::from_rgb(206, 168, 42)),
-                                WeightPaintTool::Smooth => (lang.text("平滑", "Smooth"), Color32::from_rgb(42, 162, 142)),
-                                WeightPaintTool::Sharpen => (lang.text("锐化", "Sharpen"), Color32::from_rgb(156, 86, 224)),
-                                WeightPaintTool::Gradient => (lang.text("渐变", "Gradient"), accent),
-                                WeightPaintTool::Knife => (lang.text("切刀", "Knife"), Color32::from_rgb(36, 156, 138)),
+                                WeightPaintTool::Select => (lang.text("选点 (V)", "Select (V)"), theme::ink_color(Color32::from_rgb(235, 188, 56))),
+                                WeightPaintTool::HardBind => (lang.text("点绑硬权重 (D)", "Hard Bind (D)"), theme::ink_color(Color32::from_rgb(255, 152, 52))),
+                                WeightPaintTool::Add => (lang.text("涂增", "Add"), theme::ink_color(Color32::from_rgb(235, 114, 56))),
+                                WeightPaintTool::Subtract => (lang.text("擦减", "Sub"), theme::ink_color(Color32::from_rgb(66, 144, 232))),
+                                WeightPaintTool::Erase => (lang.text("橡皮擦", "Erase"), theme::ink_color(Color32::from_rgb(225, 76, 94))),
+                                WeightPaintTool::Decay => (lang.text("衰减", "Decay"), theme::ink_color(Color32::from_rgb(76, 168, 236))),
+                                WeightPaintTool::Replace => (lang.text("定值", "Set"), theme::ink_color(Color32::from_rgb(206, 168, 42))),
+                                WeightPaintTool::Smooth => (lang.text("平滑", "Smooth"), theme::ink_color(Color32::from_rgb(42, 162, 142))),
+                                WeightPaintTool::Sharpen => (lang.text("锐化", "Sharpen"), theme::ink_color(Color32::from_rgb(156, 86, 224))),
+                                WeightPaintTool::Gradient => (lang.text("渐变", "Gradient"), theme::ink_color(accent)),
+                                WeightPaintTool::Knife => (lang.text("切刀", "Knife"), theme::ink_color(Color32::from_rgb(36, 156, 138))),
                             };
                             ui.label(egui::RichText::new(tool_name).size(11.0).strong().color(tool_col));
                             if let Some((vc, tc)) = mesh_stats {
@@ -1217,6 +1461,74 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                         .max_decimals(2),
                                 );
                             }
+
+                            // 始终可见的实时 X 镜像笔刷开关与镜像/高级权重菜单（无需先选顶点即可操作）
+                            if slot_is_mesh
+                                && let Some(si) = slot_idx
+                            {
+                                ui.separator();
+                                let mirror_active = app.mesh.weight_mirror_x;
+                                let mirror_col = Color32::from_rgb(44, 168, 192);
+                                if svg_icons::svg_chip_btn(
+                                    ui,
+                                    SvgIcon::Sync,
+                                    if mirror_active { Color32::WHITE } else { theme::ink_color(mirror_col) },
+                                    lang.text("镜像笔刷 X", "Mirror X"),
+                                    mirror_active,
+                                    mirror_col,
+                                    lang.text(
+                                        "开启实时 X = 0 对称权重笔刷：刷一侧时同步刷对称侧顶点并自动配对左右骨骼",
+                                        "Live X = 0 mirror weight brush: paints both sides and auto-pairs L/R bones",
+                                    ),
+                                )
+                                .clicked()
+                                {
+                                    app.mesh.weight_mirror_x = !app.mesh.weight_mirror_x;
+                                }
+
+                                let partner_slot = app.find_symmetric_mesh_slot(si).map(|pi| {
+                                    (pi, app.document.skeleton.slots[pi].name.clone())
+                                });
+                                ui.menu_button(
+                                    egui::RichText::new(lang.text("镜像权重", "Mirror Weights")).size(10.5),
+                                    |ui| {
+                                        ui.set_min_width(210.0);
+                                        if ui.button(lang.text("对称镜像权重 (左 → 右)", "Mirror Weights (L -> R)")).clicked() {
+                                            app.mirror_selected_mesh_weights(si, true);
+                                            ui.close_menu();
+                                        }
+                                        if ui.button(lang.text("对称镜像权重 (右 → 左)", "Mirror Weights (R -> L)")).clicked() {
+                                            app.mirror_selected_mesh_weights(si, false);
+                                            ui.close_menu();
+                                        }
+                                        if let Some((_, pname)) = &partner_slot {
+                                            let lbl = format!("{} → {pname}", lang.text("镜像到对称网格", "Mirror to Partner"));
+                                            if ui.button(lbl).clicked() {
+                                                app.mirror_selected_mesh_weights_to_partner(si);
+                                                ui.close_menu();
+                                            }
+                                        }
+                                        ui.separator();
+                                        ui.horizontal(|ui| {
+                                            ui.label(lang.text("阈值:", "Min:"));
+                                            let mut pct = app.mesh.weight_prune_threshold * 100.0;
+                                            if ui.add(egui::DragValue::new(&mut pct).range(0.5..=20.0).speed(0.5).suffix("%")).changed() {
+                                                app.mesh.weight_prune_threshold = pct / 100.0;
+                                            }
+                                            ui.label(lang.text("上限:", "Max:"));
+                                            ui.add(egui::DragValue::new(&mut app.mesh.weight_prune_max_bones).range(1..=8));
+                                        });
+                                        if ui.button(lang.text("修剪碎权重 (Prune)", "Prune Small Weights")).clicked() {
+                                            app.prune_selected_mesh_weights(si);
+                                            ui.close_menu();
+                                        }
+                                        if ui.button(lang.text("缝合相邻网格接缝权重 (Weld)", "Weld Seam Weights")).clicked() {
+                                            app.weld_selected_mesh_seam_weights(si);
+                                            ui.close_menu();
+                                        }
+                                    },
+                                );
+                            }
                         });
 
                         // 第二行：选中 1 个或多个顶点时自动展开精准权重编辑条
@@ -1267,7 +1579,7 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                         egui::RichText::new(sel_lbl)
                                             .size(10.5)
                                             .strong()
-                                            .color(Color32::from_rgb(255, 224, 92)),
+                                            .color(theme::ink_color(Color32::from_rgb(255, 224, 92))),
                                     );
                                     ui.colored_label(theme::bone_weight_color(pb), "●");
                                     let mut pct = (avg_w * 100.0).round();
@@ -1327,6 +1639,23 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                     {
                                         app.auto_bind_selected_vertices_weights(si);
                                     }
+                                    if ui
+                                        .small_button(lang.text("复制权重", "Copy W"))
+                                        .on_hover_text(lang.text("复制当前主选顶点的完整骨骼权重", "Copy active vertex weights"))
+                                        .clicked()
+                                    {
+                                        app.copy_selected_vertex_weights(si);
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            !app.mesh.copied_vertex_weights.is_empty(),
+                                            egui::Button::new(lang.text("粘贴权重", "Paste W")).small(),
+                                        )
+                                        .on_hover_text(lang.text("粘贴剪贴板权重到当前选中顶点", "Paste copied weights to selected vertices"))
+                                        .clicked()
+                                    {
+                                        app.paste_vertex_weights_to_selected(si);
+                                    }
                                     if !single_influences.is_empty() {
                                         ui.separator();
                                         let mut switch_bone: Option<usize> = None;
@@ -1340,7 +1669,7 @@ fn show_weight_paint_hud(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                                 .unwrap_or("?");
                                             let txt = egui::RichText::new(format!("● {bn} {:.0}%", w * 100.0))
                                                 .size(10.0)
-                                                .color(theme::bone_weight_color(*bi));
+                                                .color(theme::ink_color(theme::bone_weight_color(*bi)));
                                             if ui
                                                 .selectable_label(*bi == pb, txt)
                                                 .on_hover_text(lang.text("点击切换该骨骼为当前编辑目标骨", "Click to edit this bone's weight"))
@@ -1396,6 +1725,8 @@ fn show_precision_transform_hud(
         TransformTool::Move => (theme::AXIS_X, lang.text("精确移动", "Move")),
         TransformTool::Rotate => (theme::AXIS_ROT, lang.text("精确旋转", "Precision Rotate")),
         TransformTool::Scale => (theme::AXIS_Y, lang.text("精确缩放", "Precision Scale")),
+        TransformTool::Shear => (theme::KEY_YELLOW, lang.text("斜切变形", "Shear")),
+        TransformTool::Pose => (theme::palette().accent_warm, lang.text("临时姿势链 (Pose)", "Pose Chain")),
         TransformTool::Select => return,
     };
 
@@ -1682,7 +2013,92 @@ fn show_precision_transform_hud(
                                     app.apply_edited_poses(&edits, KeyChannels::SCALE, None);
                                 }
                             }
+                            TransformTool::Shear => {
+                                let mut sx = base_pose.shear_x;
+                                let mut sy = base_pose.shear_y;
+                                ui.label(egui::RichText::new("ShearX").size(11.0).strong().color(theme::AXIS_X));
+                                let rx = ui.add(egui::DragValue::new(&mut sx).speed(0.5).range(-85.0..=85.0).suffix("°"));
+                                ui.label(egui::RichText::new("ShearY").size(11.0).strong().color(theme::AXIS_Y));
+                                let ry = ui.add(egui::DragValue::new(&mut sy).speed(0.5).range(-85.0..=85.0).suffix("°"));
+                                if rx.drag_started() || ry.drag_started() {
+                                    app.document.history.begin_drag(&app.document.skeleton);
+                                }
+                                if rx.changed() || ry.changed() {
+                                    let edits: Vec<(usize, BonePose)> = targets
+                                        .iter()
+                                        .map(|&bi| {
+                                            let mut p = app.editable_pose(bi);
+                                            p.shear_x = sx;
+                                            p.shear_y = sy;
+                                            (bi, p)
+                                        })
+                                        .collect();
+                                    app.document.playing = false;
+                                    app.apply_edited_poses(&edits, KeyChannels::SHEAR, None);
+                                }
+                                if rx.drag_stopped() || ry.drag_stopped() {
+                                    app.document.history.end_drag(true);
+                                }
+                                if ui.small_button(lang.text("归零", "Reset")).clicked() {
+                                    app.push_history_snapshot();
+                                    let edits: Vec<(usize, BonePose)> = targets
+                                        .iter()
+                                        .map(|&bi| {
+                                            let mut p = app.editable_pose(bi);
+                                            p.shear_x = 0.0;
+                                            p.shear_y = 0.0;
+                                            (bi, p)
+                                        })
+                                        .collect();
+                                    app.document.playing = false;
+                                    app.apply_edited_poses(&edits, KeyChannels::SHEAR, None);
+                                }
+                            }
+                            TransformTool::Pose => {
+                                ui.label(egui::RichText::new(lang.text("联动节数:", "Chain:")).size(11.0).color(pal.text_muted));
+                                ui.add(egui::DragValue::new(&mut app.view.pose_chain_len).range(1..=8));
+                                ui.label(
+                                    egui::RichText::new(lang.text("直接拖拽视口弯曲整条骨骼链（无需建立永久 IK）", "Drag in viewport to bend bone chain without permanent IK"))
+                                        .size(11.0)
+                                        .color(pal.text_muted),
+                                );
+                            }
                             _ => {}
+                        }
+                        if matches!(app.view.tool, TransformTool::Move | TransformTool::Rotate | TransformTool::Scale) {
+                            ui.separator();
+                            let sp_lbl = match app.view.transform_space {
+                                crate::app::TransformSpace::Local => lang.text("局部轴", "Local"),
+                                crate::app::TransformSpace::Parent => lang.text("父级轴", "Parent"),
+                                crate::app::TransformSpace::World => lang.text("世界轴", "World"),
+                            };
+                            if ui
+                                .small_button(sp_lbl)
+                                .on_hover_text(lang.text("点击切换移动/锁轴坐标系：局部 → 父级 → 世界", "Cycle transform space: Local / Parent / World"))
+                                .clicked()
+                            {
+                                app.view.transform_space = match app.view.transform_space {
+                                    crate::app::TransformSpace::Local => crate::app::TransformSpace::Parent,
+                                    crate::app::TransformSpace::Parent => crate::app::TransformSpace::World,
+                                    crate::app::TransformSpace::World => crate::app::TransformSpace::Local,
+                                };
+                            }
+                            if targets.len() > 1 && matches!(app.view.tool, TransformTool::Rotate | TransformTool::Scale) {
+                                let pv_lbl = match app.view.pivot_mode {
+                                    crate::app::PivotMode::Individual => lang.text("各自枢轴", "Individual"),
+                                    crate::app::PivotMode::Common => lang.text("共同枢轴", "Common"),
+                                };
+                                if ui
+                                    .small_button(pv_lbl)
+                                    .on_hover_text(lang.text("切换多骨旋转/缩放枢轴：各自原点 ↔ 共同质心", "Toggle multi-bone pivot: Individual / Common centroid"))
+                                    .clicked()
+                                {
+                                    app.view.pivot_mode = match app.view.pivot_mode {
+                                        crate::app::PivotMode::Individual => crate::app::PivotMode::Common,
+                                        crate::app::PivotMode::Common => crate::app::PivotMode::Individual,
+                                    };
+                                }
+                            }
                         }
                     });
     });

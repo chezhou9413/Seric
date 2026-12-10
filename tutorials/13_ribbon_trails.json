@@ -1,0 +1,94 @@
+{
+  "pack_id": "seric.official.13_ribbon_trails",
+  "name": "动态刀光与丝带拖尾",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch13_ribbon_trails",
+      "category": "十三、动态刀光与丝带拖尾",
+      "difficulty": "intermediate",
+      "order": 130,
+      "icon": "trail",
+      "title": "第 13 课：动态刀光与丝带拖尾",
+      "summary": "给「光剑」挂一道刀光，用三个开关帧限定它出现的时间。",
+      "sandbox": "sword_effects",
+      "complete_cheer": "刀光的起刀和收刀时刻已记录。",
+      "steps": [
+        {
+          "id": "s1_select_sword",
+          "title": "找到握剑的骨骼",
+          "instruction": "在右侧大纲的层级树中点「光剑」骨骼。新刀光会跟随它的剑刃移动。",
+          "highlight_target": "outliner_panel",
+          "demo": "select_bone",
+          "goal": { "type": "bone_selected", "bone": "光剑" },
+          "cheer": "已选中光剑。"
+        },
+        {
+          "id": "s2_create_trail",
+          "title": "挂上弯月刀光",
+          "instruction": "点大纲底部「+ 新建...」，展开「刀光与丝带拖尾（内置导出）」，选「弯月刀光 (Sword Slash)」。",
+          "hint": "新刀光插槽会自动选中。剑在移动时，刃根和刃尖之间才会扫出一片弧光。",
+          "highlight_target": "menu_sword_slash",
+          "demo": "click_target",
+          "goal": { "type": "effect_created", "bone": "光剑", "preset": "sword_slash" },
+          "cheer": "刀光插槽已挂在剑上。"
+        },
+        {
+          "id": "s3_customize_trail",
+          "title": "换一种刀光颜色",
+          "instruction": "保持新插槽选中，打开右侧「图像」，在刀光面板点「奥术弧光」。看预设下方的渐变条换色。",
+          "highlight_target": "panel_trail_presets",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "trail_energy_arc_applied" },
+          "cheer": "刀光渐变已更新。"
+        },
+        {
+          "id": "s4_key_trail_first",
+          "title": "在 0.00 秒断开刀光",
+          "instruction": "点顶栏「动画」，保持暂停。点底部时间标尺开头，再点画布底部「断开拖尾」。角色蓄力时不会画出刀光。",
+          "hint": "如果画布底部看不到按钮，选回新刀光插槽。右侧「图像」页也有同名按钮。",
+          "highlight_target": "btn_hud_trail_key",
+          "demo": "click_target",
+          "goal": { "type": "effect_key", "action": "cut_trail", "time": 0 },
+          "cheer": "蓄力段的刀光已关闭。"
+        },
+        {
+          "id": "s5_key_trail_second",
+          "title": "在 0.48 秒起刀",
+          "instruction": "点时间标尺约 0.48 秒，角色正从蓄力转为跃起。点画布底部「开启拖尾」，让剑从这里开始留下轨迹。",
+          "highlight_target": "btn_hud_trail_key",
+          "demo": "click_target",
+          "goal": { "type": "effect_key", "action": "start_trail", "time": 0.48 },
+          "cheer": "起刀位置已记录。"
+        },
+        {
+          "id": "s5_cut_trail",
+          "title": "在 0.88 秒收刀",
+          "instruction": "点标尺约 0.88 秒，再点「断开拖尾」。剑回位时会停止绘制，已画出的刀光会逐渐淡去。",
+          "highlight_target": "btn_hud_trail_key",
+          "demo": "click_target",
+          "goal": { "type": "effect_key", "action": "cut_trail", "time": 0.88 },
+          "cheer": "收刀位置已记录。"
+        },
+        {
+          "id": "s6_play_trail",
+          "title": "从头检查刀光的起止",
+          "instruction": "点标尺开头，再点时间轴的播放按钮。看刀光在出剑时拉开，以及收剑后留下的弧光如何消散。",
+          "shortcut": "PlayPause",
+          "highlight_target": "timeline_play",
+          "demo": "play_anim",
+          "goal": { "type": "play_current_clip" },
+          "cheer": "刀光起止可以在播放中核对。"
+        },
+        {
+          "id": "s7_finish",
+          "title": "读懂三个开关帧",
+          "instruction": "三个关键帧依次是「断开、开启、断开」。移动中间帧会改变起刀时间，移动最后一帧会改变收刀时间。点「知道了，下一步」完成。",
+          "goal": { "type": "click_next" },
+          "cheer": "刀光练习完成。"
+        }
+      ]
+    }
+  ]
+}

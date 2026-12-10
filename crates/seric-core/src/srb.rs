@@ -1,8 +1,9 @@
 // .srb 紧凑压缩二进制运行资产编解码（20 字节头 + Zlib 索引元数据段 + Zlib 二进制主体段）
 
 use crate::compiler::compile_skeleton;
-use crate::model::SkeletonData;
+use crate::model::{Constraint, SkeletonData};
 use crate::srb_codec;
+use crate::state_machine::StateParamKind;
 use serde::Serialize;
 
 const SRB_MAGIC: &[u8; 4] = b"SRB\0";
@@ -19,7 +20,31 @@ struct SrbMeta<'a> {
     animations: Vec<SrbMetaAnim<'a>>,
     skins: Vec<SrbMetaName<'a>>,
     textures: Vec<SrbMetaTex<'a>>,
+    constraints: Vec<SrbMetaConstraint<'a>>,
+    blend_pads: Vec<SrbMetaName<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_machine: Option<SrbMetaStateMachine<'a>>,
     update_order: &'a [usize],
+}
+
+#[derive(Serialize)]
+struct SrbMetaConstraint<'a> {
+    name: &'a str,
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct SrbMetaParam<'a> {
+    name: &'a str,
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct SrbMetaStateMachine<'a> {
+    name: &'a str,
+    default_state: usize,
+    states: Vec<&'a str>,
+    parameters: Vec<SrbMetaParam<'a>>,
 }
 
 #[derive(Serialize)]
@@ -115,6 +140,42 @@ pub fn encode_srb_meta_json(data: &SkeletonData) -> Result<Vec<u8>, String> {
                 height: t.height,
             })
             .collect(),
+        constraints: data
+            .constraints
+            .iter()
+            .map(|c| SrbMetaConstraint {
+                name: c.name(),
+                kind: match c {
+                    Constraint::Ik(_) => "ik",
+                    Constraint::Transform(_) => "transform",
+                    Constraint::Path(_) => "path",
+                    Constraint::Physics(_) => "physics",
+                    Constraint::Slider(_) => "slider",
+                },
+            })
+            .collect(),
+        blend_pads: data
+            .blend_pads
+            .iter()
+            .map(|p| SrbMetaName { name: &p.name })
+            .collect(),
+        state_machine: data.state_machine.as_ref().map(|sm| SrbMetaStateMachine {
+            name: &sm.name,
+            default_state: sm.default_state,
+            states: sm.states.iter().map(|s| s.name.as_str()).collect(),
+            parameters: sm
+                .parameters
+                .iter()
+                .map(|p| SrbMetaParam {
+                    name: &p.name,
+                    kind: match p.kind {
+                        StateParamKind::Float { .. } => "float",
+                        StateParamKind::Bool { .. } => "bool",
+                        StateParamKind::Trigger => "trigger",
+                    },
+                })
+                .collect(),
+        }),
         update_order: &data.update_order,
     };
     serde_json::to_vec(&meta).map_err(|e| format!("编码 SRB 索引元数据失败: {e}"))
@@ -329,6 +390,57 @@ mod tests {
                 curve: Curve::Linear,
             }],
         });
+        skel.slots.push(SlotData {
+            name: "fx_sparks".to_string(),
+            bone_index: 1,
+            attachment: Some(crate::model::Attachment::Particle(
+                crate::particles::ParticleAttachment::from_preset(
+                    "trail",
+                    crate::particles::ParticlePreset::MagicTrail,
+                ),
+            )),
+            extra_attachments: Vec::new(),
+            color: Color::WHITE,
+            dark_color: Color::BLACK_ZERO,
+            blend_mode: crate::model::BlendMode::Additive,
+            visible: true,
+        });
+        let ptl_slot = skel.slots.len() - 1;
+        skel.animations[0].particle_tracks.push(crate::model::ParticleTrack {
+            slot_index: ptl_slot,
+            rate_scale: vec![crate::model::KeyframeF32 { time: 0.0, value: 1.0, curve: Curve::Linear }],
+            burst: vec![crate::model::KeyframeF32 { time: 0.4, value: 24.0, curve: Curve::Step }],
+        });
+        // 附带动态刀光、2.5D 混合盘与内置状态机，一并验证 SRB 无损往返
+        skel.slots.push(SlotData {
+            name: "fx_slash".to_string(),
+            bone_index: 1,
+            attachment: Some(crate::model::Attachment::Trail(
+                crate::trails::TrailAttachment::from_preset("slash", crate::trails::TrailPreset::SwordSlash),
+            )),
+            extra_attachments: Vec::new(),
+            color: Color::WHITE,
+            dark_color: Color::BLACK_ZERO,
+            blend_mode: crate::model::BlendMode::Additive,
+            visible: true,
+        });
+        let trail_slot = skel.slots.len() - 1;
+        skel.animations[0].trail_tracks.push(crate::trails::TrailTrack {
+            slot_index: trail_slot,
+            active: vec![
+                crate::model::KeyframeF32 { time: 0.0, value: 0.0, curve: Curve::Step },
+                crate::model::KeyframeF32 { time: 0.25, value: 1.0, curve: Curve::Step },
+            ],
+        });
+        skel.blend_pads.push(crate::blend_pad::BlendPad2D::preset_five_point("head_25d"));
+        skel.animations[0].blend_pad_tracks.push(crate::blend_pad::BlendPadTrack {
+            pad_index: 0,
+            xy: vec![
+                crate::model::KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: Curve::Linear },
+                crate::model::KeyframeVec2 { time: 0.5, x: 0.8, y: -0.2, curve: Curve::EASE_IN_OUT },
+            ],
+        });
+        skel.state_machine = Some(crate::state_machine::StateMachineData::auto_generate_from_skeleton(&skel));
         skel.animations[0].draw_order.push(DrawOrderKeyframe {
             time: 0.3,
             order: (0..skel.slots.len()).rev().collect(),

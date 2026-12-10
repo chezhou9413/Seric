@@ -24,6 +24,7 @@ namespace Seric.Unity
         private uint _nextCustomMaterialId = 1;
         private TextAsset _indexedSource;
         private SericSkeletonInfo _legacyInfo;
+        private SericSkeletonInfo _runtimeInfo;
         public bool IsInitialized => _instance != IntPtr.Zero;
         public bool Paused { get; set; }
         public float PlaybackSpeed { get; set; } = 1f;
@@ -40,6 +41,7 @@ namespace Seric.Unity
         {
             get
             {
+                if (_runtimeInfo != null) return _runtimeInfo;
                 if (skeletonData != null) return skeletonData.Info;
                 if (srbAsset == null) return null;
                 if (_indexedSource != srbAsset)

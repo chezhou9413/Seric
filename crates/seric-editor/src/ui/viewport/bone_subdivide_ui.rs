@@ -243,7 +243,7 @@ pub(super) fn show_bone_subdivide_hud(app: &mut SericApp, ui: &egui::Ui, rect: R
                             egui::RichText::new(lang.text("细分骨骼", "Subdivide Bone"))
                                 .size(11.5)
                                 .strong()
-                                .color(Color32::from_rgb(255, 226, 168)),
+                                .color(theme::ink_color(Color32::from_rgb(255, 226, 168))),
                         );
                         if ui.small_button("−").clicked() && seg > MIN_SEGMENTS {
                             seg -= 1;

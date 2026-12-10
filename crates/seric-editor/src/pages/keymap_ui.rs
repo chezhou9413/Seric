@@ -217,7 +217,7 @@ fn show_action_row(app: &mut SericApp, ui: &mut egui::Ui, action: ShortcutAction
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let avail = ui.available_width();
-            let controls_w = 342.0;
+            let controls_w = 334.0;
 
             let draw_label = |ui: &mut egui::Ui| {
                 ui.vertical(|ui| {
@@ -289,17 +289,27 @@ fn show_action_row(app: &mut SericApp, ui: &mut egui::Ui, action: ShortcutAction
 
                 if let Some(mut binding) = current.clone() {
                     let mut mod_changed = false;
-                    mod_changed |= toggle_mod_chip(ui, "Ctrl", &mut binding.ctrl);
-                    mod_changed |= toggle_mod_chip(ui, "Shift", &mut binding.shift);
-                    mod_changed |= toggle_mod_chip(ui, "Alt", &mut binding.alt);
+                    mod_changed |= toggle_mod_chip(ui, "Ctrl", 36.0, true, &mut binding.ctrl);
+                    mod_changed |= toggle_mod_chip(ui, "Shift", 40.0, true, &mut binding.shift);
+                    mod_changed |= toggle_mod_chip(ui, "Alt", 32.0, true, &mut binding.alt);
                     if mod_changed {
                         app.config.keymap.set(action, Some(binding));
                         dirty = true;
                     }
+                } else {
+                    let mut dummy = false;
+                    let _ = toggle_mod_chip(ui, "Ctrl", 36.0, false, &mut dummy);
+                    let _ = toggle_mod_chip(ui, "Shift", 40.0, false, &mut dummy);
+                    let _ = toggle_mod_chip(ui, "Alt", 32.0, false, &mut dummy);
                 }
 
                 if ui
-                    .add_enabled(current.is_some(), egui::Button::new("×").small())
+                    .add_enabled(
+                        current.is_some(),
+                        egui::Button::new(egui::RichText::new("×").size(12.0))
+                            .min_size(Vec2::new(24.0, 23.0))
+                            .corner_radius(CornerRadius::same(4)),
+                    )
                     .on_hover_text(lang.text("清除绑定（解绑）", "Clear binding"))
                     .clicked()
                 {
@@ -311,7 +321,12 @@ fn show_action_row(app: &mut SericApp, ui: &mut egui::Ui, action: ShortcutAction
                 }
 
                 if ui
-                    .add_enabled(is_modified, egui::Button::new(lang.text("重置", "Reset")).small())
+                    .add_enabled(
+                        is_modified,
+                        egui::Button::new(egui::RichText::new(lang.text("重置", "Reset")).size(11.0))
+                            .min_size(Vec2::new(46.0, 23.0))
+                            .corner_radius(CornerRadius::same(4)),
+                    )
                     .on_hover_text(lang.text("恢复此项默认快捷键", "Reset to default"))
                     .clicked()
                 {
@@ -351,16 +366,18 @@ fn show_action_row(app: &mut SericApp, ui: &mut egui::Ui, action: ShortcutAction
     dirty
 }
 
-// 渲染单个修饰键微调芯片按钮
-fn toggle_mod_chip(ui: &mut egui::Ui, label: &str, value: &mut bool) -> bool {
+// 渲染固定宽度修饰键微调芯片按钮（未绑定时置灰占位以保持整表列对齐）
+fn toggle_mod_chip(ui: &mut egui::Ui, label: &str, width: f32, enabled: bool, value: &mut bool) -> bool {
     let pal = theme::palette();
-    let fill = if *value { pal.accent_primary } else { pal.bg_input };
-    let text_col = if *value { Color32::WHITE } else { pal.text_muted };
+    let fill = if enabled && *value { pal.accent_primary } else { pal.bg_input };
+    let text_col = if enabled && *value { Color32::WHITE } else { pal.text_muted };
     if ui
-        .add(
+        .add_enabled(
+            enabled,
             egui::Button::new(egui::RichText::new(label).size(10.5).color(text_col))
                 .fill(fill)
-                .small(),
+                .min_size(Vec2::new(width, 23.0))
+                .corner_radius(CornerRadius::same(4)),
         )
         .clicked()
     {

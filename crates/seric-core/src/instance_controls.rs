@@ -1,4 +1,6 @@
-use crate::{Color, Constraint, PhysicsOverride, SkeletonData, SkeletonInstance};
+use crate::proportions::{BoneProportion, RigProportions, SlotTransform};
+use crate::runtime_ext::RuntimeExt;
+use crate::{Affine2D, Color, Constraint, PhysicsOverride, SkeletonData, SkeletonInstance};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -16,6 +18,8 @@ pub struct InstanceControls {
     bones: BTreeMap<usize, BoneChannels>,
     pub(crate) constraints: BTreeMap<usize, f32>,
     pub(crate) colors: BTreeMap<usize, Color>,
+    pub proportions: RigProportions,
+    pub ext: RuntimeExt,
 }
 
 impl SkeletonInstance {
@@ -80,8 +84,90 @@ impl SkeletonInstance {
         Ok(())
     }
 
+    // 设置实例整体缩放 [sx, sy]（作用于所有根骨及其根位移，传 None 恢复默认）
+    pub fn set_root_scale(&mut self, scale: Option<[f32; 2]>) -> Result<(), &'static str> {
+        if let Some([x, y]) = scale {
+            if !x.is_finite() || !y.is_finite() {
+                return Err("整体缩放比例包含无效数值");
+            }
+            if x == 1.0 && y == 1.0 {
+                self.controls.proportions.root_scale = None;
+            } else {
+                self.controls.proportions.root_scale = Some([x, y]);
+            }
+        } else {
+            self.controls.proportions.root_scale = None;
+        }
+        Ok(())
+    }
+
+    // 设置单根骨骼的比例参数（传 None 或单位值时清除覆盖）
+    pub fn set_bone_proportion(
+        &mut self,
+        bone: usize,
+        value: Option<BoneProportion>,
+    ) -> Result<(), &'static str> {
+        if bone >= self.local_poses.len() {
+            return Err("骨骼编号越界");
+        }
+        if let Some(prop) = value {
+            prop.validate()?;
+            if prop.is_identity() {
+                self.controls.proportions.bones.remove(&bone);
+            } else {
+                self.controls.proportions.bones.insert(bone, prop);
+            }
+        } else {
+            self.controls.proportions.bones.remove(&bone);
+        }
+        Ok(())
+    }
+
+    // 设置单个插槽的局部附件变换（不影响骨骼层级与子骨，传 None 或单位值时清除）
+    pub fn set_slot_transform(
+        &mut self,
+        slot: usize,
+        value: Option<SlotTransform>,
+    ) -> Result<(), &'static str> {
+        if slot >= self.slot_states.len() {
+            return Err("插槽编号越界");
+        }
+        if let Some(tf) = value {
+            tf.validate()?;
+            if tf.is_identity() {
+                self.controls.proportions.slots.remove(&slot);
+            } else {
+                self.controls.proportions.slots.insert(slot, tf);
+            }
+        } else {
+            self.controls.proportions.slots.remove(&slot);
+        }
+        Ok(())
+    }
+
+    // 清除实例上全部整体缩放、骨骼比例和插槽局部变换
+    pub fn clear_proportions(&mut self) {
+        self.controls.proportions.clear();
+    }
+
+    // 读取结合实例骨长倍率后的有效骨长（供 IK、物理与路径约束使用）
+    pub fn effective_bone_length(&self, data: &SkeletonData, bone: usize) -> f32 {
+        data.bones
+            .get(bone)
+            .map_or(0.0, |b| b.length * self.controls.proportions.bone_length_scale(bone))
+    }
+
+    // 计算叠加插槽局部变换后的最终世界矩阵
+    pub(crate) fn slot_world_transform(&self, slot_idx: usize, bone_world: Affine2D) -> Affine2D {
+        self.controls
+            .proportions
+            .slot_transform(slot_idx)
+            .map_or(bone_world, |t| bone_world.mul(t.to_affine()))
+    }
+
     //在动画和滑块之后、世界约束之前施加实例参数。
     pub(crate) fn apply_instance_controls(&mut self, data: &SkeletonData) {
+        self.controls.proportions.apply_to_poses(data, &mut self.local_poses);
         for (&bone, c) in &self.controls.bones {
             let Some(p) = self.local_poses.get_mut(bone) else {
                 continue;
@@ -123,6 +209,24 @@ impl SkeletonInstance {
                 }
                 _ => {}
             }
+        }
+
+        // 应用插槽粒子倍率、拖尾开关与绘制顺序覆写
+        for (&slot, &rate) in &self.controls.ext.particle_rate_overrides {
+            if let Some(st) = self.slot_states.get_mut(slot) {
+                st.particle_rate_scale *= rate;
+            }
+        }
+        for (&slot, &active) in &self.controls.ext.trail_active_overrides {
+            if let Some(st) = self.slot_states.get_mut(slot) {
+                st.trail_active = active;
+            }
+        }
+        if let Some(order) = &self.controls.ext.draw_order_override
+            && order.len() == data.slots.len()
+        {
+            self.draw_order.clear();
+            self.draw_order.extend_from_slice(order);
         }
     }
 }

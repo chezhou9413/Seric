@@ -71,9 +71,9 @@ pub(super) fn handle_control_pins(
                     app.mesh.pin_drag_all_indices = pin_indices.clone();
                     app.mesh.pin_drag_base_world = base_world;
                     app.mesh.pin_drag_base_rest = base_rest;
-                    app.mesh.pin_drag_mesh_world = mesh_w;
-                    app.mesh.pin_drag_base_local = base_local;
-                    app.mesh.pin_drag_base_deform = base_deform;
+                    app.mesh.pin_drag_mesh_world = mesh_w.into();
+                    app.mesh.pin_drag_base_local = base_local.into();
+                    app.mesh.pin_drag_base_deform = base_deform.into();
                     app.mesh.pin_drag_start_world =
                         Some(screen_to_world(rect, app.view.pan, app.view.zoom, pos));
                     app.view.viewport_drag_dirty = false;
@@ -174,9 +174,9 @@ pub(super) fn handle_control_pins(
             app.mesh.pin_drag_all_indices.clear();
             app.mesh.pin_drag_base_world.clear();
             app.mesh.pin_drag_base_rest.clear();
-            app.mesh.pin_drag_mesh_world.clear();
-            app.mesh.pin_drag_base_local.clear();
-            app.mesh.pin_drag_base_deform.clear();
+            app.mesh.pin_drag_mesh_world = Default::default();
+            app.mesh.pin_drag_base_local = Default::default();
+            app.mesh.pin_drag_base_deform = Default::default();
             app.mesh.drag_base_uv_affine = None;
         }
     }

@@ -10,7 +10,8 @@ use crate::config::settings::RecentProject;
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
-use seric_core::demo::create_demo_skeleton;
+use crate::app::builtin_assets;
+use crate::app::templates::build_demo_full;
 use std::path::Path;
 
 // 渲染「项目与案例」分区：未筛选时顶部附单行最近速览条，下方按网格或紧凑列表展示
@@ -302,14 +303,16 @@ fn case_compact_row(
                     Vec2::new(left_w, 20.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        egui::Frame::new()
-                            .fill(tag_bg)
-                            .corner_radius(CornerRadius::same(3))
-                            .inner_margin(Margin::symmetric(5, 1))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(&case.license).size(9.8).color(Color32::WHITE));
-                            });
-                        ui.add_space(4.0);
+                        let (tag_rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 18.0), egui::Sense::hover());
+                        ui.painter().rect_filled(tag_rect, CornerRadius::same(3), tag_bg);
+                        ui.painter().text(
+                            tag_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &case.license,
+                            egui::FontId::proportional(9.8),
+                            Color32::WHITE,
+                        );
+                        ui.add_space(6.0);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&case.title)
@@ -629,13 +632,33 @@ fn template_card(
             ui.set_width(ui.available_width());
             ui.set_min_height(132.0);
             ui.horizontal(|ui| {
-                let (ir, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+                let thumb_sz = Vec2::splat(40.0);
+                let (ir, _) = ui.allocate_exact_size(thumb_sz, egui::Sense::hover());
                 ui.painter().rect_filled(
                     ir,
-                    CornerRadius::same(6),
-                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 30),
+                    CornerRadius::same(7),
+                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 26),
                 );
-                svg_icons::paint_svg(ui.painter(), ir.shrink(5.0), tpl.icon, accent);
+                if let Some(tex) = builtin_assets::preview_texture_handle(ui.ctx(), tpl.preview) {
+                    let sz = tex.size_vec2();
+                    let inner = ir.shrink(3.0);
+                    let sc = (inner.width() / sz.x.max(1.0)).min(inner.height() / sz.y.max(1.0));
+                    let draw_r = egui::Rect::from_center_size(inner.center(), sz * sc);
+                    ui.painter().image(
+                        tex.id(),
+                        draw_r,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    svg_icons::paint_svg(ui.painter(), ir.shrink(9.0), tpl.icon, accent);
+                }
+                ui.painter().rect_stroke(
+                    ir,
+                    CornerRadius::same(7),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 72)),
+                    egui::StrokeKind::Inside,
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24))
@@ -728,7 +751,7 @@ fn open_case_item(app: &mut SericApp, ctx: &egui::Context, idx: usize) {
         Some(p) if p.is_file() => app.open_seric_file_path(ctx, p),
         Some(dir) => app.open_project_package_path(ctx, dir),
         None => {
-            let demo = create_demo_skeleton();
+            let demo = build_demo_full();
             app.replace_skeleton(
                 ctx,
                 demo,

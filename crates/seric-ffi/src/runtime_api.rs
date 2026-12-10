@@ -4,7 +4,10 @@ use serde_json::{Value, json};
 use seric_core::instance_controls::BoneChannels;
 use seric_core::playback::{QueuedClip, TrackOptions};
 use seric_core::wardrobe::RuntimeAtlas;
-use seric_core::{Color, SkeletonData, SkeletonInstance, Vec2};
+use seric_core::{
+    BoneAimControl, BoneProportion, Color, RuntimeRegionSpec, SkeletonData, SkeletonInstance,
+    SlotTransform, TrackBlendMode, Vec2,
+};
 use std::{
     ffi::{CStr, CString, c_char},
     ptr, slice,
@@ -13,14 +16,14 @@ use std::{
 //名称或序号都按本次请求所针对的骨架查找。
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Id {
+pub(crate) enum Id {
     Index(usize),
     Name(String),
 }
 
 impl Id {
     //验证索引或按原名解析。
-    fn lookup<T>(&self, items: &[T], name: impl Fn(&T) -> &str) -> Result<usize, String> {
+    pub(crate) fn lookup<T>(&self, items: &[T], name: impl Fn(&T) -> &str) -> Result<usize, String> {
         match self {
             Self::Index(i) if *i < items.len() => Ok(*i),
             Self::Name(s) => items
@@ -43,6 +46,28 @@ struct Part {
     source: Option<[f32; 4]>,
 }
 
+// 单条骨骼比例批量配置项
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BoneProportionSpec {
+    bone: Id,
+    offset: Option<[f32; 2]>,
+    rotation: Option<f32>,
+    scale: Option<[f32; 2]>,
+    length_scale: Option<f32>,
+    motion_scale: Option<[f32; 2]>,
+}
+
+// 单条插槽局部变换批量配置项
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SlotTransformSpec {
+    slot: Id,
+    offset: Option<[f32; 2]>,
+    rotation: Option<f32>,
+    scale: Option<[f32; 2]>,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
@@ -51,8 +76,28 @@ enum Request {
         animation: Id,
         looping: bool,
         alpha: f32,
-        mix: f32,
+        mix: Option<f32>,
         delay: f32,
+    },
+    SetEmptyTrack {
+        track: usize,
+        mix: Option<f32>,
+    },
+    QueueEmpty {
+        track: usize,
+        mix: Option<f32>,
+        delay: Option<f32>,
+    },
+    DefaultMix {
+        duration: f32,
+    },
+    MixDuration {
+        from: Id,
+        to: Id,
+        duration: Option<f32>,
+    },
+    TimeScale {
+        scale: f32,
     },
     GetTrack {
         track: usize,
@@ -105,12 +150,186 @@ enum Request {
         padding: usize,
         parts: Vec<Part>,
     },
+    RigScale {
+        scale: Option<[f32; 2]>,
+    },
+    BoneProportion {
+        bone: Id,
+        offset: Option<[f32; 2]>,
+        rotation: Option<f32>,
+        scale: Option<[f32; 2]>,
+        #[serde(rename = "lengthScale")]
+        length_scale: Option<f32>,
+        #[serde(rename = "motionScale")]
+        motion_scale: Option<[f32; 2]>,
+    },
+    SlotTransform {
+        slot: Id,
+        offset: Option<[f32; 2]>,
+        rotation: Option<f32>,
+        scale: Option<[f32; 2]>,
+    },
+    SetProportions {
+        scale: Option<[f32; 2]>,
+        bones: Option<Vec<BoneProportionSpec>>,
+        slots: Option<Vec<SlotTransformSpec>>,
+        #[serde(rename = "clearExisting")]
+        clear_existing: Option<bool>,
+    },
+    ClearProportions,
+    TrackMask {
+        track: usize,
+        bones: Option<Vec<Id>>,
+        #[serde(rename = "includeDescendants")]
+        include_descendants: Option<bool>,
+        #[serde(rename = "blendMode")]
+        blend_mode: Option<TrackBlendMode>,
+    },
+    SlotDarkColor {
+        slot: Id,
+        color: Option<Vec<f32>>,
+    },
+    BoneVisible {
+        bone: Id,
+        visible: bool,
+        #[serde(rename = "includeDescendants")]
+        include_descendants: Option<bool>,
+    },
+    ClearBoneVisibility,
+    DrawOrder {
+        slots: Option<Vec<Id>>,
+    },
+    SlotCustomRegion {
+        slot: Id,
+        region: Option<RuntimeRegionSpec>,
+    },
+    BoneAim {
+        bone: Id,
+        target: Option<[f32; 2]>,
+        mix: Option<f32>,
+        #[serde(rename = "minAngle")]
+        min_angle: Option<f32>,
+        #[serde(rename = "maxAngle")]
+        max_angle: Option<f32>,
+        #[serde(rename = "angleOffset")]
+        angle_offset: Option<f32>,
+        damping: Option<f32>,
+    },
+    ParticleBurst {
+        slot: Id,
+        count: u32,
+    },
+    SlotParticleRate {
+        slot: Id,
+        #[serde(rename = "rateScale")]
+        rate_scale: Option<f32>,
+    },
+    SlotTrailActive {
+        slot: Id,
+        active: Option<bool>,
+    },
+    ClearVfx {
+        particles: Option<bool>,
+        trails: Option<bool>,
+    },
+    PhysicsParams {
+        enabled: Option<bool>,
+        wind: Option<f32>,
+        #[serde(rename = "windAngle")]
+        wind_angle: Option<f32>,
+        gravity: Option<f32>,
+    },
+    BlendPad {
+        pad: Id,
+        xy: Option<[f32; 2]>,
+    },
+    SkeletonColor {
+        color: Option<[f32; 4]>,
+    },
+    PremultipliedAlpha {
+        enabled: bool,
+    },
+    Flip {
+        x: bool,
+        y: bool,
+    },
+    SliderValue {
+        constraint: Id,
+        value: Option<f32>,
+    },
+    RotatePhysics {
+        origin: [f32; 2],
+        degrees: f32,
+    },
+    SlotAttachmentFromSkin {
+        slot: Id,
+        skin: Option<Id>,
+        attachment: Option<String>,
+    },
+    SlotSequenceFrame {
+        slot: Id,
+        frame: Option<u32>,
+    },
+    RenderSeparators {
+        slots: Option<Vec<Id>>,
+    },
+    ResetInstance,
 }
 
 //返回值归发起请求的宿主管理；后续调用不会使此前的结果失效。
 pub struct SericReply {
     json: CString,
     pixels: Vec<u8>,
+}
+
+impl SericReply {
+    // 从 JSON 值构建不带像素缓冲的返回值
+    pub(crate) fn from_json(value: Value) -> Result<Self, String> {
+        let json = CString::new(value.to_string()).map_err(|e| e.to_string())?;
+        Ok(Self {
+            json,
+            pixels: Vec::new(),
+        })
+    }
+}
+
+fn build_bone_proportion(
+    offset: Option<[f32; 2]>,
+    rotation: Option<f32>,
+    scale: Option<[f32; 2]>,
+    length_scale: Option<f32>,
+    motion_scale: Option<[f32; 2]>,
+) -> Option<BoneProportion> {
+    if offset.is_none()
+        && rotation.is_none()
+        && scale.is_none()
+        && length_scale.is_none()
+        && motion_scale.is_none()
+    {
+        return None;
+    }
+    Some(BoneProportion {
+        offset: offset.unwrap_or([0.0, 0.0]),
+        rotation: rotation.unwrap_or(0.0),
+        scale: scale.unwrap_or([1.0, 1.0]),
+        length_scale: length_scale.unwrap_or(1.0),
+        motion_scale: motion_scale.unwrap_or([1.0, 1.0]),
+    })
+}
+
+fn build_slot_transform(
+    offset: Option<[f32; 2]>,
+    rotation: Option<f32>,
+    scale: Option<[f32; 2]>,
+) -> Option<SlotTransform> {
+    if offset.is_none() && rotation.is_none() && scale.is_none() {
+        return None;
+    }
+    Some(SlotTransform {
+        offset: offset.unwrap_or([0.0, 0.0]),
+        rotation: rotation.unwrap_or(0.0),
+        scale: scale.unwrap_or([1.0, 1.0]),
+    })
 }
 
 //面向各语言绑定的同一份控制协议。图集像素走独立的二进制通道。
@@ -139,16 +358,37 @@ fn execute(
                     animation,
                     looping,
                     alpha,
-                    mix,
+                    mix: mix.unwrap_or(-1.0),
                     delay,
+                    empty: false,
                 },
             )?;
         }
+        Request::SetEmptyTrack { track, mix } => {
+            pose.set_empty_track(data, track, mix.unwrap_or(-1.0))?;
+            pose.refresh_pose(data);
+        }
+        Request::QueueEmpty { track, mix, delay } => {
+            pose.queue_empty_clip(data, track, mix.unwrap_or(-1.0), delay.unwrap_or(0.0))?;
+        }
+        Request::DefaultMix { duration } => {
+            pose.set_default_mix(duration)?;
+        }
+        Request::MixDuration { from, to, duration } => {
+            let from_idx = from.lookup(&data.animations, |v| &v.name)?;
+            let to_idx = to.lookup(&data.animations, |v| &v.name)?;
+            pose.set_mix_duration(data, from_idx, to_idx, duration)?;
+        }
+        Request::TimeScale { scale } => {
+            pose.set_time_scale(scale)?;
+        }
         Request::GetTrack { track } => {
             if let Some(e) = pose.tracks.get(&track) {
-                out = json!({"track":track,"entry":e.id,"animation":e.anim_index,"time":e.time,"start":e.start,"end":e.end,
+                out = json!({"track":track,"entry":e.id,"animation":e.anim_index,"empty":e.empty,"time":e.time,"start":e.start,"end":e.end,
                     "speed":e.speed,"alpha":e.alpha,"looping":e.looping,"queued":pose.queued_count(track),
-                    "mixTime":e.mix_time,"mixDuration":e.mix_duration});
+                    "mixTime":e.mix_time,"mixDuration":e.mix_duration,"holdPrevious":e.hold_previous,
+                    "eventThreshold":e.event_threshold,"attachmentThreshold":e.attachment_threshold,
+                    "drawOrderThreshold":e.draw_order_threshold,"shortestRotation":e.shortest_rotation});
             }
         }
         Request::SetTrackOptions { track, options } => {
@@ -262,6 +502,297 @@ fn execute(
             pose.wardrobe.pages.insert(page, atlas.page(page));
             out = json!({"page":page,"width":atlas.width,"height":atlas.height,"regions":atlas.regions});
             buffer = atlas.rgba;
+        }
+        Request::RigScale { scale } => {
+            pose.set_root_scale(scale)?;
+            pose.refresh_pose(data);
+        }
+        Request::BoneProportion {
+            bone,
+            offset,
+            rotation,
+            scale,
+            length_scale,
+            motion_scale,
+        } => {
+            let idx = bone.lookup(&data.bones, |v| &v.name)?;
+            let prop = build_bone_proportion(offset, rotation, scale, length_scale, motion_scale);
+            pose.set_bone_proportion(idx, prop)?;
+            pose.refresh_pose(data);
+        }
+        Request::SlotTransform {
+            slot,
+            offset,
+            rotation,
+            scale,
+        } => {
+            let idx = slot.lookup(&data.slots, |v| &v.name)?;
+            let tf = build_slot_transform(offset, rotation, scale);
+            pose.set_slot_transform(idx, tf)?;
+            pose.refresh_pose(data);
+        }
+        Request::SetProportions {
+            scale,
+            bones,
+            slots,
+            clear_existing,
+        } => {
+            // 先完整解析并校验所有条目，避免校验失败导致实例处于半更新状态
+            if let Some([x, y]) = scale
+                && (!x.is_finite() || !y.is_finite())
+            {
+                return Err("整体缩放比例包含无效数值".into());
+            }
+            let mut parsed_bones = Vec::new();
+            if let Some(list) = bones {
+                for item in list {
+                    let idx = item.bone.lookup(&data.bones, |v| &v.name)?;
+                    let prop = build_bone_proportion(
+                        item.offset,
+                        item.rotation,
+                        item.scale,
+                        item.length_scale,
+                        item.motion_scale,
+                    );
+                    if let Some(p) = prop {
+                        p.validate()?;
+                    }
+                    parsed_bones.push((idx, prop));
+                }
+            }
+            let mut parsed_slots = Vec::new();
+            if let Some(list) = slots {
+                for item in list {
+                    let idx = item.slot.lookup(&data.slots, |v| &v.name)?;
+                    let tf = build_slot_transform(item.offset, item.rotation, item.scale);
+                    if let Some(t) = tf {
+                        t.validate()?;
+                    }
+                    parsed_slots.push((idx, tf));
+                }
+            }
+            if clear_existing.unwrap_or(true) {
+                pose.clear_proportions();
+            }
+            if scale.is_some() {
+                pose.set_root_scale(scale)?;
+            }
+            for (idx, prop) in parsed_bones {
+                pose.set_bone_proportion(idx, prop)?;
+            }
+            for (idx, tf) in parsed_slots {
+                pose.set_slot_transform(idx, tf)?;
+            }
+            pose.refresh_pose(data);
+        }
+        Request::ClearProportions => {
+            pose.clear_proportions();
+            pose.refresh_pose(data);
+        }
+        Request::TrackMask {
+            track,
+            bones,
+            include_descendants,
+            blend_mode,
+        } => {
+            let resolved = bones
+                .map(|list| {
+                    list.iter()
+                        .map(|id| id.lookup(&data.bones, |b| &b.name))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?;
+            pose.set_track_mask(
+                data,
+                track,
+                resolved.as_deref(),
+                include_descendants.unwrap_or(false),
+                blend_mode,
+            )?;
+            pose.refresh_pose(data);
+        }
+        Request::SlotDarkColor { slot, color } => {
+            let idx = slot.lookup(&data.slots, |s| &s.name)?;
+            let parsed = match color {
+                None => None,
+                Some(v) if v.len() == 3 => Some(Color {
+                    r: v[0],
+                    g: v[1],
+                    b: v[2],
+                    a: 0.0,
+                }),
+                Some(v) if v.len() == 4 => Some(Color {
+                    r: v[0],
+                    g: v[1],
+                    b: v[2],
+                    a: v[3],
+                }),
+                Some(_) => return Err("暗部颜色需为 3 或 4 个浮点分量".into()),
+            };
+            pose.set_slot_dark_color(idx, parsed)?;
+            pose.refresh_pose(data);
+        }
+        Request::BoneVisible {
+            bone,
+            visible,
+            include_descendants,
+        } => {
+            let idx = bone.lookup(&data.bones, |b| &b.name)?;
+            pose.set_bone_visible(data, idx, visible, include_descendants.unwrap_or(true))?;
+            pose.refresh_pose(data);
+        }
+        Request::ClearBoneVisibility => {
+            pose.clear_bone_visibility();
+            pose.refresh_pose(data);
+        }
+        Request::DrawOrder { slots } => {
+            let resolved = slots
+                .map(|list| {
+                    list.iter()
+                        .map(|id| id.lookup(&data.slots, |s| &s.name))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?;
+            pose.set_draw_order(data, resolved.as_deref())?;
+            pose.refresh_pose(data);
+        }
+        Request::SlotCustomRegion { slot, region } => {
+            let idx = slot.lookup(&data.slots, |s| &s.name)?;
+            pose.set_slot_custom_region(idx, region)?;
+            pose.refresh_pose(data);
+        }
+        Request::BoneAim {
+            bone,
+            target,
+            mix,
+            min_angle,
+            max_angle,
+            angle_offset,
+            damping,
+        } => {
+            let idx = bone.lookup(&data.bones, |b| &b.name)?;
+            let cfg = target.map(|t| BoneAimControl {
+                target: t,
+                mix: mix.unwrap_or(1.0),
+                min_angle,
+                max_angle,
+                angle_offset: angle_offset.unwrap_or(0.0),
+                damping: damping.unwrap_or(0.0),
+            });
+            pose.set_bone_aim(idx, cfg)?;
+            pose.refresh_pose(data);
+        }
+        Request::ParticleBurst { slot, count } => {
+            let idx = slot.lookup(&data.slots, |s| &s.name)?;
+            pose.trigger_particle_burst(idx, count)?;
+            pose.refresh_pose(data);
+        }
+        Request::SlotParticleRate { slot, rate_scale } => {
+            let idx = slot.lookup(&data.slots, |s| &s.name)?;
+            pose.set_slot_particle_rate(idx, rate_scale)?;
+            pose.refresh_pose(data);
+        }
+        Request::SlotTrailActive { slot, active } => {
+            let idx = slot.lookup(&data.slots, |s| &s.name)?;
+            pose.set_slot_trail_active(idx, active)?;
+            pose.refresh_pose(data);
+        }
+        Request::ClearVfx { particles, trails } => {
+            if particles.unwrap_or(true) {
+                pose.clear_particles();
+            }
+            if trails.unwrap_or(true) {
+                pose.clear_trails();
+            }
+        }
+        Request::PhysicsParams {
+            enabled,
+            wind,
+            wind_angle,
+            gravity,
+        } => {
+            if let Some(v) = enabled {
+                pose.physics_enabled = v;
+            }
+            if let Some(v) = wind {
+                if !v.is_finite() {
+                    return Err("风力偏移必须是有限实数".into());
+                }
+                pose.physics_wind_offset = v;
+            }
+            if let Some(v) = wind_angle {
+                if !v.is_finite() {
+                    return Err("风向角度必须是有限实数".into());
+                }
+                pose.physics_wind_angle_deg = v;
+            }
+            if let Some(v) = gravity {
+                if !v.is_finite() {
+                    return Err("重力倍率必须是有限实数".into());
+                }
+                pose.physics_gravity_scale = v;
+            }
+        }
+        Request::BlendPad { pad, xy } => {
+            let idx = pad.lookup(&data.blend_pads, |p| &p.name)?;
+            if let Some([x, y]) = xy {
+                if !x.is_finite() || !y.is_finite() {
+                    return Err("混合盘坐标必须是有限实数".into());
+                }
+                pose.set_blend_pad_override(data, idx, x, y);
+            } else if let Some(slot) = pose.blend_pad_overrides.get_mut(idx) {
+                *slot = None;
+            }
+            pose.refresh_pose(data);
+        }
+        Request::SkeletonColor { color } => {
+            pose.set_skeleton_color(color.map(|[r, g, b, a]| Color { r, g, b, a }))?;
+        }
+        Request::PremultipliedAlpha { enabled } => {
+            pose.set_premultiplied_alpha(enabled);
+        }
+        Request::Flip { x, y } => {
+            pose.set_flip(x, y);
+            pose.refresh_pose(data);
+        }
+        Request::SliderValue { constraint, value } => {
+            let idx = constraint.lookup(&data.constraints, |c| c.name())?;
+            pose.set_slider_value(data, idx, value)?;
+            pose.refresh_pose(data);
+        }
+        Request::RotatePhysics { origin, degrees } => {
+            if !pose.rotate_physics(origin[0], origin[1], degrees) {
+                return Err("物理旋转原点或角度无效".into());
+            }
+        }
+        Request::SlotAttachmentFromSkin {
+            slot,
+            skin,
+            attachment,
+        } => {
+            let slot_idx = slot.lookup(&data.slots, |s| &s.name)?;
+            let skin_idx = skin
+                .map(|id| id.lookup(&data.skins, |s| &s.name))
+                .transpose()?;
+            pose.set_slot_attachment_from_skin(data, slot_idx, skin_idx, attachment.as_deref())?;
+            pose.refresh_pose(data);
+        }
+        Request::SlotSequenceFrame { slot, frame } => {
+            let slot_idx = slot.lookup(&data.slots, |s| &s.name)?;
+            pose.set_slot_sequence_frame(slot_idx, frame)?;
+        }
+        Request::RenderSeparators { slots } => {
+            let resolved = slots
+                .map(|list| {
+                    list.iter()
+                        .map(|id| id.lookup(&data.slots, |s| &s.name))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?;
+            pose.set_render_separators(data, resolved.as_deref())?;
+        }
+        Request::ResetInstance => {
+            pose.reset_instance(data);
         }
     }
     Ok((out, buffer))
@@ -382,6 +913,7 @@ pub unsafe extern "C" fn seric_instance_sample_track(
         start: Some(0.0),
         end: Some(clip.duration),
         looping: Some(false),
+        ..Default::default()
     };
     match p.configure_track(d, track, options) {
         Ok(()) => true,

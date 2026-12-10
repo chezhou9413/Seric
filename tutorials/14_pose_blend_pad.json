@@ -1,0 +1,133 @@
+{
+  "pack_id": "seric.official.14_pose_blend_pad",
+  "name": "2.5D 姿态混合盘与视线追踪",
+  "author": "Seric Team",
+  "version": "0.0.1",
+  "chapters": [
+    {
+      "id": "ch14_pose_blend_pad",
+      "category": "十四、2.5D 姿态混合盘与视线追踪",
+      "difficulty": "intermediate",
+      "order": 140,
+      "icon": "blend_pad",
+      "title": "第 14 课：2.5D 姿态混合盘与视线追踪",
+      "summary": "录下正面和转头两个姿态，再用摇杆、鼠标和一个 XY 关键帧驱动这张立绘。",
+      "sandbox": "physics_portrait",
+      "complete_cheer": "中心与右端各有一个姿态，时间轴也记住了摇杆位置。",
+      "steps": [
+        {
+          "id": "s1_open_rig_tab",
+          "title": "打开姿态混合盘",
+          "instruction": "点顶栏「工具 → 2.5D 姿态混合盘...」。把浮窗移到角色旁，留出头部和底部时间轴。",
+          "highlight_target": "btn_open_blend_pad",
+          "demo": "click_target",
+          "goal": { "type": "open_popup", "popup": "blend_pad" },
+          "cheer": "姿态混合盘窗口已打开。"
+        },
+        {
+          "id": "s2_create_blend_pad",
+          "title": "创建五点转向盘",
+          "instruction": "在浮窗点「+ 5点转向盘」。盘面上会出现中心和四个方向点，本课只录中心和右端。",
+          "highlight_target": "btn_add_blend_pad",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_created" },
+          "cheer": "混合盘已创建。"
+        },
+        {
+          "id": "s3_capture_center",
+          "title": "在中心录下正面",
+          "instruction": "确认浮窗里的 X、Y 都是 0.00，然后点「录制姿态到此点」。这个点保存角色的正面姿态。",
+          "hint": "如果数值已变，先点浮窗的「摇杆归零 (0,0)」。",
+          "highlight_target": "btn_blend_pad_capture",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_center_captured" },
+          "cheer": "中心保存了正面姿态。"
+        },
+        {
+          "id": "s4_prepare_pose",
+          "title": "准备只录姿态",
+          "instruction": "点顶栏「动画」并保持暂停。若时间轴的红色圆点「自动关键帧」亮着，点一下关闭。",
+          "hint": "接下来的转头要存进混合盘。关闭自动关键帧后，调整会暂存在画布上，等你录制。",
+          "highlight_target": "mode_animate",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_pose_editing" },
+          "cheer": "可以调整临时姿态了。"
+        },
+        {
+          "id": "s4_position_right",
+          "title": "把摇杆移到右端",
+          "instruction": "在浮窗的方形盘面上，把摇杆拖到最右侧的点。确认坐标接近 X=1.00、Y=0.00。",
+          "hint": "也可以在盘面下方直接编辑 X、Y。先定位，再调整头部。",
+          "highlight_target": "panel_blend_pad",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_at_right" },
+          "cheer": "右端采样位置已就位。"
+        },
+        {
+          "id": "s4_select_head",
+          "title": "在大纲选中 head 骨骼",
+          "instruction": "在右侧大纲的层级树展开 body，点击名为 head 的骨骼。画布上会选中头部骨骼。",
+          "highlight_target": "outliner_panel",
+          "demo": "select_bone",
+          "goal": { "type": "bone_selected", "bone": "head" },
+          "cheer": "已选中 head。"
+        },
+        {
+          "id": "s4_rotate_head",
+          "title": "在画布转动头部",
+          "instruction": "把鼠标移入画布，按 {ToolRotate}，移动鼠标让头明显倾斜，再单击确认。此时摇杆仍应在右端。",
+          "hint": "也可以按 {ToolRotate} 后输入 15，再按 Enter 确认 15° 的旋转。",
+          "shortcut": "ToolRotate",
+          "highlight_target": "viewport_canvas",
+          "demo": "drag_rotate",
+          "goal": { "type": "action_event", "event": "blend_pad_head_rotated" },
+          "cheer": "头部姿态已确认。"
+        },
+        {
+          "id": "s4_capture_second",
+          "title": "把转头录进右端",
+          "instruction": "保持画布上的头部倾斜，回浮窗点「录制姿态到此点」。右端现在存的是刚确认的头部角度。",
+          "hint": "若录制后仍停在这一步，检查摇杆在右端，重新转动 head 并确认，再录一次。",
+          "highlight_target": "btn_blend_pad_capture",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_right_captured" },
+          "cheer": "右端与中心已有不同的头部角度。"
+        },
+        {
+          "id": "s5_drag_pad_or_gaze",
+          "title": "慢慢拖回中心",
+          "instruction": "把摇杆从刚录好的右端慢慢拖回中心。观察头部从倾斜姿态过渡到正面。",
+          "highlight_target": "panel_blend_pad",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_at_center" },
+          "cheer": "已回到正面姿态。"
+        },
+        {
+          "id": "s5_try_gaze",
+          "title": "用鼠标驱动转头",
+          "instruction": "勾选浮窗的「鼠标视线跟随」，把鼠标从主画布中央移向右边，观察摇杆和头部一起移动。",
+          "highlight_target": "blend_pad_gaze",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_gaze_previewed" },
+          "cheer": "鼠标视线跟随已开启。"
+        },
+        {
+          "id": "s6_key_pad_xy",
+          "title": "记录一个摇杆位置",
+          "instruction": "关闭「鼠标视线跟随」，拖摇杆选一个朝向，再点浮窗「写入混合盘关键帧」。当前时刻会记住这对 X、Y。",
+          "highlight_target": "btn_blend_pad_key",
+          "demo": "click_target",
+          "goal": { "type": "action_event", "event": "blend_pad_manual_xy_keyed" },
+          "cheer": "摇杆坐标已写入当前动作。"
+        },
+        {
+          "id": "s7_finish",
+          "title": "区分姿态点和时间轴关键帧",
+          "instruction": "姿态点保存「头怎么转」，XY 关键帧保存「这一刻朝哪里」。在另一个时刻写入不同的 XY，就能让时间轴驱动转头。点「知道了，下一步」完成。",
+          "goal": { "type": "click_next" },
+          "cheer": "姿态混合盘练习完成。"
+        }
+      ]
+    }
+  ]
+}

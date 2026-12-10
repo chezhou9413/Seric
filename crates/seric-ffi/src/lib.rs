@@ -633,6 +633,111 @@ pub unsafe extern "C" fn seric_instance_bounding_box_vertices(
     n
 }
 
+// 运行时设置指定 2.5D 姿态混合盘的 XY 坐标（-1..=1），用于视线追踪与交互看板娘
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_set_blend_pad(
+    instance: *mut SkeletonInstance,
+    skeleton: *const SkeletonData,
+    pad_index: u32,
+    x: f32,
+    y: f32,
+) -> bool {
+    if instance.is_null() || skeleton.is_null() || !x.is_finite() || !y.is_finite() {
+        return false;
+    }
+    let (inst, data) = unsafe { (&mut *instance, &*skeleton) };
+    if (pad_index as usize) >= data.blend_pads.len() {
+        return false;
+    }
+    inst.set_blend_pad_override(data, pad_index as usize, x, y);
+    true
+}
+
+//交还此混合盘的坐标控制权给动画轨道。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_clear_blend_pad(
+    instance: *mut SkeletonInstance,
+    pad_index: u32,
+) -> bool {
+    let Some(instance) = (unsafe { instance.as_mut() }) else { return false };
+    let Some(slot) = instance.blend_pad_overrides.get_mut(pad_index as usize) else { return false };
+    *slot = None;
+    true
+}
+
+// 运行时设置内置状态机的浮点参数
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_sm_set_float(
+    instance: *mut SkeletonInstance,
+    param_utf8: *const c_char,
+    value: f32,
+) -> bool {
+    if instance.is_null() || param_utf8.is_null() || !value.is_finite() {
+        return false;
+    }
+    let Ok(name) = unsafe { std::ffi::CStr::from_ptr(param_utf8) }.to_str() else {
+        return false;
+    };
+    let inst = unsafe { &mut *instance };
+    inst.state_machine_rt.set_float(name, value);
+    true
+}
+
+// 运行时设置内置状态机的布尔参数
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_sm_set_bool(
+    instance: *mut SkeletonInstance,
+    param_utf8: *const c_char,
+    value: bool,
+) -> bool {
+    if instance.is_null() || param_utf8.is_null() {
+        return false;
+    }
+    let Ok(name) = unsafe { std::ffi::CStr::from_ptr(param_utf8) }.to_str() else {
+        return false;
+    };
+    let inst = unsafe { &mut *instance };
+    inst.state_machine_rt.set_bool(name, value);
+    true
+}
+
+// 运行时向内置状态机发送命名 Trigger 触发信号
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_sm_fire_trigger(
+    instance: *mut SkeletonInstance,
+    trigger_utf8: *const c_char,
+) -> bool {
+    if instance.is_null() || trigger_utf8.is_null() {
+        return false;
+    }
+    let Ok(name) = unsafe { std::ffi::CStr::from_ptr(trigger_utf8) }.to_str() else {
+        return false;
+    };
+    let inst = unsafe { &mut *instance };
+    inst.state_machine_rt.fire_trigger(name);
+    true
+}
+
+// 运行时按帧步进内置状态机（驱动 Track 0/1 过渡与 1D 混合树）
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seric_instance_sm_step(
+    instance: *mut SkeletonInstance,
+    skeleton: *const SkeletonData,
+    dt: f32,
+) -> bool {
+    if instance.is_null() || skeleton.is_null() || !dt.is_finite() {
+        return false;
+    }
+    let (inst, data) = unsafe { (&mut *instance, &*skeleton) };
+    let Some(ref sm) = data.state_machine else {
+        return false;
+    };
+    let mut rt = std::mem::take(&mut inst.state_machine_rt);
+    rt.step(sm, data, inst, dt);
+    inst.state_machine_rt = rt;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +855,161 @@ mod tests {
             assert!((0..restored_cmds).all(|i| seric_instance_command_material(&inst, i) == 0));
         }
     }
+
+    // 验证运行期比例控制 JSON 命令与跨骨架重定向 FFI 往返及失败原子回滚
+    #[test]
+    fn ffi_proportions_and_runtime_retarget_roundtrip() {
+        let mut src = create_demo_skeleton();
+        let mut extra = src.animations[0].clone();
+        extra.name = "ExtraSprint".into();
+        src.animations.push(extra);
+
+        let dst = create_demo_skeleton();
+        let bone_name = dst.bones[0].name.clone();
+        let slot_name = dst.slots[0].name.clone();
+
+        unsafe {
+            let preview = retarget_api::seric_skeleton_retarget_preview(&src, &dst);
+            assert!(!preview.is_null());
+            let preview_str = std::ffi::CStr::from_ptr(runtime_api::seric_reply_json(preview))
+                .to_str()
+                .unwrap()
+                .to_owned();
+            runtime_api::seric_reply_free(preview);
+            assert!(preview_str.contains("\"heightRatio\"") && preview_str.contains("\"pairs\""));
+
+            let merged = retarget_api::seric_skeleton_retarget_animations(&src, &dst, ptr::null());
+            assert!(!merged.is_null());
+            assert_eq!(
+                seric_skeleton_animation_count(merged),
+                dst.animations.len() as u32 + 1
+            );
+
+            let inst = seric_instance_create(merged);
+            assert!(!inst.is_null());
+            let batch_cmd = CString::new(format!(
+                r#"{{"op":"setProportions","scale":[1.2,1.2],"bones":[{{"bone":"{bone_name}","offset":[0,12],"lengthScale":1.1}}],"slots":[{{"slot":"{slot_name}","scale":[1.1,1.1]}}]}}"#
+            ))
+            .unwrap();
+            let rep = runtime_api::seric_runtime_command(inst, merged, batch_cmd.as_ptr(), ptr::null(), 0);
+            assert!(!rep.is_null());
+            runtime_api::seric_reply_free(rep);
+
+            // 非法骨骼名应返回失败且不破坏已有比例配置
+            let bad_cmd = CString::new(
+                r#"{"op":"setProportions","scale":[2.0,2.0],"bones":[{"bone":"__missing__","lengthScale":1.5}]}"#,
+            )
+            .unwrap();
+            let bad_rep = runtime_api::seric_runtime_command(inst, merged, bad_cmd.as_ptr(), ptr::null(), 0);
+            assert!(bad_rep.is_null());
+            assert!(!seric_last_error().is_null());
+            assert_eq!((*inst).controls.proportions.root_scale, Some([1.2, 1.2]));
+
+            let clear_cmd = CString::new(r#"{"op":"clearProportions"}"#).unwrap();
+            let clear_rep = runtime_api::seric_runtime_command(inst, merged, clear_cmd.as_ptr(), ptr::null(), 0);
+            assert!(!clear_rep.is_null());
+            runtime_api::seric_reply_free(clear_rep);
+            assert!((*inst).controls.proportions.is_empty());
+
+            seric_instance_free(inst);
+            seric_skeleton_free(merged);
+        }
+    }
+
+    // 验证新扩展运行时 FFI（元数据、包围盒、风向、状态机、批量推进、遮罩、自定义区域与实例复位）
+    #[test]
+    fn ffi_extended_runtime_apis_roundtrip() {
+        let mut skel = create_demo_skeleton();
+        skel.state_machine = Some(seric_core::StateMachineData::auto_generate_from_skeleton(&skel));
+        let bone_name = skel.bones[0].name.clone();
+        let slot_name = skel.slots[0].name.clone();
+        let slot_names_rev: Vec<String> = skel.slots.iter().rev().map(|s| format!("\"{}\"", s.name)).collect();
+
+        unsafe {
+            assert!(instance_ext_api::seric_skeleton_animation_duration(&skel, 0) > 0.0);
+            assert_eq!(
+                instance_ext_api::seric_skeleton_constraint_count(&skel),
+                skel.constraints.len() as u32
+            );
+            assert_eq!(
+                instance_ext_api::seric_skeleton_blend_pad_count(&skel),
+                skel.blend_pads.len() as u32
+            );
+            assert!(character_api::seric_skeleton_name(&skel, 8, 0, ptr::null_mut(), 0) > 0);
+            assert!(character_api::seric_skeleton_name(&skel, 9, 0, ptr::null_mut(), 0) > 0);
+
+            let inst_a = seric_instance_create(&skel);
+            let inst_b = seric_instance_create(&skel);
+            assert!(instance_ext_api::seric_instance_sm_reset(inst_a, &skel));
+            assert!(instance_ext_api::seric_instance_sm_active_state_index(inst_a) >= 0);
+            let sm_len = instance_ext_api::seric_instance_sm_active_state(inst_a, &skel, ptr::null_mut(), 0);
+            assert!(sm_len > 0);
+            instance_ext_api::seric_instance_sm_set_facing(inst_a, -1);
+            instance_ext_api::seric_instance_set_physics_wind_angle(inst_a, 45.0);
+
+            let insts = [inst_a, inst_b];
+            let skels = [&skel as *const SkeletonData, &skel as *const SkeletonData];
+            assert_eq!(
+                instance_ext_api::seric_batch_update(insts.as_ptr(), skels.as_ptr(), 2, 1.0 / 60.0, true),
+                2
+            );
+
+            let (mut min_x, mut min_y, mut max_x, mut max_y) = (0.0, 0.0, 0.0, 0.0);
+            assert!(instance_ext_api::seric_instance_bounds(inst_a, &mut min_x, &mut min_y, &mut max_x, &mut max_y));
+            assert!(max_x > min_x && max_y > min_y);
+
+            for cmd in [
+                format!(r#"{{"op":"trackMask","track":1,"bones":["{bone_name}"],"includeDescendants":true,"blendMode":"additive"}}"#),
+                format!(r#"{{"op":"slotDarkColor","slot":"{slot_name}","color":[0.4,0.2,0.1]}}"#),
+                format!(r#"{{"op":"boneVisible","bone":"{bone_name}","visible":true,"includeDescendants":true}}"#),
+                format!(r#"{{"op":"drawOrder","slots":[{}]}}"#, slot_names_rev.join(",")),
+                format!(r#"{{"op":"slotCustomRegion","slot":"{slot_name}","region":{{"textureId":9,"width":32,"height":32}}}}"#),
+                format!(r#"{{"op":"boneAim","bone":"{bone_name}","target":[100,50],"mix":0.8,"damping":8.0}}"#),
+                r#"{"op":"physicsParams","enabled":true,"wind":1.5,"windAngle":30.0,"gravity":1.0}"#.to_owned(),
+                r#"{"op":"clearVfx","particles":true,"trails":true}"#.to_owned(),
+            ] {
+                let c = CString::new(cmd).unwrap();
+                let r = runtime_api::seric_runtime_command(inst_a, &skel, c.as_ptr(), ptr::null(), 0);
+                assert!(!r.is_null(), "命令失败: {:?}", std::ffi::CStr::from_ptr(seric_last_error()));
+                runtime_api::seric_reply_free(r);
+            }
+
+            instance_ext_api::seric_instance_reset(inst_a, &skel);
+            assert_eq!(instance_ext_api::seric_instance_sm_active_state_index(inst_a), -1);
+            assert!((*inst_a).skin_overrides.is_empty());
+
+            // 核验空轨淡出、混合表、全局倍速、整骨架染色/PMA/翻转、物理旋转惯性、序列帧与拆层命令
+            let anim0 = skel.animations[0].name.clone();
+            assert!(instance_ext_api::seric_instance_set_time_scale(inst_a, 0.5));
+            assert!(instance_ext_api::seric_instance_rotate_physics(inst_a, 0.0, 0.0, 15.0));
+            instance_ext_api::seric_instance_set_flip(inst_a, true, false);
+            instance_ext_api::seric_instance_set_premultiplied_alpha(inst_a, true);
+            assert!(instance_ext_api::seric_instance_set_empty_track(inst_a, &skel, 1, 0.2));
+            for cmd in [
+                r#"{"op":"defaultMix","duration":0.25}"#.to_owned(),
+                format!(r#"{{"op":"mixDuration","from":"{anim0}","to":"{anim0}","duration":0.15}}"#),
+                r#"{"op":"timeScale","scale":1.0}"#.to_owned(),
+                r#"{"op":"queueEmpty","track":1,"mix":0.2,"delay":0.0}"#.to_owned(),
+                r#"{"op":"skeletonColor","color":[0.9,0.8,0.7,0.5]}"#.to_owned(),
+                r#"{"op":"premultipliedAlpha","enabled":true}"#.to_owned(),
+                r#"{"op":"flip","x":false,"y":false}"#.to_owned(),
+                r#"{"op":"rotatePhysics","origin":[0,0],"degrees":10.0}"#.to_owned(),
+                format!(r#"{{"op":"slotSequenceFrame","slot":"{slot_name}","frame":0}}"#),
+                format!(r#"{{"op":"renderSeparators","slots":["{slot_name}"]}}"#),
+            ] {
+                let c = CString::new(cmd).unwrap();
+                let r = runtime_api::seric_runtime_command(inst_a, &skel, c.as_ptr(), ptr::null(), 0);
+                assert!(!r.is_null(), "命令失败: {:?}", std::ffi::CStr::from_ptr(seric_last_error()));
+                runtime_api::seric_reply_free(r);
+            }
+            seric_instance_build_render(inst_a, &skel);
+            assert!(instance_ext_api::seric_instance_command_part(inst_a, 0) <= 1);
+
+            seric_instance_free(inst_a);
+            seric_instance_free(inst_b);
+        }
+    }
 }
+mod instance_ext_api;
+mod retarget_api;
 mod runtime_api;

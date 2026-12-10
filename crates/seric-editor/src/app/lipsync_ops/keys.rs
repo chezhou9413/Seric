@@ -149,10 +149,7 @@ impl GeneratedKeys {
                     None => {
                         anim.bone_tracks.push(BoneTrack {
                             bone_index: state.bone_idx,
-                            translate: Vec::new(),
-                            rotate: Vec::new(),
-                            scale: Vec::new(),
-                            shear: Vec::new(),
+                            ..Default::default()
                         });
                         anim.bone_tracks.last_mut().unwrap()
                     }

@@ -1,7 +1,7 @@
 // 轻量纯 Rust 流式 SHA-256 实现，用于校验从 Git 仓库下载的发行包完整性（零额外第三方依赖）
 
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 const K: [u32; 64] = [
@@ -145,17 +145,16 @@ pub fn sha256_bytes(data: &[u8]) -> String {
 // 流式计算磁盘文件的小写十六进制 SHA-256 摘要
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("打开待校验文件失败: {e}"))?;
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut hasher = Sha256::new();
-    let mut chunk = [0u8; 64 * 1024];
     loop {
-        let n = reader
-            .read(&mut chunk)
-            .map_err(|e| format!("读取待校验文件失败: {e}"))?;
-        if n == 0 {
+        let chunk = reader.fill_buf().map_err(|e| format!("读取待校验文件失败: {e}"))?;
+        if chunk.is_empty() {
             break;
         }
-        hasher.update(&chunk[..n]);
+        hasher.update(chunk);
+        let consumed = chunk.len();
+        reader.consume(consumed);
     }
     Ok(hasher.finalize_hex())
 }

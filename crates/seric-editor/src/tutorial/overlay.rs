@@ -23,8 +23,8 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
     app.tutorial.confetti.paint(ctx);
 
     // 2. 顶部鼓励横幅（适配亮/暗主题，不阻挡鼠标）
-    if let Some((msg, ttl)) = app.tutorial.cheer_banner.clone() {
-        paint_cheer_banner(ctx, localized(&msg), ttl);
+    if let Some((msg, ttl)) = &app.tutorial.cheer_banner {
+        paint_cheer_banner(ctx, localized(msg), *ttl);
     }
 
     // 打开教程目录或迎新弹窗时暂隐步骤卡与聚光灯，避免双层弹窗打架
@@ -51,12 +51,12 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
     // 4. 活跃教程的步骤引导卡（默认停靠画布左下偏上，避开右侧大纲/属性区与左侧工具栏）
     let Some(snapshot) = app.tutorial.active.as_ref().map(|a| {
         (
-            a.chapter.id.clone(),
-            a.chapter.title.clone(),
-            a.chapter.complete_cheer.clone(),
+            a.chapter.id.as_str(),
+            a.chapter.title.as_str(),
+            a.chapter.complete_cheer.as_str(),
             a.step_index,
             a.chapter.steps.len(),
-            a.chapter.steps.get(a.step_index).cloned(),
+            a.chapter.steps.get(a.step_index),
             a.completed,
             a.hint_expanded,
             app.tutorial.sandbox_backup.is_some(),
@@ -84,9 +84,10 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
         mut card_collapsed,
     ) = snapshot;
     let pal = theme::palette();
-    let next_id = next_chapter_id(app, &ch_id);
+    let next_id = completed.then(|| next_chapter_id(app, ch_id)).flatten();
     let viewport_rect = app.tutorial.frame_targets.get("viewport_canvas").copied();
-    let avoid_target = super::focus::current_avoid_rect(app);
+    let focus = super::focus::current_focus(app);
+    let avoid_target = focus.as_ref().map(|f| f.rect);
 
     let mut do_next = false;
     let mut do_skip = false;
@@ -96,7 +97,8 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
     let mut do_exit_keep = false;
     let mut do_next_chapter: Option<String> = None;
 
-    let win_resp = super::card::show(ctx, completed, viewport_rect, avoid_target, card_collapsed, |ui| {
+    let mut card_user_dragged = app.tutorial.card_user_dragged;
+    let win_resp = super::card::show(ctx, completed, viewport_rect, avoid_target, card_collapsed, &mut card_user_dragged, |ui| {
             // 顶部状态、折叠开关与关闭栏（可拖动卡片避免遮挡任何工作区按钮）
             ui.horizontal(|ui| {
                 let badge_col = if has_backup {
@@ -197,7 +199,7 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
                     RichText::new(localized("本章完成"))
                         .strong()
                         .size(15.0)
-                        .color(Color32::from_rgb(76, 198, 142)),
+                        .color(theme::ink_color(Color32::from_rgb(76, 198, 142))),
                 );
                 ui.add_space(4.0);
                 ui.add(
@@ -252,40 +254,45 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
                     .wrap(),
                 );
 
-                // 焦点聚光灯与动画示范快捷切换条
-                ui.add_space(7.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                    if svg_chip_btn(
-                        ui,
-                        SvgIcon::Crosshair,
-                        pal.accent_warm,
-                        if focus_mode { localized("焦点模式：开") } else { localized("焦点模式：关") },
-                        focus_mode,
-                        pal.accent_warm,
-                        localized("开关焦点模式：用聚光灯框出这一步要点的位置，其余区域柔和压暗"),
-                    )
-                    .clicked()
-                    {
-                        focus_mode = !focus_mode;
-                    }
-                    if svg_chip_btn(
-                        ui,
-                        SvgIcon::Film,
-                        pal.accent_primary,
-                        if show_demo_anim { localized("动画示范：开") } else { localized("动画示范：关") },
-                        show_demo_anim,
-                        pal.accent_primary,
-                        localized("显示或收起这一步的动态操作示范"),
-                    )
-                    .clicked()
-                    {
-                        show_demo_anim = !show_demo_anim;
-                    }
-                });
+                //收尾卡只需确认，省去没有对应手势的示范。
+                let has_demo = step.demo.is_some() || !matches!(step.goal, TutorialGoal::ClickNext);
+                //焦点聚光灯与动画示范快捷切换条
+                let has_focus = step.highlight_target.is_some();
+                if has_demo || has_focus {
+                    ui.add_space(7.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                        if has_focus && svg_chip_btn(
+                            ui,
+                            SvgIcon::Crosshair,
+                            pal.accent_warm,
+                            if focus_mode { localized("焦点模式：开") } else { localized("焦点模式：关") },
+                            focus_mode,
+                            pal.accent_warm,
+                            localized("开关焦点模式：用聚光灯框出这一步要点的位置，其余区域柔和压暗"),
+                        )
+                        .clicked()
+                        {
+                            focus_mode = !focus_mode;
+                        }
+                        if has_demo && svg_chip_btn(
+                            ui,
+                            SvgIcon::Film,
+                            pal.accent_primary,
+                            if show_demo_anim { localized("动画示范：开") } else { localized("动画示范：关") },
+                            show_demo_anim,
+                            pal.accent_primary,
+                            localized("显示或收起这一步的动态操作示范"),
+                        )
+                        .clicked()
+                        {
+                            show_demo_anim = !show_demo_anim;
+                        }
+                    });
+                }
 
                 // 步骤内嵌微型动画示范小剧场
-                if show_demo_anim {
+                if has_demo && show_demo_anim {
                     ui.add_space(6.0);
                     let demo = step.demo.unwrap_or_else(|| TutorialDemo::infer(&step.goal));
                     show_demo_stage(ui, demo, keycap.as_deref());
@@ -388,12 +395,13 @@ pub fn show_tutorial_overlays(app: &mut SericApp, ctx: &egui::Context) {
     if let Some(inner) = win_resp {
         app.tutorial.step_card_rect = Some(inner.rect);
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
-        paint_tutorial_focus(app, ctx, dt, inner.layer_id);
+        paint_tutorial_focus(app, ctx, dt, inner.layer_id, focus);
     }
 
     app.tutorial.focus_mode = focus_mode;
     app.tutorial.show_demo_anim = show_demo_anim;
     app.tutorial.card_collapsed = card_collapsed;
+    app.tutorial.card_user_dragged = card_user_dragged;
     if let Some(act) = app.tutorial.active.as_mut() {
         act.hint_expanded = hint_open;
     }

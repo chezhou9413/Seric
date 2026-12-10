@@ -65,13 +65,32 @@ impl WeightPaintTool {
     }
 }
 
-// 视口变换工具（选择 / 移动 / 旋转 / 缩放，对应默认快捷键 Q/G/R/S）
+// 视口变换工具（选择 / 移动 / 旋转 / 缩放 / 斜切 / 临时姿势链）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransformTool {
     Select,
     Move,
     Rotate,
     Scale,
+    Shear,
+    Pose,
+}
+
+// 视口变换坐标系（局部骨轴 / 父骨轴 / 世界坐标轴）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TransformSpace {
+    #[default]
+    Local,
+    Parent,
+    World,
+}
+
+// 多骨变换枢轴模式（各自枢轴 / 共同质心枢轴）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PivotMode {
+    #[default]
+    Individual,
+    Common,
 }
 
 // 属性面板竖排图标分类页（骨骼 / 图像 / IK / 物理 / 其他约束与换装 / 曲线与事件）

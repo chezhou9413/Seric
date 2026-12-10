@@ -409,6 +409,9 @@ impl SericApp {
                 transform_tracks: Vec::new(),
                 path_tracks: Vec::new(),
                 physics_tracks: Vec::new(),
+                particle_tracks: Vec::new(),
+                trail_tracks: Vec::new(),
+                blend_pad_tracks: Vec::new(),
                 draw_order: Vec::new(),
                 events: Vec::new(),
             });

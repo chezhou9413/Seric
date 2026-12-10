@@ -81,11 +81,19 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
         commands,
         command_dark_colors,
         command_material_ids,
+        command_part_indices,
+        current_animation,
+        particle_sims,
+        slot_particle_counts,
+        particle_preview_time_offset,
+        trail_sims,
+        slot_trail_counts,
         time,
         scratch_world_verts,
         scratch_clip_poly,
         scratch_clip_a,
         scratch_clip_b,
+        scratch_particle_indices,
         ..
     } = instance;
 
@@ -94,11 +102,19 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
     let commands = writable_buffer(commands);
     let command_dark_colors = writable_buffer(command_dark_colors);
     let command_material_ids = writable_buffer(command_material_ids);
+    let command_part_indices = writable_buffer(command_part_indices);
     vertices.clear();
     indices.clear();
     commands.clear();
     command_dark_colors.clear();
     command_material_ids.clear();
+    command_part_indices.clear();
+    if !slot_particle_counts.is_empty() {
+        slot_particle_counts.fill(0);
+    }
+    if !slot_trail_counts.is_empty() {
+        slot_trail_counts.fill(0);
+    }
 
     let fallback_skin = active_skin.as_slice();
     let eff_skins: &[usize] = if active_skins.is_empty() {
@@ -108,8 +124,14 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
     };
 
     let mut active_clip: Option<(Vec<[Vec2; 3]>, Option<usize>, bool)> = None;
+    let skeleton_color = controls.ext.skeleton_color;
+    let pma = controls.ext.premultiplied_alpha;
+    let mut part_index = 0u32;
 
     for &slot_idx in draw_order.iter() {
+        if controls.ext.render_separators.contains(&slot_idx) {
+            part_index += 1;
+        }
         let start = indices.len() as u32;
         let vertex_start = vertices.len();
         let Some(slot) = data.slots.get(slot_idx) else {
@@ -119,18 +141,29 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
             .get(slot_idx)
             .map(|s| (s.color, s.dark_color, s.visible))
             .unwrap_or((slot.color, slot.dark_color, slot.visible));
-        //实例乘色在最终绘制时应用，混合快照始终保留动画原色。
-        let slot_color = controls.colors.get(&slot_idx).map_or(slot_color, |t| slot_color.mul(*t));
-        let Some(&bone_world) = world_transforms.get(slot.bone_index) else {
+        //实例整骨架乘色、单插槽乘色与暗部色覆写在最终绘制时应用，混合快照始终保留动画原色。
+        let slot_color = controls
+            .colors
+            .get(&slot_idx)
+            .map_or(slot_color, |t| slot_color.mul(*t))
+            .mul(skeleton_color);
+        let slot_dark_color = controls.ext.dark_colors.get(&slot_idx).copied().unwrap_or(slot_dark_color);
+        let Some(&base_bone_world) = world_transforms.get(slot.bone_index) else {
             continue;
         };
+        let bone_world = controls
+            .proportions
+            .slot_transform(slot_idx)
+            .map_or(base_bone_world, |t| base_bone_world.mul(t.to_affine()));
 
         let slot_material_id = if slot_material_ids.is_empty() {
             0
         } else {
             slot_material_ids.get(&slot_idx).copied().unwrap_or(0)
         };
-        if slot_visible && active_bones_mask.get(slot.bone_index).copied().unwrap_or(true)
+        if slot_visible
+            && active_bones_mask.get(slot.bone_index).copied().unwrap_or(true)
+            && !controls.ext.is_bone_hidden(slot.bone_index)
             && let Some(att) =
                 resolve_attachment_parts(data, eff_skins, skin_overrides, slot_states, slot_idx)
         {
@@ -146,6 +179,176 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                     }
                 }
                 Attachment::Path(_) | Attachment::BoundingBox(_) | Attachment::Point(_) => {}
+                Attachment::Particle(ptl) => {
+                    if slot_color.a > 1e-4 {
+                        let anim_opt = current_animation.and_then(|ai| data.animations.get(ai));
+                        let anim_dur = anim_opt.map_or(0.0, |a| a.duration);
+                        let ptl_track = anim_opt
+                            .and_then(|a| a.particle_tracks.iter().find(|t| t.slot_index == slot_idx));
+                        let rate_scale = slot_states
+                            .get(slot_idx)
+                            .map_or(1.0, |s| s.particle_rate_scale);
+                        let world_sim = particle_sims.get(slot_idx);
+                        let ptl_time = *time + *particle_preview_time_offset;
+                        let index_offset = indices.len() as u32;
+                        let (added, emitted_n) = if let Some((ctris, _, inverted)) = &active_clip {
+                            scratch_world_verts.clear();
+                            scratch_particle_indices.clear();
+                            let n_live = crate::particles::emit_particle_geometry(
+                                ptl,
+                                bone_world,
+                                slot_color,
+                                ptl_time,
+                                anim_dur,
+                                rate_scale,
+                                ptl_track.map(|t| t.rate_scale.as_slice()),
+                                ptl_track.map(|t| t.burst.as_slice()),
+                                world_sim,
+                                scratch_world_verts,
+                                scratch_particle_indices,
+                            );
+                            let mut count = 0u32;
+                            let vlen = scratch_world_verts.len();
+                            for chunk in scratch_particle_indices.chunks_exact(3) {
+                                let (i0, i1, i2) =
+                                    (chunk[0] as usize, chunk[1] as usize, chunk[2] as usize);
+                                if i0 < vlen && i1 < vlen && i2 < vlen {
+                                    let tri = [
+                                        scratch_world_verts[i0],
+                                        scratch_world_verts[i1],
+                                        scratch_world_verts[i2],
+                                    ];
+                                    count += if *inverted {
+                                        clip_triangle_inverted_with_tris(tri, ctris, vertices, indices)
+                                    } else {
+                                        clip_triangle_with_tris_scratch(
+                                            tri,
+                                            ctris,
+                                            vertices,
+                                            indices,
+                                            scratch_clip_a,
+                                            scratch_clip_b,
+                                        )
+                                    };
+                                }
+                            }
+                            (count, n_live)
+                        } else {
+                            let before_i = indices.len();
+                            let n_live = crate::particles::emit_particle_geometry(
+                                ptl,
+                                bone_world,
+                                slot_color,
+                                ptl_time,
+                                anim_dur,
+                                rate_scale,
+                                ptl_track.map(|t| t.rate_scale.as_slice()),
+                                ptl_track.map(|t| t.burst.as_slice()),
+                                world_sim,
+                                vertices,
+                                indices,
+                            );
+                            ((indices.len() - before_i) as u32, n_live)
+                        };
+                        if slot_particle_counts.len() < data.slots.len() {
+                            slot_particle_counts.resize(data.slots.len(), 0);
+                        }
+                        if let Some(slot_cnt) = slot_particle_counts.get_mut(slot_idx) {
+                            *slot_cnt = emitted_n as u32;
+                        }
+                        if added > 0 {
+                            push_command(
+                                commands,
+                                command_dark_colors,
+                                command_material_ids,
+                                command_part_indices,
+                                remap.map_or(ptl.texture_id, |r| r.page),
+                                slot.blend_mode as u32,
+                                slot_dark_color,
+                                slot_material_id,
+                                part_index,
+                                index_offset,
+                                added,
+                            );
+                        }
+                    }
+                }
+                Attachment::Trail(trail) => {
+                    if slot_color.a > 1e-4 {
+                        let sim = trail_sims.get(slot_idx);
+                        let index_offset = indices.len() as u32;
+                        let (added, pts_n) = if let Some((ctris, _, inverted)) = &active_clip {
+                            scratch_world_verts.clear();
+                            scratch_particle_indices.clear();
+                            let n_pts = crate::trails::emit_trail_geometry(
+                                trail,
+                                bone_world,
+                                slot_color,
+                                sim,
+                                scratch_world_verts,
+                                scratch_particle_indices,
+                            );
+                            let mut count = 0u32;
+                            let vlen = scratch_world_verts.len();
+                            for chunk in scratch_particle_indices.chunks_exact(3) {
+                                let (i0, i1, i2) =
+                                    (chunk[0] as usize, chunk[1] as usize, chunk[2] as usize);
+                                if i0 < vlen && i1 < vlen && i2 < vlen {
+                                    let tri = [
+                                        scratch_world_verts[i0],
+                                        scratch_world_verts[i1],
+                                        scratch_world_verts[i2],
+                                    ];
+                                    count += if *inverted {
+                                        clip_triangle_inverted_with_tris(tri, ctris, vertices, indices)
+                                    } else {
+                                        clip_triangle_with_tris_scratch(
+                                            tri,
+                                            ctris,
+                                            vertices,
+                                            indices,
+                                            scratch_clip_a,
+                                            scratch_clip_b,
+                                        )
+                                    };
+                                }
+                            }
+                            (count, n_pts)
+                        } else {
+                            let before_i = indices.len();
+                            let n_pts = crate::trails::emit_trail_geometry(
+                                trail,
+                                bone_world,
+                                slot_color,
+                                sim,
+                                vertices,
+                                indices,
+                            );
+                            ((indices.len() - before_i) as u32, n_pts)
+                        };
+                        if slot_trail_counts.len() < data.slots.len() {
+                            slot_trail_counts.resize(data.slots.len(), 0);
+                        }
+                        if let Some(slot_cnt) = slot_trail_counts.get_mut(slot_idx) {
+                            *slot_cnt = pts_n as u32;
+                        }
+                        if added > 0 {
+                            push_command(
+                                commands,
+                                command_dark_colors,
+                                command_material_ids,
+                                command_part_indices,
+                                remap.map_or(trail.texture_id, |r| r.page),
+                                slot.blend_mode as u32,
+                                slot_dark_color,
+                                slot_material_id,
+                                part_index,
+                                index_offset,
+                                added,
+                            );
+                        }
+                    }
+                }
                 Attachment::Region(region) => {
                     let tint = slot_color.mul(region.color);
                     if tint.a > 1e-4 {
@@ -153,7 +356,9 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                         let world = bone_world.mul(att_local);
                         let hw = region.width * 0.5;
                         let hh = region.height * 0.5;
-                        let [u0, v0, u1, v1] = resolve_sequence_uv(region.uv, region.sequence, *time);
+                        let seq_override = controls.ext.slot_sequence_frames.get(&slot_idx).copied();
+                        let [u0, v0, u1, v1] =
+                            resolve_sequence_uv(region.uv, region.sequence, *time, seq_override);
 
                         let q = [
                             make_vert(world.transform_point(Vec2::new(-hw, -hh)), u0, v1, tint),
@@ -175,10 +380,12 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                             commands,
                             command_dark_colors,
                             command_material_ids,
+                            command_part_indices,
                             remap.map_or(region.texture_id, |r| r.page),
                             slot.blend_mode as u32,
                             slot_dark_color,
                             slot_material_id,
+                            part_index,
                             index_offset,
                             added,
                         );
@@ -256,10 +463,12 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
                             commands,
                             command_dark_colors,
                             command_material_ids,
+                            command_part_indices,
                             remap.map_or(mesh.texture_id, |r| r.page),
                             slot.blend_mode as u32,
                             slot_dark_color,
                             slot_material_id,
+                            part_index,
                             index_offset,
                             added,
                         );
@@ -268,6 +477,13 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
             }
             if let Some(map) = remap {
                 for v in &mut vertices[vertex_start..] { (v.u, v.v) = map.uv(v.u, v.v); }
+            }
+            if pma {
+                for v in &mut vertices[vertex_start..] {
+                    v.r *= v.a;
+                    v.g *= v.a;
+                    v.b *= v.a;
+                }
             }
         }
 
@@ -315,14 +531,17 @@ fn emit_tri_slice(
     added
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_command(
     commands: &mut Vec<RenderCommand>,
     command_dark_colors: &mut Vec<Color>,
     command_material_ids: &mut Vec<u32>,
+    command_part_indices: &mut Vec<u32>,
     texture_id: u32,
     blend_mode: u32,
     dark_color: Color,
     material_id: u32,
+    part_index: u32,
     index_offset: u32,
     added_indices: u32,
 ) {
@@ -335,11 +554,13 @@ fn push_command(
             && (d.b - dark_color.b).abs() < 1e-3
     });
     let same_material = command_material_ids.last().copied() == Some(material_id);
+    let same_part = command_part_indices.last().copied() == Some(part_index);
     if let Some(last) = commands.last_mut()
         && last.texture_id == texture_id
         && last.blend_mode == blend_mode
         && same_dark
         && same_material
+        && same_part
     {
         last.index_count += added_indices;
     } else {
@@ -351,6 +572,7 @@ fn push_command(
         });
         command_dark_colors.push(dark_color);
         command_material_ids.push(material_id);
+        command_part_indices.push(part_index);
     }
 }
 
@@ -368,15 +590,23 @@ fn make_vert(pos: Vec2, u: f32, v: f32, tint: crate::math::Color) -> RenderVerte
     }
 }
 
-// 计算序列帧附件当前帧对应的子 UV 区域
-fn resolve_sequence_uv(uv: [f32; 4], seq: Option<SequenceConfig>, time: f32) -> [f32; 4] {
+// 计算序列帧附件当前帧对应的子 UV 区域（支持运行时手动定帧覆盖）
+fn resolve_sequence_uv(
+    uv: [f32; 4],
+    seq: Option<SequenceConfig>,
+    time: f32,
+    frame_override: Option<u32>,
+) -> [f32; 4] {
     let Some(s) = seq else {
         return uv;
     };
-    if s.cols == 0 || s.rows == 0 || s.frame_count == 0 || s.fps <= 0.0 {
+    if s.cols == 0 || s.rows == 0 || s.frame_count == 0 || (frame_override.is_none() && s.fps <= 0.0) {
         return uv;
     }
-    let frame = ((time * s.fps).floor() as u32) % s.frame_count;
+    let frame = match frame_override {
+        Some(f) => f % s.frame_count,
+        None => ((time.max(0.0) * s.fps).floor() as u32) % s.frame_count,
+    };
     let col = frame % s.cols;
     let row = (frame / s.cols).min(s.rows - 1);
     let du = (uv[2] - uv[0]) / s.cols as f32;

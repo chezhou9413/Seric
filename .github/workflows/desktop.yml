@@ -13,6 +13,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   web:
     runs-on: ubuntu-22.04
     steps:
@@ -159,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: sdk
+    needs: [ci, sdk]
     runs-on: ubuntu-22.04
     permissions: { contents: write }
     concurrency: seric-publish

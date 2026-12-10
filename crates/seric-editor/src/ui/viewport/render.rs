@@ -92,11 +92,44 @@ pub(super) fn draw_core_batches(painter: &egui::Painter, rect: Rect, app: &Seric
         return;
     }
     let has_secondary = app.scene.secondary.iter().any(|s| s.visible);
+    let (revision, vertices, commands) = if app.view.overdraw_heatmap {
+        // 过绘热力图模式：所有批次改用叠加混合与低透明度暖色，重叠层数越多越亮红
+        let heat_verts: Vec<seric_core::RenderVertex> = app
+            .document
+            .instance
+            .vertices
+            .iter()
+            .map(|&v| seric_core::RenderVertex {
+                r: 0.48,
+                g: 0.14,
+                b: 0.04,
+                a: 0.28,
+                ..v
+            })
+            .collect();
+        let heat_cmds: Vec<seric_core::RenderCommand> = app
+            .document
+            .instance
+            .commands
+            .iter()
+            .map(|&c| seric_core::RenderCommand {
+                blend_mode: seric_core::BlendMode::Additive as u32,
+                ..c
+            })
+            .collect();
+        (None, Arc::new(heat_verts), Arc::new(heat_cmds))
+    } else {
+        (
+            if has_secondary { None } else { Some(app.document.instance.render_revision) },
+            Arc::clone(&app.document.instance.vertices),
+            app.document.instance.commands.clone(),
+        )
+    };
     let frame = GlFrameData {
-        revision: if has_secondary { None } else { Some(app.document.instance.render_revision) },
-        vertices: Arc::clone(&app.document.instance.vertices),
+        revision,
+        vertices,
         indices: app.document.instance.indices.clone(),
-        commands: app.document.instance.commands.clone(),
+        commands,
         dark_colors: app.document.instance.command_dark_colors.clone(),
         tex_gen: app.document.textures.generation(),
         pma_textures: app.document.textures.snapshot_pma(),
@@ -853,7 +886,7 @@ pub(super) fn hit_test_active_gizmo(app: &SericApp, rect: Rect, pos: Pos2) -> Op
     let (origin, _) = active_gizmo_origin(app, rect)?;
     match app.view.tool {
         TransformTool::Select => None,
-        TransformTool::Move | TransformTool::Scale => {
+        TransformTool::Move | TransformTool::Scale | TransformTool::Shear => {
             if pos.distance(origin) <= 9.5 {
                 return Some(AxisConstraint::None);
             }
@@ -873,6 +906,9 @@ pub(super) fn hit_test_active_gizmo(app: &SericApp, rect: Rect, pos: Pos2) -> Op
         TransformTool::Rotate => {
             let d = pos.distance(origin);
             ((d - 46.0).abs() <= 7.0 || d <= 8.5).then_some(AxisConstraint::None)
+        }
+        TransformTool::Pose => {
+            (pos.distance(origin) <= 22.0).then_some(AxisConstraint::None)
         }
     }
 }
@@ -938,6 +974,42 @@ pub(super) fn draw_active_gizmo(
                 Stroke::new(if hi_free { 2.0_f32 } else { 1.4_f32 }, center_col),
                 egui::StrokeKind::Inside,
             );
+        }
+        TransformTool::Shear => {
+            let x_end = origin + Vec2::new(46.0, 0.0);
+            let y_end = origin + Vec2::new(0.0, -46.0);
+            painter.line_segment([origin, x_end], Stroke::new(if hi_x { 2.8_f32 } else { 2.0_f32 }, x_col));
+            painter.line_segment([origin, y_end], Stroke::new(if hi_y { 2.8_f32 } else { 2.0_f32 }, y_col));
+            let dx = if hi_x { 6.5 } else { 5.2 };
+            let dy = if hi_y { 6.5 } else { 5.2 };
+            painter.add(Shape::convex_polygon(
+                vec![
+                    x_end + Vec2::new(-dx, -dx * 0.6),
+                    x_end + Vec2::new(dx * 1.3, -dx * 0.6),
+                    x_end + Vec2::new(dx * 0.7, dx * 0.6),
+                    x_end + Vec2::new(-dx * 1.3, dx * 0.6),
+                ],
+                x_col,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![
+                    y_end + Vec2::new(-dy * 0.6, -dy * 1.3),
+                    y_end + Vec2::new(dy * 0.6, -dy * 0.7),
+                    y_end + Vec2::new(dy * 0.6, dy * 1.3),
+                    y_end + Vec2::new(-dy * 0.6, dy * 0.7),
+                ],
+                y_col,
+                Stroke::NONE,
+            ));
+            painter.circle_stroke(origin, 6.5, Stroke::new(1.5_f32, theme::KEY_YELLOW));
+        }
+        TransformTool::Pose => {
+            let col = theme::palette().accent_warm;
+            painter.circle_stroke(origin, 14.0, Stroke::new(if hi_free { 2.4_f32 } else { 1.8_f32 }, col));
+            painter.circle_stroke(origin, 22.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 110)));
+            painter.line_segment([origin - Vec2::new(8.0, 0.0), origin + Vec2::new(8.0, 0.0)], Stroke::new(1.4_f32, col));
+            painter.line_segment([origin - Vec2::new(0.0, 8.0), origin + Vec2::new(0.0, 8.0)], Stroke::new(1.4_f32, col));
         }
     }
 }
@@ -1133,13 +1205,162 @@ pub(super) fn draw_special_overlays(
                         hover_pos,
                     );
                 }
+                let pt_ic = Rect::from_min_size(Pos2::new(sp.x + 8.0, sp.y - 21.0), Vec2::splat(11.0));
+                crate::ui::svg_icons::paint_svg(painter, pt_ic, crate::ui::svg_icons::SvgIcon::Crosshair, col);
                 painter.text(
-                    Pos2::new(sp.x + 10.0, sp.y - 10.0),
+                    Pos2::new(sp.x + 22.0, sp.y - 10.0),
                     egui::Align2::LEFT_BOTTOM,
-                    format!("✦ {}", pt.name),
+                    &pt.name,
                     egui::FontId::proportional(10.5),
                     col,
                 );
+            }
+            seric_core::Attachment::Particle(ptl) => {
+                let Some(world_pts) = app.special_attachment_world_points(slot_idx) else {
+                    continue;
+                };
+                if world_pts.len() < 2 {
+                    continue;
+                }
+                let Some(&bone_world) = app.document.instance.world_transforms.get(slot.bone_index) else {
+                    continue;
+                };
+                let ew = ptl.emitter_world(bone_world);
+                let sp = world_to_screen(rect, app.view.pan, app.view.zoom, world_pts[0].x, world_pts[0].y);
+                let tip = world_to_screen(rect, app.view.pan, app.view.zoom, world_pts[1].x, world_pts[1].y);
+                let col = Color32::from_rgb(255, 162, 72);
+                let soft_col = Color32::from_rgba_unmultiplied(255, 162, 72, if is_selected { 190 } else { 110 });
+                let st = Stroke::new(if is_selected { 1.6_f32 } else { 1.1_f32 }, soft_col);
+
+                // 绘制发射器区域轮廓（点/圆/圆环/线段/矩形）
+                match ptl.shape {
+                    seric_core::ParticleEmitterShape::Point => {
+                        painter.circle_stroke(sp, if is_selected { 7.5 } else { 5.5 }, st);
+                    }
+                    seric_core::ParticleEmitterShape::Circle { radius }
+                    | seric_core::ParticleEmitterShape::Ring { radius } => {
+                        let scale = ew.a.hypot(ew.c).max(0.05);
+                        let sr = (radius * scale * app.view.zoom).max(5.0);
+                        painter.circle_stroke(sp, sr, st);
+                    }
+                    seric_core::ParticleEmitterShape::Line { half_length } => {
+                        let a = ew.transform_point(seric_core::Vec2::new(-half_length, 0.0));
+                        let b = ew.transform_point(seric_core::Vec2::new(half_length, 0.0));
+                        let pa = world_to_screen(rect, app.view.pan, app.view.zoom, a.x, a.y);
+                        let pb = world_to_screen(rect, app.view.pan, app.view.zoom, b.x, b.y);
+                        painter.line_segment([pa, pb], st);
+                    }
+                    seric_core::ParticleEmitterShape::Box { half_width, half_height } => {
+                        let corners = [
+                            ew.transform_point(seric_core::Vec2::new(-half_width, -half_height)),
+                            ew.transform_point(seric_core::Vec2::new(half_width, -half_height)),
+                            ew.transform_point(seric_core::Vec2::new(half_width, half_height)),
+                            ew.transform_point(seric_core::Vec2::new(-half_width, half_height)),
+                        ]
+                        .map(|p| world_to_screen(rect, app.view.pan, app.view.zoom, p.x, p.y));
+                        for i in 0..4 {
+                            painter.line_segment([corners[i], corners[(i + 1) % 4]], st);
+                        }
+                    }
+                }
+
+                // 选中时绘制发射扇形张角边界与弧线，以及全部可拖控制柄
+                let screen_pts: Vec<Pos2> = world_pts
+                    .iter()
+                    .map(|p| world_to_screen(rect, app.view.pan, app.view.zoom, p.x, p.y))
+                    .collect();
+                if is_selected {
+                    let (a0, a1) = seric_core::emitter_cone_angles(ptl);
+                    let cone_len = 42.0;
+                    let cone_col = Color32::from_rgba_unmultiplied(255, 204, 112, 165);
+                    for ang in [a0, a1] {
+                        let wp = ew.transform_point(seric_core::Vec2::new(ang.cos() * cone_len, ang.sin() * cone_len));
+                        let ep = world_to_screen(rect, app.view.pan, app.view.zoom, wp.x, wp.y);
+                        painter.line_segment([sp, ep], Stroke::new(1.1_f32, cone_col));
+                    }
+                    let arc_steps = 14usize;
+                    let mut prev_arc: Option<Pos2> = None;
+                    for s in 0..=arc_steps {
+                        let ang = a0 + (a1 - a0) * (s as f32 / arc_steps as f32);
+                        let wp = ew.transform_point(seric_core::Vec2::new(ang.cos() * cone_len, ang.sin() * cone_len));
+                        let ep = world_to_screen(rect, app.view.pan, app.view.zoom, wp.x, wp.y);
+                        if let Some(pa) = prev_arc {
+                            painter.line_segment(
+                                [pa, ep],
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 204, 112, 125)),
+                            );
+                        }
+                        prev_arc = Some(ep);
+                    }
+                }
+                painter.line_segment([sp, tip], Stroke::new(1.6_f32, col));
+                painter.circle_filled(tip, if is_selected { 4.0 } else { 2.5 }, col);
+                if handles_active {
+                    super::special_points_ui::draw_special_interactive_handles(
+                        painter,
+                        app,
+                        slot_idx,
+                        &screen_pts,
+                        col,
+                        hover_pos,
+                    );
+                }
+                if is_selected {
+                    let ptl_ic = Rect::from_min_size(Pos2::new(sp.x + 8.0, sp.y - 21.0), Vec2::splat(11.0));
+                    crate::ui::svg_icons::paint_svg(painter, ptl_ic, crate::ui::svg_icons::SvgIcon::Particle, col);
+                    painter.text(
+                        Pos2::new(sp.x + 22.0, sp.y - 10.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        &ptl.name,
+                        egui::FontId::proportional(10.5),
+                        col,
+                    );
+                }
+            }
+            seric_core::Attachment::Trail(tr) => {
+                let Some(world_pts) = app.special_attachment_world_points(slot_idx) else {
+                    continue;
+                };
+                if world_pts.is_empty() {
+                    continue;
+                }
+                let screen_pts: Vec<Pos2> = world_pts
+                    .iter()
+                    .map(|p| world_to_screen(rect, app.view.pan, app.view.zoom, p.x, p.y))
+                    .collect();
+                let col = Color32::from_rgb(86, 206, 255);
+                let soft_col = Color32::from_rgba_unmultiplied(86, 206, 255, if is_selected { 210 } else { 120 });
+                let p0 = screen_pts[0];
+                if screen_pts.len() >= 2 {
+                    let p1 = screen_pts[1];
+                    painter.line_segment([p0, p1], Stroke::new(if is_selected { 2.2_f32 } else { 1.3_f32 }, soft_col));
+                    painter.circle_stroke(p0, if is_selected { 5.0 } else { 3.2 }, Stroke::new(1.5_f32, col));
+                    painter.circle_filled(p1, if is_selected { 4.8 } else { 3.0 }, col);
+                } else {
+                    painter.circle_stroke(p0, if is_selected { 6.0 } else { 4.0 }, Stroke::new(1.5_f32, col));
+                    painter.circle_filled(p0, 2.5, col);
+                }
+                if handles_active {
+                    super::special_points_ui::draw_special_interactive_handles(
+                        painter,
+                        app,
+                        slot_idx,
+                        &screen_pts,
+                        col,
+                        hover_pos,
+                    );
+                }
+                if is_selected {
+                    let ic_r = Rect::from_min_size(Pos2::new(p0.x + 8.0, p0.y - 21.0), Vec2::splat(11.0));
+                    crate::ui::svg_icons::paint_svg(painter, ic_r, crate::ui::svg_icons::SvgIcon::Trail, col);
+                    painter.text(
+                        Pos2::new(p0.x + 22.0, p0.y - 10.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        &tr.name,
+                        egui::FontId::proportional(10.5),
+                        col,
+                    );
+                }
             }
             _ => {}
         }

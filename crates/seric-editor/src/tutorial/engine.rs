@@ -2,7 +2,6 @@
 
 use super::confetti::ConfettiSystem;
 use super::goals::{StepSnapshot, evaluate_goal};
-use crate::app::templates;
 use crate::app::{AppScreen, SericApp, WorkMode};
 use crate::app::sandbox::SandboxBackup;
 use crate::plugins::LoadedPlugin;
@@ -11,23 +10,11 @@ use seric_plugin_api::{
     SandboxPreset, TutorialChapter, TutorialDemo, TutorialDifficulty, TutorialGoal,
     TutorialPackFile, TutorialStep,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-// 编译期嵌入 11 套官方交互 JSON 教程（离线单文件运行也能完整体验）
-const BUILTIN_PACKS: &[&str] = &[
-    include_str!("../../../../tutorials/01_getting_started.json"),
-    include_str!("../../../../tutorials/02_rigging_and_precision.json"),
-    include_str!("../../../../tutorials/03_keyframe_and_curves.json"),
-    include_str!("../../../../tutorials/04_mesh_and_weights.json"),
-    include_str!("../../../../tutorials/05_ik_and_physics.json"),
-    include_str!("../../../../tutorials/06_pipeline_and_customize.json"),
-    include_str!("../../../../tutorials/07_pro_rigging_and_skins.json"),
-    include_str!("../../../../tutorials/08_scene_audio_and_delivery.json"),
-    include_str!("../../../../tutorials/09_path_constraints.json"),
-    include_str!("../../../../tutorials/10_vertex_ffd_animation.json"),
-    include_str!("../../../../tutorials/11_audio_and_lipsync.json"),
-];
+//编译时嵌入官方教程，供离线运行。
+const BUILTIN_PACKS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/official_tutorials.rs"));
 
 // 教程章节来源标识
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,9 +64,10 @@ pub struct TutorialSystem {
     pub focus_mode: bool,
     pub show_demo_anim: bool,
     pub card_collapsed: bool,
+    pub card_user_dragged: bool,
     pub any_menu_open: bool,
-    pub frame_targets: HashMap<String, egui::Rect>,
-    pub menu_item_targets: HashMap<String, egui::Rect>,
+    pub frame_targets: HashMap<&'static str, egui::Rect>,
+    pub menu_item_targets: HashSet<&'static str>,
     pub spotlight_rect: Option<egui::Rect>,
     pub spotlight_alpha: f32,
     pub step_card_rect: Option<egui::Rect>,
@@ -105,9 +93,10 @@ impl Default for TutorialSystem {
             focus_mode: true,
             show_demo_anim: false,
             card_collapsed: false,
+            card_user_dragged: false,
             any_menu_open: false,
             frame_targets: HashMap::new(),
-            menu_item_targets: HashMap::new(),
+            menu_item_targets: HashSet::new(),
             spotlight_rect: None,
             spotlight_alpha: 0.0,
             step_card_rect: None,
@@ -127,24 +116,27 @@ impl TutorialSystem {
         self.load_errors.clear();
         let mut by_id: BTreeMap<String, CatalogChapter> = BTreeMap::new();
 
-        // 1. 内嵌官方基准教程
-        for raw in BUILTIN_PACKS {
-            if let Ok(pack) = serde_json::from_str::<TutorialPackFile>(raw) {
-                for ch in pack.chapters {
-                    by_id.insert(
-                        ch.id.clone(),
-                        CatalogChapter {
-                            chapter: ch,
-                            pack_name: pack.name.clone(),
-                            author: pack.author.clone(),
-                            source: TutorialSource::Builtin,
-                        },
-                    );
+        //先载入随编辑器嵌入的官方章节。
+        for &(name, raw) in BUILTIN_PACKS {
+            let pack = match serde_json::from_str::<TutorialPackFile>(raw) {
+                Ok(pack) => pack,
+                Err(error) => {
+                    self.load_errors.push(format!("内置教程包 {name} 解析失败：{error}"));
+                    continue;
                 }
+            };
+            for chapter in pack.chapters {
+                if chapter.id.trim().is_empty() || chapter.steps.is_empty() {
+                    self.load_errors.push(format!("内置教程包 {name} 的章节缺少 ID 或步骤"));
+                    continue;
+                }
+                by_id.insert(chapter.id.clone(), CatalogChapter {
+                    chapter, pack_name: pack.name.clone(), author: pack.author.clone(), source: TutorialSource::Builtin,
+                });
             }
         }
 
-        // 2. 扫描外部 tutorials/*.json（外部文件可新增或覆盖官方同 ID 章节）
+        //外部教程可新增章节，也可覆盖同一标识的官方章节。
         for path in crate::platform::resource_files("tutorials", &mut self.load_errors) {
             if !path.is_file()
                 || !path
@@ -157,10 +149,16 @@ impl TutorialSystem {
             match std::fs::read_to_string(&path)
                 .map_err(|e| format!("读取教程 {} 失败: {e}", path.display()))
                 .and_then(|txt| {
-                    serde_json::from_str::<TutorialPackFile>(&txt)
+                    //发行包里的原样副本供阅读；作者编辑过的文件仍可覆盖内嵌章节。
+                    if BUILTIN_PACKS.iter().any(|(name, raw)| path.file_name().is_some_and(|f| f == *name)
+                        && raw.lines().eq(txt.lines())) {
+                        return Ok(None);
+                    }
+                    serde_json::from_str::<TutorialPackFile>(&txt).map(Some)
                         .map_err(|e| format!("解析教程 {} 失败: {e}", path.display()))
                 }) {
-                Ok(pack) => {
+                Ok(None) => continue,
+                Ok(Some(pack)) => {
                     for ch in pack.chapters {
                         if ch.id.trim().is_empty() || ch.steps.is_empty() { self.load_errors.push(format!("{} 的章节缺少 ID 或步骤", path.display())); continue; }
                         by_id.insert(
@@ -178,7 +176,7 @@ impl TutorialSystem {
             }
         }
 
-        // 3. 合并所有多语言插件注册的教程章节
+        //插件课程使用独立的章节标识。
         for plg in plugins {
             for ch in &plg.manifest.tutorials {
                 if ch.id.trim().is_empty() || ch.steps.is_empty() || by_id.contains_key(&ch.id) {
@@ -211,35 +209,50 @@ impl TutorialSystem {
     // 每帧开始清空界面聚焦锚点表
     pub fn begin_frame(&mut self) {
         self.any_menu_open = false;
-        if !self.frame_targets.is_empty() {
-            self.frame_targets.clear();
-        }
-        if !self.menu_item_targets.is_empty() {
-            self.menu_item_targets.clear();
-        }
+        self.frame_targets.clear();
+        self.menu_item_targets.clear();
     }
 
     // 记录界面控件或区域的屏幕矩形，仅在教程进行中生效
-    pub fn record_target(&mut self, id: &str, rect: egui::Rect) {
-        if self.active.is_some() && rect.is_positive() {
-            self.frame_targets.insert(id.to_string(), rect);
+    pub fn record_target(&mut self, id: &'static str, rect: egui::Rect) {
+        if self.active.is_some() && rect.is_positive() && !self.menu_item_targets.contains(id) {
+            self.frame_targets.insert(id, rect);
         }
     }
 
     // 记录展开菜单内部子项的屏幕矩形（菜单打开时优先精确高亮该子项而不盖暗幕）
-    pub fn record_menu_item_target(&mut self, id: &str, rect: egui::Rect) {
+    pub fn record_menu_item_target(&mut self, id: &'static str, rect: egui::Rect) {
         if self.active.is_some() && rect.is_positive() {
-            self.any_menu_open = true;
-            self.menu_item_targets.insert(id.to_string(), rect);
-            self.frame_targets.insert(id.to_string(), rect);
+            self.menu_item_targets.insert(id);
+            self.frame_targets.insert(id, rect);
         }
+    }
+
+    //带插件标识的教程动作只定位到该插件自己的控件。
+    pub(crate) fn record_plugin_target(&mut self, plugin: &str, target: &'static str, rect: egui::Rect) {
+        if let Some(TutorialGoal::ActionEvent { event }) = self.current_step().map(|step| &step.goal)
+            && let Some((owner, _)) = event.strip_prefix("plugin_action:").and_then(|rest| rest.split_once(':'))
+            && owner != plugin
+        {
+            return;
+        }
+        self.record_target(target, rect);
     }
 
     // 记录一次自定义交互事件（如复位相机、撤销等）
     pub fn push_event(&mut self, name: impl Into<String>) {
         if self.active.is_some() {
-            self.pending_events.push(name.into());
+            let name = name.into();
+            if !self.pending_events.contains(&name) {
+                self.pending_events.push(name);
+            }
         }
+    }
+
+    //放弃键盘变换时同时丢弃尚未提交的骨骼与变形帧事件。
+    pub(crate) fn discard_preview_keys(&mut self) {
+        self.pending_events.retain(|event| !matches!(event.as_str(), "bone_pose_keyed" | "deform_key_created")
+            && !event.starts_with("position_keyed:"));
     }
 
     // 导出自定义外部教程 JSON 模板到 tutorials/ 目录供作者快速编写
@@ -273,7 +286,7 @@ impl TutorialSystem {
                     TutorialStep {
                         id: "step_rotate".to_string(),
                         title: "旋转一根骨骼".to_string(),
-                        instruction: "按 R 切到旋转工具，在画布里拖动任意骨骼转个角度。".to_string(),
+                        instruction: "按 {ToolRotate} 切到旋转工具，在画布里拖动任意骨骼转个角度。".to_string(),
                         hint: Some("也可以直接点底部旋转栏里的 +15° 按钮。".to_string()),
                         shortcut: Some("R".to_string()),
                         highlight_target: Some("viewport_canvas".to_string()),
@@ -286,7 +299,7 @@ impl TutorialSystem {
                     TutorialStep {
                         id: "step_play".to_string(),
                         title: "按空格播放动画".to_string(),
-                        instruction: "按 Space 键或点时间轴的播放按钮，预览当前动作。".to_string(),
+                        instruction: "按 {PlayPause} 或点时间轴的播放按钮，预览当前动作。".to_string(),
                         hint: None,
                         shortcut: Some("Space".to_string()),
                         highlight_target: Some("timeline_play".to_string()),
@@ -304,17 +317,16 @@ impl TutorialSystem {
         Ok(path)
     }
 
+    //返回仍在练习的当前步骤。
+    pub fn current_step(&self) -> Option<&TutorialStep> {
+        let active = self.active.as_ref()?;
+        if active.completed { return None; }
+        active.chapter.steps.get(active.step_index)
+    }
+
     // 返回当前正在进行步骤的界面高亮目标 ID
     pub fn active_highlight_target(&self) -> Option<&str> {
-        let act = self.active.as_ref()?;
-        if act.completed {
-            return None;
-        }
-        act.chapter
-            .steps
-            .get(act.step_index)?
-            .highlight_target
-            .as_deref()
+        self.current_step()?.highlight_target.as_deref()
     }
 }
 
@@ -359,18 +371,21 @@ pub fn start_chapter(app: &mut SericApp, ctx: &egui::Context, chapter_id: &str) 
 pub(super) fn start_chapter_now(app: &mut SericApp, ctx: &egui::Context, chapter_id: &str) {
     app.tutorial.pending_fullscreen_chapter = None;
     app.tutorial.pending_fullscreen_wait_sec = 0.0;
-    app.document.playing = false;
-    app.stop_audio_playback();
-    let Some(entry) = app
+    let Some(chapter) = app
         .tutorial
         .catalog
         .iter()
         .find(|c| c.chapter.id == chapter_id)
-        .cloned()
+        .map(|entry| entry.chapter.clone())
     else {
         return;
     };
 
+    begin_chapter(app, ctx, chapter);
+}
+
+//从章节定义创建独立练习与第一步基线。
+fn begin_chapter(app: &mut SericApp, ctx: &egui::Context, chapter: TutorialChapter) {
     if !app.config.onboarding_seen {
         app.config.onboarding_seen = true;
         app.save_config();
@@ -378,20 +393,22 @@ pub(super) fn start_chapter_now(app: &mut SericApp, ctx: &egui::Context, chapter
     app.tutorial.show_onboarding_modal = false;
     app.tutorial.show_hub = false;
 
-    let first = app.tutorial.sandbox_backup.is_none();
-    if first {
-        app.tutorial.sandbox_backup = Some(SandboxBackup::capture(app, entry.chapter.sandbox));
+    if let Some(original) = app.tutorial.sandbox_backup.take() {
+        original.restore_session(app);
     }
-    load_chapter_sandbox(app, ctx, &entry.chapter, !first);
-
-    let baseline = StepSnapshot::capture(app);
+    app.tutorial.sandbox_backup = Some(SandboxBackup::capture(app, chapter.sandbox));
+    app.document.playing = false;
+    load_chapter_sandbox(app, ctx, &chapter);
+    let baseline = StepSnapshot::capture(app, &chapter.steps[0].goal);
     app.tutorial.pending_events.clear();
     app.tutorial.cheer_banner = None;
+    app.tutorial.confetti = ConfettiSystem::default();
     app.tutorial.spotlight_rect = None;
     app.tutorial.spotlight_alpha = 0.0;
     app.tutorial.card_collapsed = false;
+    app.tutorial.card_user_dragged = false;
     app.tutorial.active = Some(ActiveTutorial {
-        chapter: entry.chapter,
+        chapter,
         step_index: 0,
         baseline,
         completed: false,
@@ -402,41 +419,17 @@ pub(super) fn start_chapter_now(app: &mut SericApp, ctx: &egui::Context, chapter
 
 // 重置当前章节的沙箱环境回到初始状态
 pub fn reset_current_sandbox(app: &mut SericApp, ctx: &egui::Context) {
-    let Some(ch) = app.tutorial.active.as_ref().map(|a| a.chapter.clone()) else {
-        return;
-    };
-    load_chapter_sandbox(app, ctx, &ch, true);
-    let baseline = StepSnapshot::capture(app);
-    if let Some(act) = app.tutorial.active.as_mut() {
-        act.baseline = baseline;
-        act.step_guard_sec = 0.25;
+    if let Some(active) = app.tutorial.active.take() {
+        begin_chapter(app, ctx, active.chapter);
     }
-    app.tutorial.pending_events.clear();
-    app.status_message = "教程沙箱已重置，放心继续演练！".to_string();
 }
 
-fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialChapter, install: bool) {
+//布置当前练习使用的面板、选区与视角。
+fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialChapter) {
     app.panels.screen = AppScreen::Editor;
+    ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("丝线 · Seric — {}", ch.title)));
     if ch.sandbox == SandboxPreset::None {
         return;
-    }
-    app.panels.show_export_window = false;
-    app.panels.show_projects_window = false;
-    app.panels.show_texture_tool_window = false;
-    app.panels.show_diagnostics_window = false;
-    app.panels.show_preferences_window = false;
-    app.panels.show_lipsync_window = false;
-    app.view.auto_mesh = None;
-    app.view.path_draw = None;
-    app.view.anim_deform_mode = false;
-    app.selection.outliner_tab = crate::app::OutlinerTab::Hierarchy;
-    app.document.curve_editor.open_window = false;
-    for plugin in &mut app.plugin_host.plugins {
-        for panel in &mut plugin.ui_panels {
-            if panel.mount == seric_plugin_api::PluginUiMount::FloatingWindow {
-                panel.open = false;
-            }
-        }
     }
 
     // 沙箱内确保网格、骨骼和核心工作面板全部可见，避免因旧布局隐藏导致黑屏或找不到入口
@@ -448,6 +441,7 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
         p.show_toolbar = true;
         p.show_bones = true;
         p.show_grid = true;
+        p.show_onion_skin = false;
         p.apply_dock_preset(crate::config::dock::DockPreset::ClassicRight);
     }
     if app.config.viewport_bg_gray < 60 {
@@ -476,35 +470,26 @@ fn load_chapter_sandbox(app: &mut SericApp, ctx: &egui::Context, ch: &TutorialCh
         };
     }
 
-    if ch.sandbox != SandboxPreset::None {
-        if install {
-            let skel = templates::build_template_skeleton(ch.sandbox, app.config.language);
-            if !app.replace_skeleton(ctx, skel, ch.title.clone()) { return; }
-        } else {
-            let issues = app.document.textures.sync_from_skeleton(&app.document.skeleton.textures);
-            app.status_message = issues.into_iter().next().unwrap_or_else(|| ch.title.clone());
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("丝线 · Seric — {}", ch.title)));
-        }
-        app.document.playing = false;
-        app.stop_audio_playback();
-        if app.document.skeleton.bones.len() > 1 {
-            app.select_single_bone(1);
-        }
-        // 优先选中首个可编辑的图像/网格插槽，确保「编辑」模式按钮立即可点
-        if !app.document.skeleton.slots.is_empty() {
-            let editable = (0..app.document.skeleton.slots.len())
-                .find(|&si| {
-                    matches!(
-                        app.document.attachment(si),
-                        Some(seric_core::Attachment::Region(_) | seric_core::Attachment::Mesh(_))
-                    )
-                })
-                .unwrap_or(0);
-            app.selection.selected_slot = Some(editable);
-            app.selection.selected_slots = vec![editable];
-        }
-        app.fit_camera_to_skeleton();
+    if ch.sandbox == SandboxPreset::RetargetLab {
+        app.add_secondary_skeleton(crate::app::templates::build_demo_full(), egui::vec2(-235.0, 0.0));
     }
+    if app.document.skeleton.bones.len() > 1 {
+        app.select_single_bone(1);
+    }
+    //网格课程以网格为编辑对象，骨骼课程保留骨骼选区。
+    if matches!(ch.sandbox, SandboxPreset::MeshPractice | SandboxPreset::SkinningPractice)
+        && let Some(slot) = (0..app.document.skeleton.slots.len()).find(|&i|
+            matches!(app.document.attachment(i), Some(seric_core::Attachment::Mesh(_))))
+    {
+        app.selection.selected_slot = Some(slot);
+        app.selection.selected_slots = vec![slot];
+    }
+    app.panels.export_state.sync_from_app(
+        &app.document.skeleton.name, app.config.default_fps, app.config.export_resolution,
+        app.config.atlas_padding, app.document.instance.current_animation,
+    );
+    app.fit_camera_to_skeleton();
+    app.status_message = ch.title.clone();
 }
 
 // 退出教程（restore_original = true 时无损恢复进入教程前的用户工程与面板状态）
@@ -512,12 +497,14 @@ pub fn exit_tutorial(app: &mut SericApp, ctx: &egui::Context, restore_original: 
     app.tutorial.active = None;
     app.tutorial.pending_events.clear();
     app.tutorial.cheer_banner = None;
+    app.tutorial.confetti = ConfettiSystem::default();
     app.tutorial.spotlight_rect = None;
     app.tutorial.spotlight_alpha = 0.0;
     app.tutorial.frame_targets.clear();
     app.tutorial.menu_item_targets.clear();
     app.tutorial.any_menu_open = false;
     app.tutorial.card_collapsed = false;
+    app.tutorial.card_user_dragged = false;
     app.tutorial.pending_fullscreen_chapter = None;
     app.tutorial.pending_fullscreen_wait_sec = 0.0;
     app.document.playing = false;
@@ -559,10 +546,9 @@ pub fn advance_tutorial_step(app: &mut SericApp, ctx: &egui::Context, manual_ski
         }
     };
 
-    // 刷新下一步的比较基线
-    let new_base = StepSnapshot::capture(app);
-    if let Some(act) = app.tutorial.active.as_mut() {
-        act.baseline = new_base;
+    if let Some(active) = &app.tutorial.active && !finished {
+        let baseline = StepSnapshot::capture(app, &active.chapter.steps[active.step_index].goal);
+        app.tutorial.active.as_mut().unwrap().baseline = baseline;
     }
     app.tutorial.pending_events.clear();
 
@@ -609,31 +595,32 @@ pub fn tick_tutorial(app: &mut SericApp, ctx: &egui::Context, dt: f32) {
         }
     }
 
-    let eval_ctx = {
-        let Some(act) = app.tutorial.active.as_mut() else {
-            app.tutorial.pending_events.clear();
-            return;
-        };
-        if act.completed {
-            app.tutorial.pending_events.clear();
+    let Some(active) = &mut app.tutorial.active else { return };
+    if active.completed { return; }
+    if active.step_guard_sec > 0.0 {
+        active.step_guard_sec = (active.step_guard_sec - dt).max(0.0);
+        ctx.request_repaint();
+        if active.step_guard_sec > 0.0 {
             return;
         }
-        if act.step_guard_sec > 0.0 {
-            act.step_guard_sec = (act.step_guard_sec - dt).max(0.0);
-            ctx.request_repaint();
-            None
-        } else {
-            act.chapter
-                .steps
-                .get(act.step_index)
-                .map(|s| (s.goal.clone(), act.baseline.clone()))
-        }
-    };
-
-    let should_advance = eval_ctx.is_some_and(|(goal, baseline)| {
-        evaluate_goal(app, &goal, &baseline, &app.tutorial.pending_events)
-    });
-
+    }
+    //拖动与键盘变换共用预览写帧入口。等确认后再消费该步骤的事件。
+    let active = app.tutorial.active.as_ref().unwrap();
+    let goal = &active.chapter.steps[active.step_index].goal;
+    if (app.view.modal_transform.is_some() || app.view.viewport_drag_dirty)
+        && matches!(goal, TutorialGoal::BoneTransformed { .. } | TutorialGoal::MeshModified | TutorialGoal::WeightPainted
+            | TutorialGoal::BonePoseKeyed | TutorialGoal::BonePositionKeys { .. } | TutorialGoal::ActionEvent { .. })
+    {
+        return;
+    }
+    //只有提交编辑才可能改变骨骼、网格或权重，空闲重绘无需遍历整个工程。
+    let compares_geometry = matches!(goal, TutorialGoal::BoneTransformed { .. } | TutorialGoal::MeshModified | TutorialGoal::WeightPainted);
+    let revision = app.document.history.revision();
+    let should_advance = (!compares_geometry || revision != active.baseline.history_revision)
+        && evaluate_goal(app, goal, &active.baseline, &app.tutorial.pending_events);
+    if compares_geometry && let Some(active) = app.tutorial.active.as_mut() {
+        active.baseline.history_revision = revision;
+    }
     app.tutorial.pending_events.clear();
     if should_advance {
         advance_tutorial_step(app, ctx, false);
@@ -656,13 +643,14 @@ pub fn next_chapter_id(app: &SericApp, cur_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::templates;
 
     #[test]
     fn builtin_tutorial_packs_parse_cleanly() {
-        assert_eq!(BUILTIN_PACKS.len(), 11);
+        assert_eq!(BUILTIN_PACKS.len(), 16);
         let mut total_chapters = 0;
         let mut total_steps = 0;
-        for (idx, raw) in BUILTIN_PACKS.iter().enumerate() {
+        for (idx, (_, raw)) in BUILTIN_PACKS.iter().enumerate() {
             let pack: TutorialPackFile = serde_json::from_str(raw)
                 .unwrap_or_else(|e| panic!("内置教程包 #{idx} JSON 解析失败: {e}"));
             assert!(!pack.chapters.is_empty(), "教程包 {} 不应为空", pack.pack_id);
@@ -703,6 +691,8 @@ mod tests {
             "btn_lipsync_play",
             "topbar_file",
             "topbar_edit",
+            "topbar_tools",
+            "btn_open_blend_pad",
             "topbar_plugins",
             "topbar_utils",
             "topbar_modes",
@@ -737,6 +727,30 @@ mod tests {
             "btn_add_bone",
             "btn_add_bbox",
             "btn_add_point",
+            "btn_add_particle",
+            "panel_particle_presets",
+            "btn_particle_keys",
+            "btn_hud_particle_key",
+            "btn_add_trail",
+            "panel_trail_presets",
+            "btn_trail_keys",
+            "btn_hud_trail_key",
+            "btn_add_blend_pad",
+            "panel_blend_pad",
+            "btn_blend_pad_capture",
+            "btn_blend_pad_key",
+            "btn_open_state_machine",
+            "btn_sm_autogen",
+            "sm_canvas",
+            "btn_sm_playtest",
+            "btn_open_retarget",
+            "btn_retarget_exec",
+            "retarget_choose_clip",
+            "menu_sparks",
+            "menu_sword_slash",
+            "sm_entry",
+            "sm_fire_trigger",
+            "blend_pad_gaze",
             "btn_create_ik",
             "manual_ik",
             "single_physics",
@@ -755,7 +769,7 @@ mod tests {
         .collect();
 
         let km = KeymapConfig::default();
-        for raw in BUILTIN_PACKS {
+        for &(_, raw) in BUILTIN_PACKS {
             let pack: TutorialPackFile = serde_json::from_str(raw).unwrap();
             for ch in &pack.chapters {
                 let skel = (ch.sandbox != SandboxPreset::None)
@@ -798,6 +812,7 @@ mod tests {
                         };
                         match &step.goal {
                             TutorialGoal::BoneSelected { bone }
+                            | TutorialGoal::EffectCreated { bone, .. }
                             | TutorialGoal::BrushBone { bone }
                             | TutorialGoal::PhysicsOnBone { bone }
                             | TutorialGoal::PhysicsParameter { bone, .. }

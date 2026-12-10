@@ -4,7 +4,7 @@ mod path;
 pub(crate) use path::PathScratch;
 
 use crate::curve::sample_curve;
-use crate::math::{Vec2, shortest_angle_diff};
+use crate::math::{Affine2D, Vec2, shortest_angle_diff};
 use crate::model::{
     Constraint, DriverSource, IkConstraint, InheritMode, PhysicsConstraint,
     PropertyTargetKind, SkeletonData, SliderConstraint,
@@ -51,7 +51,8 @@ pub fn apply_slider_constraints(data: &SkeletonData, instance: &mut SkeletonInst
             continue;
         }
         let mix = instance.controls.constraints.get(&c_idx).copied().unwrap_or(slider.mix);
-        apply_slider(data, instance, slider, mix);
+        let value_override = instance.controls.ext.slider_values.get(&c_idx).copied();
+        apply_slider(data, instance, slider, mix, value_override);
     }
 }
 
@@ -83,14 +84,22 @@ pub fn apply_world_constraints(data: &SkeletonData, instance: &mut SkeletonInsta
     }
 }
 
-fn apply_slider(data: &SkeletonData, instance: &mut SkeletonInstance, slider: &SliderConstraint, mix: f32) {
+fn apply_slider(
+    data: &SkeletonData,
+    instance: &mut SkeletonInstance,
+    slider: &SliderConstraint,
+    mix: f32,
+    value_override: Option<f32>,
+) {
     let mix = mix.clamp(0.0, 1.0);
     if mix <= 1e-4 {
         return;
     }
 
-    // 计算归一化输入参数 0..=1（支持手动滑块或读取驱动骨骼的位移/旋转/缩放）
-    let param = if slider.driver_source != DriverSource::Manual && let Some(drv) = slider.driver_bone
+    // 计算归一化输入参数 0..=1（运行时显式覆盖优先，其次驱动骨骼，否则取默认滑块值）
+    let param = if let Some(v) = value_override {
+        v.clamp(0.0, 1.0)
+    } else if slider.driver_source != DriverSource::Manual && let Some(drv) = slider.driver_bone
         && let Some(pose) = instance.local_poses.get(drv)
     {
         let raw = match slider.driver_source {
@@ -126,6 +135,7 @@ fn apply_slider(data: &SkeletonData, instance: &mut SkeletonInstance, slider: &S
             sample_t,
             mix,
             eff_skins,
+            None,
             &mut instance.local_poses,
             &mut instance.slot_states,
             &mut instance.slot_deforms,
@@ -281,7 +291,7 @@ fn apply_ik(data: &SkeletonData, instance: &mut SkeletonInstance, ik: &IkConstra
     let mix = eff_mix.clamp(0.0, 1.0);
 
     match *ik.bones.as_slice() {
-        // 单骨瞄准 IK（支持压缩与拉伸缩放）
+        // 单骨瞄准 IK（支持压缩与拉伸缩放，以及父骨骼镜像翻转）
         [b0] if b0 < data.bones.len() => {
             let w0 = instance.world_transforms[b0];
             let dx = target.x - w0.tx;
@@ -290,18 +300,24 @@ fn apply_ik(data: &SkeletonData, instance: &mut SkeletonInstance, ik: &IkConstra
             if dist_sq < 1e-5 {
                 return;
             }
-            let target_rot = dy.atan2(dx).to_degrees();
-            let parent_rot = data.bones[b0]
+            let parent_w = data.bones[b0]
                 .parent
-                .map(|p| instance.world_transforms[p].world_rotation_deg())
-                .unwrap_or(0.0);
-            let desired = target_rot - parent_rot;
+                .map(|p| instance.world_transforms[p])
+                .unwrap_or(Affine2D::IDENTITY);
+            let dir_local = parent_w
+                .inverse()
+                .map(|inv| inv.transform_vector(Vec2::new(dx, dy)))
+                .unwrap_or(Vec2::new(dx, dy));
+            let mut desired = dir_local.y.atan2(dir_local.x).to_degrees();
+            if instance.local_poses[b0].scale_x < 0.0 {
+                desired += 180.0;
+            }
             let cur = instance.local_poses[b0].rotation;
             instance.local_poses[b0].rotation = cur + shortest_angle_diff(cur, desired) * mix;
 
             if eff_compress || eff_stretch {
                 let s0 = (w0.a * w0.a + w0.c * w0.c).sqrt().max(1e-4);
-                let bone_len_w = data.bones[b0].length.max(1.0) * s0;
+                let bone_len_w = instance.effective_bone_length(data, b0).max(1.0) * s0;
                 let raw_dist = dist_sq.sqrt();
                 if (eff_compress && raw_dist < bone_len_w) || (eff_stretch && raw_dist > bone_len_w) {
                     let ratio = (raw_dist / bone_len_w).clamp(0.1, 4.0);
@@ -314,14 +330,14 @@ fn apply_ik(data: &SkeletonData, instance: &mut SkeletonInstance, ik: &IkConstra
             }
             update_bone_subtree_world(data, instance, b0);
         }
-        // 双骨解析 IK（按实际世界缩放修正骨长与软度 + 镜像翻转 + 拉伸缩放）
+        // 双骨解析 IK（按实际世界缩放修正骨长与软度，通过父/子逆矩阵精确支持水平/垂直镜像与非均匀缩放）
         [b0, b1] if b0 < data.bones.len() && b1 < data.bones.len() => {
             let w0 = instance.world_transforms[b0];
             let w1 = instance.world_transforms[b1];
             let s0 = (w0.a * w0.a + w0.c * w0.c).sqrt().max(1e-4);
             let s1 = (w1.a * w1.a + w1.c * w1.c).sqrt().max(1e-4);
-            let l1 = data.bones[b0].length.max(1.0) * s0;
-            let l2 = data.bones[b1].length.max(1.0) * s1;
+            let l1 = instance.effective_bone_length(data, b0).max(1.0) * s0;
+            let l2 = instance.effective_bone_length(data, b1).max(1.0) * s1;
             let eff_soft_world = eff_softness * s0;
             let dx = target.x - w0.tx;
             let dy = target.y - w0.ty;
@@ -344,28 +360,48 @@ fn apply_ik(data: &SkeletonData, instance: &mut SkeletonInstance, ik: &IkConstra
             let angle_b = cos_b.acos().to_degrees();
 
             let base_angle = dy.atan2(dx).to_degrees();
-            let parent_det = data.bones[b0]
+            let parent_w = data.bones[b0]
                 .parent
-                .map(|p| {
-                    let pm = instance.world_transforms[p];
-                    pm.a * pm.d - pm.b * pm.c
-                })
-                .unwrap_or(1.0);
-            let flip = if parent_det < 0.0 { -1.0 } else { 1.0 };
-            let sign = (if eff_bend_pos { 1.0 } else { -1.0 }) * flip;
-            let world_rot0 = base_angle - sign * angle_a;
-            let local_rot1 = sign * (180.0 - angle_b);
+                .map(|p| instance.world_transforms[p])
+                .unwrap_or(Affine2D::IDENTITY);
+            let parent_det = parent_w.a * parent_w.d - parent_w.b * parent_w.c;
+            let parent_flip = if parent_det < 0.0 { -1.0 } else { 1.0 };
+            // 镜像翻转时世界空间的膝肘弯曲方向同步镜像，确保左走与右走关节都朝前弯曲
+            let world_bend_sign = (if eff_bend_pos { 1.0 } else { -1.0 }) * parent_flip;
+            let world_rot0 = base_angle - world_bend_sign * angle_a;
+            let world_rot1 = world_rot0 + world_bend_sign * (180.0 - angle_b);
 
-            let parent0_rot = data.bones[b0]
-                .parent
-                .map(|p| instance.world_transforms[p].world_rotation_deg())
-                .unwrap_or(0.0);
-            let desired0 = world_rot0 - parent0_rot;
+            let (sin0, cos0) = world_rot0.to_radians().sin_cos();
+            let dir0_local = parent_w
+                .inverse()
+                .map(|inv| inv.transform_vector(Vec2::new(cos0, sin0)))
+                .unwrap_or(Vec2::new(cos0, sin0));
+            let mut desired0 = dir0_local.y.atan2(dir0_local.x).to_degrees();
+            let p0 = instance.local_poses[b0];
+            if p0.scale_x < 0.0 {
+                desired0 += 180.0;
+            }
+
+            // 基于 b0 求解后的目标世界矩阵反推 b1 的精确局部弯曲角，兼容镜像、斜切与半权重混合
+            let w0_target = parent_w.mul(Affine2D::from_trs_shear(
+                p0.x, p0.y, desired0, p0.scale_x, p0.scale_y, p0.shear_x, p0.shear_y,
+            ));
+            let (sin1, cos1) = world_rot1.to_radians().sin_cos();
+            let mut desired1 = if let Some(inv0) = w0_target.inverse() {
+                let d1 = inv0.transform_vector(Vec2::new(cos1, sin1));
+                d1.y.atan2(d1.x).to_degrees()
+            } else {
+                let b0_flip = if parent_det * p0.scale_x * p0.scale_y < 0.0 { -1.0 } else { 1.0 };
+                b0_flip * world_bend_sign * (180.0 - angle_b)
+            };
+            if instance.local_poses[b1].scale_x < 0.0 {
+                desired1 += 180.0;
+            }
 
             let cur0 = instance.local_poses[b0].rotation;
             let cur1 = instance.local_poses[b1].rotation;
             instance.local_poses[b0].rotation = cur0 + shortest_angle_diff(cur0, desired0) * mix;
-            instance.local_poses[b1].rotation = cur1 + shortest_angle_diff(cur1, local_rot1) * mix;
+            instance.local_poses[b1].rotation = cur1 + shortest_angle_diff(cur1, desired1) * mix;
 
             if (eff_stretch && raw_dist > l1 + l2)
                 || (eff_compress && min_reach > 1.0 && raw_dist < min_reach)
@@ -377,7 +413,10 @@ fn apply_ik(data: &SkeletonData, instance: &mut SkeletonInstance, ik: &IkConstra
                 if ik.uniform {
                     instance.local_poses[b0].scale_y *= factor;
                 }
-                if data.bones[b1].inherit == InheritMode::NoScale {
+                if matches!(
+                    data.bones[b1].inherit,
+                    InheritMode::NoScale | InheritMode::NoScaleOrReflection
+                ) {
                     instance.local_poses[b1].scale_x *= factor;
                     if ik.uniform {
                         instance.local_poses[b1].scale_y *= factor;
@@ -618,21 +657,31 @@ fn apply_physics(
     }
 
     let host_motion = instance.pending_physics_translation;
-    let bone_len = data.bones[b].length.max(16.0);
+    let host_rot = instance.pending_physics_rotation;
+    let bone_len = instance.effective_bone_length(data, b).max(16.0);
     let st = &mut instance.physics_states[state_idx];
     if !st.initialized {
         st.prev_x = w.tx;
         st.prev_y = w.ty;
         st.prev_rot_deg = world_rot;
         st.initialized = true;
-        if host_motion == Vec2::ZERO { return; }
+        if host_motion == Vec2::ZERO && host_rot.is_none() { return; }
     }
 
     if dt > MIN_PHYSICS_DT {
         let clamped_dt = dt.min(0.1);
         let max_step_disp = phy.limit.max(20.0);
-        let raw_dx = (w.tx - st.prev_x) + host_motion.x;
-        let raw_dy = (w.ty - st.prev_y) + host_motion.y;
+        // 旋转惯性注入：由绕指定原点的旋转计算本骨切向线位移与附加角位移
+        let (rot_dx, rot_dy, rot_ddeg) = if let Some((origin, deg)) = host_rot {
+            let (s, c) = deg.to_radians().sin_cos();
+            let rx = w.tx - origin.x;
+            let ry = w.ty - origin.y;
+            ((rx * c - ry * s) - rx, (rx * s + ry * c) - ry, deg)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let raw_dx = (w.tx - st.prev_x) + host_motion.x + rot_dx;
+        let raw_dy = (w.ty - st.prev_y) + host_motion.y + rot_dy;
         let move_dist = raw_dx.hypot(raw_dy);
         let (move_dx, move_dy) = if move_dist > max_step_disp {
             let s = max_step_disp / move_dist;
@@ -640,7 +689,7 @@ fn apply_physics(
         } else {
             (raw_dx, raw_dy)
         };
-        let move_drot = shortest_angle_diff(st.prev_rot_deg, world_rot).clamp(-45.0, 45.0);
+        let move_drot = (shortest_angle_diff(st.prev_rot_deg, world_rot) + rot_ddeg).clamp(-45.0, 45.0);
         st.prev_x = w.tx;
         st.prev_y = w.ty;
         st.prev_rot_deg = world_rot;
@@ -735,16 +784,20 @@ fn apply_physics(
     st.last_applied_dx = world_dx;
     st.last_applied_dy = world_dy;
 
-    // 将世界平动偏移逆变换到父骨骼局部坐标系，避免父骨骼旋转/镜像后位移方向错位
+    // 将世界平动偏移逆变换到父骨骼局部坐标系，并在镜像父骨下翻转旋转增量符号
     let world_delta = Vec2::new(world_dx, world_dy);
-    let local_delta = data.bones[b]
+    let parent_w = data.bones[b]
         .parent
-        .and_then(|parent_idx| instance.world_transforms[parent_idx].inverse())
+        .map(|parent_idx| instance.world_transforms[parent_idx])
+        .unwrap_or(Affine2D::IDENTITY);
+    let local_delta = parent_w
+        .inverse()
         .map_or(world_delta, |inv| inv.transform_vector(world_delta));
+    let parent_flip = if parent_w.a * parent_w.d - parent_w.b * parent_w.c < 0.0 { -1.0 } else { 1.0 };
 
     instance.local_poses[b].x += local_delta.x;
     instance.local_poses[b].y += local_delta.y;
-    instance.local_poses[b].rotation += drot;
+    instance.local_poses[b].rotation += drot * parent_flip;
     if dscale.abs() > 1e-5 {
         instance.local_poses[b].scale_x = (instance.local_poses[b].scale_x * (1.0 + dscale)).clamp(0.15, 4.0);
     }
@@ -752,4 +805,79 @@ fn apply_physics(
         instance.local_poses[b].shear_x += dshear;
     }
     update_bone_subtree_world(data, instance, b);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BoneData, BonePose, SkeletonData, compile_skeleton};
+
+    // 验证角色水平翻转朝左（root.scale_x = -1）时，2-Bone IK 膝盖正确镜像朝左前弯且脚尖严密命中目标
+    #[test]
+    fn two_bone_ik_mirrors_knee_direction_and_hits_target_when_flipped_x() {
+        let mk_bone = |name: &str, parent: Option<usize>, len: f32, x: f32, y: f32, rot: f32| BoneData {
+            name: name.to_string(),
+            parent,
+            length: len,
+            inherit: InheritMode::Normal,
+            setup: BonePose { x, y, rotation: rot, scale_x: 1.0, scale_y: 1.0, shear_x: 0.0, shear_y: 0.0 },
+            control: None,
+        };
+        let mut skel = SkeletonData {
+            name: "ik_mirror_test".to_string(),
+            bones: vec![
+                mk_bone("root", None, 30.0, 0.0, 0.0, 0.0),
+                mk_bone("hip", Some(0), 20.0, 0.0, 88.0, 90.0),
+                mk_bone("thigh", Some(1), 45.0, -3.0, 10.0, -172.0),
+                mk_bone("shin", Some(2), 45.0, 45.0, 0.0, -10.0),
+                mk_bone("ik_foot", Some(0), 20.0, -10.0, 0.0, 0.0),
+            ],
+            slots: Vec::new(),
+            skins: Vec::new(),
+            constraints: vec![Constraint::Ik(IkConstraint {
+                name: "ik_leg".to_string(),
+                bones: vec![2, 3],
+                target_bone: 4,
+                mix: 1.0,
+                bend_positive: false,
+                softness: 0.0,
+                compress: false,
+                stretch: false,
+                uniform: false,
+                enabled: true,
+            })],
+            animations: Vec::new(),
+            textures: Vec::new(),
+            draw_order_groups: Vec::new(),
+            hierarchy_groups: Vec::new(),
+            control_pins: Vec::new(),
+            audio_tracks: Vec::new(),
+            blend_pads: Vec::new(),
+            state_machine: None,
+            auto_mesh_settings: Default::default(),
+            update_order: Vec::new(),
+            topology_revision: 0,
+        };
+        compile_skeleton(&mut skel).unwrap();
+
+        let eval_knee_and_foot = |facing: f32| -> (Vec2, Vec2, Vec2) {
+            let mut inst = SkeletonInstance::new(&skel);
+            inst.local_poses[0].scale_x = facing;
+            inst.update_world_transforms(&skel);
+            let hip = Vec2::new(inst.world_transforms[2].tx, inst.world_transforms[2].ty);
+            let knee = Vec2::new(inst.world_transforms[3].tx, inst.world_transforms[3].ty);
+            let foot = inst.world_transforms[3].transform_point(Vec2::new(45.0, 0.0));
+            let target = Vec2::new(inst.world_transforms[4].tx, inst.world_transforms[4].ty);
+            let err = (foot.x - target.x).hypot(foot.y - target.y);
+            assert!(err < 0.05, "facing={facing} 脚尖未命中 IK 目标: foot={foot:?}, target={target:?}, err={err}");
+            (hip, knee, foot)
+        };
+
+        let (hip_r, knee_r, _) = eval_knee_and_foot(1.0);
+        assert!(knee_r.x > hip_r.x + 5.0, "朝右时膝盖应朝右前弯: hip={hip_r:?}, knee={knee_r:?}");
+
+        let (hip_l, knee_l, _) = eval_knee_and_foot(-1.0);
+        assert!(knee_l.x < hip_l.x - 5.0, "朝左时膝盖应镜像朝左前弯: hip={hip_l:?}, knee={knee_l:?}");
+        assert!((knee_l.x + knee_r.x).abs() < 0.05 && (knee_l.y - knee_r.y).abs() < 0.05);
+    }
 }

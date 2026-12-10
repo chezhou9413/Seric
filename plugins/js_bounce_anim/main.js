@@ -61,12 +61,9 @@ if (req.action_id === "add_bounce") {
   let removed = 0;
   for (const anim of skel.animations) {
     const before = anim.bone_tracks.length;
-    anim.bone_tracks = anim.bone_tracks.filter(
-      (t) =>
-        (t.translate && t.translate.length > 0) ||
-        (t.rotate && t.rotate.length > 0) ||
-        (t.scale && t.scale.length > 0) ||
-        (t.shear && t.shear.length > 0)
+    //合并通道和独立 X/Y 通道都以关键帧数组保存。
+    anim.bone_tracks = anim.bone_tracks.filter((track) =>
+      Object.values(track).some((keys) => Array.isArray(keys) && keys.length > 0)
     );
     removed += before - anim.bone_tracks.length;
   }

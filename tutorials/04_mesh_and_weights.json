@@ -18,9 +18,9 @@
         {
           "id": "s1_enter_mesh",
           "title": "第一步：进入「编辑」模式",
-          "instruction": "按 M 键或点顶栏的「编辑」按钮。画布边缘会亮起青绿色边框，左侧和底部会自动换成编辑专用工具。",
+          "instruction": "按 {ToggleMeshEdit} 键或点顶栏的「编辑」按钮。画布边缘会亮起青绿色边框，左侧和底部会自动换成编辑专用工具。",
           "hint": "在这个模式下点画布只会操作网格顶点，不会误选到骨骼。",
-          "shortcut": "M",
+          "shortcut": "ToggleMeshEdit",
           "highlight_target": "mode_mesh",
           "demo": "click_target",
           "goal": {
@@ -34,7 +34,7 @@
           "title": "第二步：挪顶点，或者试试细分 / 自动网格",
           "instruction": "直接拖动画布上的任意顶点改改轮廓，或按 {SubdivideMesh} 滚动滚轮调整网格密度并确认（也可点左侧「自动网格」按钮细调内外边距并实时预览）。",
           "hint": "在空白处拖框可一次选多个顶点一起挪，按 Delete 可删掉多余顶点；按 {AutoFitMesh} 可按上次参数直接自动构网。",
-          "shortcut": "Ctrl+D",
+          "shortcut": "SubdivideMesh",
           "highlight_target": "viewport_canvas",
           "demo": "mesh_edit",
           "goal": {
@@ -45,22 +45,20 @@
         {
           "id": "s3_hide_wireframe",
           "title": "第三步：藏起网格线看看干净画面",
-          "instruction": "觉得网格线挡眼睛时，按 Shift+M 或点右上角叠加栏里的眼睛按钮，就能把线框和顶点先藏起来，再按一次恢复。",
-          "hint": "想连背景坐标网格一起隐藏的话，可以按 Shift+G。",
-          "shortcut": "Shift+M",
+          "instruction": "按 {ToggleMeshWireframe} 或点画布叠加栏里的线框按钮一次，隐藏线框和顶点。",
+          "hint": "想连背景坐标网格一起隐藏的话，可以按 {ToggleGrid}。",
+          "shortcut": "ToggleMeshWireframe",
           "highlight_target": "btn_wireframe",
           "demo": "wireframe_toggle",
-          "goal": {
-            "type": "toggle_grid_or_wireframe"
-          },
+          "goal": { "type": "action_event", "event": "mesh_wireframe_hidden" },
           "cheer": "眼前一下子清净了，检查画面变形有没有拉糊全靠这一招。"
         },
         {
           "id": "s4_enter_weights",
           "title": "第四步：切到「权重」模式",
-          "instruction": "按 W 键或点顶栏的「权重」按钮切入洋红边框的权重模式，画布上会显示不同骨骼影响范围的热力图。",
+          "instruction": "按 {ToggleWeightPaint} 键或点顶栏的「权重」按钮切入洋红边框的权重模式，画布上会显示不同骨骼影响范围的热力图。",
           "hint": "按 D 点绑硬权重、V 选点、1-7/E 切换笔刷与橡皮擦，按 [ 和 ] 调整笔刷大小。",
-          "shortcut": "W",
+          "shortcut": "ToggleWeightPaint",
           "highlight_target": "mode_weight",
           "demo": "click_target",
           "goal": {
@@ -124,19 +122,18 @@
         {
           "id": "inspect",
           "title": "按下播放检查蒙皮弯折",
-          "instruction": "点底部时间轴左侧的播放按钮（或按 {PlayPause}，会自动切到动画模式）播放 Wave，观看丝带随骨骼弯折的效果。",
+          "instruction": "按 {PlayPause} 播放 Wave，观察丝带的弯折。使用鼠标时，先点顶栏「动画」，再点底部时间轴的播放按钮。",
           "hint": "点播放后会先留在画布里让你观察弯折效果，不会立刻结束本课。",
+          "shortcut": "PlayPause",
           "highlight_target": "timeline_play",
-          "goal": {
-            "type": "toggle_playback"
-          }
+          "demo": "play_anim",
+          "goal": { "type": "action_event", "event": "animation_playing" }
         },
         {
           "id": "inspect_observe",
           "title": "观察弯折边缘与轮廓过渡",
           "instruction": "正在播放 Wave！仔细观察关节弯折处是否平滑、左右边缘有没有硬折角；随时可暂停并点顶栏「权重」回去微调。看完点卡片「知道了，下一步」完成本课。",
           "hint": "在自己的图片上，选中图像后按 {ToggleMeshEdit} 进入编辑模式细分网格，关节前后各留几列顶点，再按同样顺序绘制。",
-          "highlight_target": "viewport_canvas",
           "goal": {
             "type": "click_next"
           }

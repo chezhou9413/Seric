@@ -560,6 +560,29 @@ fn mirror_attachment_in_world(
                 FlipAxis::Vertical => -p.rotation,
             };
         }
+        Attachment::Particle(ptl) => {
+            let pw = ptl.emitter_world(bone_w);
+            let center = mirror_world_point(Vec2::new(pw.tx, pw.ty), cx, cy, axis);
+            let local = bone_inv.transform_point(center);
+            ptl.x = local.x;
+            ptl.y = local.y;
+            match axis {
+                FlipAxis::Horizontal => {
+                    ptl.angle_deg = 180.0 - ptl.angle_deg;
+                    ptl.gravity_x = -ptl.gravity_x;
+                }
+                FlipAxis::Vertical => {
+                    ptl.angle_deg = -ptl.angle_deg;
+                    ptl.gravity_y = -ptl.gravity_y;
+                }
+            }
+        }
+        Attachment::Trail(tr) => {
+            let wa = bone_w.transform_point(tr.tip_a);
+            let wb = bone_w.transform_point(tr.tip_b);
+            tr.tip_a = bone_inv.transform_point(mirror_world_point(wa, cx, cy, axis));
+            tr.tip_b = bone_inv.transform_point(mirror_world_point(wb, cx, cy, axis));
+        }
         Attachment::BoundingBox(b) => {
             for pt in &mut b.polygon {
                 let wp = mirror_world_point(bone_w.transform_point(*pt), cx, cy, axis);
@@ -626,6 +649,19 @@ fn slot_suggested_bone_segment(
         Attachment::Point(p) => {
             let origin = parent_w.transform_point(Vec2::new(p.x, p.y));
             return Some((origin, Vec2::new(origin.x + 40.0, origin.y)));
+        }
+        Attachment::Particle(ptl) => {
+            let origin = parent_w.transform_point(Vec2::new(ptl.x, ptl.y));
+            return Some((origin, Vec2::new(origin.x + 40.0, origin.y)));
+        }
+        Attachment::Trail(tr) => {
+            let pa = parent_w.transform_point(tr.tip_a);
+            let pb = if tr.dual_edge {
+                parent_w.transform_point(tr.tip_b)
+            } else {
+                Vec2::new(pa.x + 40.0, pa.y)
+            };
+            return Some((pa, pb));
         }
         _ => return None,
     }

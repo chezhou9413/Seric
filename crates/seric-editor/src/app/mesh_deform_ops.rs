@@ -16,24 +16,24 @@ impl SericApp {
         self.mesh.pen_cut_points.clear();
         self.mesh.pen_cut_dragging = false;
         self.mesh.vertex_drag_targets.clear();
-        self.mesh.vertex_drag_base_local.clear();
-        self.mesh.vertex_drag_base_deform.clear();
+        self.mesh.vertex_drag_base_local = Default::default();
+        self.mesh.vertex_drag_base_deform = Default::default();
         self.mesh.vertex_drag_start_world = None;
         self.mesh.lattice = None;
         self.mesh.lattice_selected.clear();
         self.mesh.lattice_box_start = None;
         self.mesh.lattice_drag_base_points.clear();
-        self.mesh.lattice_drag_base_local.clear();
-        self.mesh.lattice_drag_base_deform.clear();
+        self.mesh.lattice_drag_base_local = Default::default();
+        self.mesh.lattice_drag_base_deform = Default::default();
         self.mesh.lattice_drag_start_world = None;
         self.mesh.pin_box_start = None;
         self.mesh.pin_drag_start_world = None;
         self.mesh.pin_drag_all_indices.clear();
         self.mesh.pin_drag_base_world.clear();
         self.mesh.pin_drag_base_rest.clear();
-        self.mesh.pin_drag_mesh_world.clear();
-        self.mesh.pin_drag_base_local.clear();
-        self.mesh.pin_drag_base_deform.clear();
+        self.mesh.pin_drag_mesh_world = Default::default();
+        self.mesh.pin_drag_base_local = Default::default();
+        self.mesh.pin_drag_base_deform = Default::default();
         self.mesh.drag_base_uv_affine = None;
         self.mesh.special_dragging = false;
     }
@@ -105,11 +105,11 @@ impl SericApp {
     pub fn capture_mesh_deform_baseline(
         &self,
         slot_idx: usize,
-    ) -> Option<(Vec<(usize, Vec2)>, Vec<Vec2>)> {
+    ) -> Option<(Vec<Vec2>, Vec<Vec2>)> {
         let Attachment::Mesh(mesh) = self.document.attachment(slot_idx)? else {
             return None;
         };
-        let base_local: Vec<(usize, Vec2)> = mesh.vertices.iter().copied().enumerate().collect();
+        let base_local = mesh.vertices.clone();
         let mut base_deform = self
             .document
             .instance
@@ -140,18 +140,25 @@ impl SericApp {
         }
         let radius_world = (self.mesh.soft_select_radius / self.view.zoom.max(0.05)).max(4.0);
         let radius_sq = radius_world * radius_world;
-        let sel_pts: Vec<Vec2> = selected
-            .iter()
-            .filter_map(|&vi| world_pts.get(vi).copied())
-            .collect();
-        let mut out = Vec::new();
+        let mut selected_mask = vec![false; world_pts.len()];
+        let mut sel_pts = Vec::with_capacity(selected.len());
+        for &vi in selected {
+            if vi < world_pts.len() && !selected_mask[vi] {
+                selected_mask[vi] = true;
+                sel_pts.push(world_pts[vi]);
+            }
+        }
+        //按 X 排序后只需测量影响半径内的候选点，选中点可直接返回满权重。
+        sel_pts.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+        let mut out = Vec::with_capacity(sel_pts.len());
         for (vi, &wp) in world_pts.iter().enumerate() {
-            if selected.contains(&vi) {
+            if selected_mask[vi] {
                 out.push((vi, 1.0, wp));
                 continue;
             }
-            let mut min_sq = f32::INFINITY;
-            for &sp in &sel_pts {
+            let left = sel_pts.partition_point(|p| p.x < wp.x - radius_world);
+            let mut min_sq = radius_sq;
+            for sp in sel_pts[left..].iter().take_while(|p| p.x <= wp.x + radius_world) {
                 let dx = wp.x - sp.x;
                 let dy = wp.y - sp.y;
                 min_sq = min_sq.min(dx * dx + dy * dy);
@@ -174,7 +181,7 @@ impl SericApp {
         &mut self,
         slot_idx: usize,
         world_deltas: &[(usize, Vec2)],
-        base_local: &[(usize, Vec2)],
+        base_local: &[Vec2],
         base_deform: &[Vec2],
     ) {
         if world_deltas.is_empty() || slot_idx >= self.document.skeleton.slots.len() {
@@ -199,7 +206,7 @@ impl SericApp {
                 let uv_affine = self.mesh.drag_base_uv_affine;
                 if let Some(Attachment::Mesh(mesh)) = self.document.attachment_mut(slot_idx) {
                     for &(vi, dw) in world_deltas {
-                        if let Some(&(_, p0)) = base_local.get(vi)
+                        if let Some(&p0) = base_local.get(vi)
                             && vi < mesh.vertices.len()
                         {
                             let dl = inv.transform_vector(dw);
@@ -225,17 +232,17 @@ impl SericApp {
                 if self.ensure_active_animation_for_deform().is_none() {
                     return;
                 }
-                let Some(Attachment::Mesh(mesh_snap)) = self.document.attachment(slot_idx).cloned() else {
+                let Some(Attachment::Mesh(mesh)) = self.document.attachment(slot_idx) else {
                     return;
                 };
-                let vlen = mesh_snap.vertices.len();
+                let vlen = mesh.vertices.len();
                 let mut offsets = base_deform.to_vec();
                 if offsets.len() < vlen {
                     offsets.resize(vlen, Vec2::ZERO);
                 }
                 for &(vi, dw) in world_deltas {
                     if vi < vlen {
-                        let d_off = self.world_delta_to_deform_delta(&mesh_snap, slot_bone, vi, dw);
+                        let d_off = self.world_delta_to_deform_delta(mesh, slot_bone, vi, dw);
                         offsets[vi] = Vec2::new(offsets[vi].x + d_off.x, offsets[vi].y + d_off.y);
                     }
                 }
@@ -296,6 +303,7 @@ impl SericApp {
             track.keys.push(KeyframeDeform { time, offsets, curve });
             track.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
         }
+        self.tutorial.push_event("deform_key_created");
         self.refresh_pose();
     }
 
@@ -530,17 +538,20 @@ impl SericApp {
         &mut self,
         slot_idx: usize,
         initial_cage_points: &[Vec2],
-        base_local: &[(usize, Vec2)],
+        base_local: &[Vec2],
         base_deform: &[Vec2],
     ) {
-        let Some(cage) = self.mesh.lattice.clone() else {
+        let Some(cage) = self.mesh.lattice.as_ref() else {
             return;
         };
         if cage.slot_idx != slot_idx || initial_cage_points.len() != cage.points.len() {
             return;
         }
-        let mut init_cage = cage.clone();
-        init_cage.points = initial_cage_points.to_vec();
+        //参考笼只参与插值，顶点绑定表由当前笼遍历一次。
+        let init_cage = seric_core::LatticeCage {
+            slot_idx, cols: cage.cols, rows: cage.rows,
+            points: initial_cage_points.to_vec(), bindings: Vec::new(),
+        };
         let deltas: Vec<(usize, Vec2)> = cage
             .bindings
             .iter()
@@ -648,8 +659,8 @@ mod tests {
             .skeleton
             .slots
             .iter()
-            .position(|s| matches!(s.attachment, Some(Attachment::Region(_) | Attachment::Mesh(_))))
-            .expect("演示工程应含可编辑图像插槽");
+            .position(|s| matches!(s.attachment, Some(Attachment::Region(ref r)) if r.uv == [0.0, 0.0, 1.0, 1.0]))
+            .expect("演示工程应含全幅 UV 可编辑图像插槽");
 
         // 1. 钢笔描边实时预览与自动构网（预览与提交拓扑完全一致且不提前改动附件）
         app.mesh.pen_trace_contour = vec![
@@ -710,8 +721,8 @@ mod tests {
             .skeleton
             .slots
             .iter()
-            .position(|s| matches!(s.attachment, Some(Attachment::Region(_) | Attachment::Mesh(_))))
-            .expect("演示工程应含可编辑图像插槽");
+            .position(|s| matches!(s.attachment, Some(Attachment::Region(ref r)) if r.uv == [0.0, 0.0, 1.0, 1.0]))
+            .expect("演示工程应含全幅 UV 可编辑图像插槽");
         app.selection.selected_slot = Some(slot_idx);
         app.convert_selected_slot_to_mesh(4, 4);
         app.set_work_mode(WorkMode::MeshEdit);

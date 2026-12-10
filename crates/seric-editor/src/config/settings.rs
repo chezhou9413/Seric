@@ -156,6 +156,15 @@ pub struct EditorConfig {
     pub onion_prev_color: [u8; 3],
     #[serde(default = "default_onion_next_color")]
     pub onion_next_color: [u8; 3],
+    // 仅渲染当前选中骨骼/部件的洋葱皮残影（Ghosting 过滤）
+    #[serde(default)]
+    pub onion_selected_only: bool,
+    // 外部贴图文件改动后自动监听热重载
+    #[serde(default = "default_true")]
+    pub auto_reload_textures: bool,
+    // 用户自定义收藏的贝塞尔曲线预设 (名称, [cx1, cy1, cx2, cy2])
+    #[serde(default)]
+    pub custom_curve_presets: Vec<(String, [f32; 4])>,
     #[serde(default = "default_fps")]
     pub default_fps: u32,
     #[serde(default = "default_mix")]
@@ -228,6 +237,9 @@ impl Default for EditorConfig {
             onion_tint_enabled: true,
             onion_prev_color: default_onion_prev_color(),
             onion_next_color: default_onion_next_color(),
+            onion_selected_only: false,
+            auto_reload_textures: true,
+            custom_curve_presets: Vec::new(),
             default_fps: default_fps(),
             default_mix_duration: default_mix(),
             default_auto_key: true,

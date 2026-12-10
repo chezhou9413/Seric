@@ -18,6 +18,9 @@ struct OnionSettings {
     opacity: u32,
     tint: bool,
     colors: [[u8; 3]; 2],
+    selected_only: bool,
+    selected_bones: Vec<usize>,
+    selected_slots: Vec<usize>,
 }
 
 // 按真实贴图 Alpha 通道通过 OpenGL 批次渲染洋葱皮残影（仅显示非透明图像本体，支持多层衰减、染色/原图与前后层级拆分）
@@ -39,6 +42,17 @@ pub(super) fn draw_onion_skin_pass(
         opacity: config.onion_opacity.to_bits(),
         tint: config.onion_tint_enabled,
         colors: [config.onion_prev_color, config.onion_next_color],
+        selected_only: config.onion_selected_only,
+        selected_bones: if config.onion_selected_only {
+            app.selection.selected_bones.clone()
+        } else {
+            Vec::new()
+        },
+        selected_slots: if config.onion_selected_only {
+            app.selection.selected_slots.clone()
+        } else {
+            Vec::new()
+        },
     };
     let cache_id = egui::Id::new(("seric_onion_samples", draw_prev, draw_next));
     let cached = painter
@@ -104,6 +118,7 @@ pub(super) fn draw_onion_skin_pass(
 
     let eff_hidden_bones = app.effective_hidden_bones();
     let has_hidden = app.has_any_hidden();
+    let selected_only = app.config.onion_selected_only;
 
     let mut merged_verts: Vec<RenderVertex> = Vec::new();
     let mut merged_indices: Vec<u32> = Vec::new();
@@ -112,9 +127,18 @@ pub(super) fn draw_onion_skin_pass(
 
     for (sample_t, rgb, layer_alpha) in samples {
         ghost.evaluate_at(&app.document.skeleton, sample_t);
-        if has_hidden {
+        if has_hidden || selected_only {
             for si in 0..app.document.skeleton.slots.len() {
-                if app.is_slot_editor_hidden(si, &eff_hidden_bones)
+                let hide_by_editor = has_hidden && app.is_slot_editor_hidden(si, &eff_hidden_bones);
+                let hide_by_filter = selected_only && {
+                    let slot = &app.document.skeleton.slots[si];
+                    let slot_picked = app.selection.selected_slots.contains(&si)
+                        || app.selection.selected_slot == Some(si);
+                    let bone_picked = app.selection.selected_bones.contains(&slot.bone_index)
+                        || app.selection.selected_bone == slot.bone_index;
+                    !(slot_picked || bone_picked)
+                };
+                if (hide_by_editor || hide_by_filter)
                     && let Some(st) = ghost.slot_states.get_mut(si)
                 {
                     st.visible = false;

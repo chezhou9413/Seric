@@ -40,41 +40,53 @@ pub fn read_channel_keys(
 
 pub fn read_keys_from_track(tr: &BoneTrack, ch: CurveChannel) -> Vec<ChannelKey> {
     match ch {
-        CurveChannel::PosX => tr
-            .translate
-            .iter()
-            .map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve })
-            .collect(),
-        CurveChannel::PosY => tr
-            .translate
-            .iter()
-            .map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve })
-            .collect(),
+        CurveChannel::PosX => {
+            if tr.has_separate_translate() {
+                tr.translate_x.iter().map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve }).collect()
+            } else {
+                tr.translate.iter().map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve }).collect()
+            }
+        }
+        CurveChannel::PosY => {
+            if tr.has_separate_translate() {
+                tr.translate_y.iter().map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve }).collect()
+            } else {
+                tr.translate.iter().map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve }).collect()
+            }
+        }
         CurveChannel::Rotate => tr
             .rotate
             .iter()
             .map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve })
             .collect(),
-        CurveChannel::ScaleX => tr
-            .scale
-            .iter()
-            .map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve })
-            .collect(),
-        CurveChannel::ScaleY => tr
-            .scale
-            .iter()
-            .map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve })
-            .collect(),
-        CurveChannel::ShearX => tr
-            .shear
-            .iter()
-            .map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve })
-            .collect(),
-        CurveChannel::ShearY => tr
-            .shear
-            .iter()
-            .map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve })
-            .collect(),
+        CurveChannel::ScaleX => {
+            if tr.has_separate_scale() {
+                tr.scale_x.iter().map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve }).collect()
+            } else {
+                tr.scale.iter().map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve }).collect()
+            }
+        }
+        CurveChannel::ScaleY => {
+            if tr.has_separate_scale() {
+                tr.scale_y.iter().map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve }).collect()
+            } else {
+                tr.scale.iter().map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve }).collect()
+            }
+        }
+        CurveChannel::ShearX => {
+            if tr.has_separate_shear() {
+                tr.shear_x.iter().map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve }).collect()
+            } else {
+                tr.shear.iter().map(|k| ChannelKey { time: k.time, value: k.x, curve: k.curve }).collect()
+            }
+        }
+        CurveChannel::ShearY => {
+            if tr.has_separate_shear() {
+                tr.shear_y.iter().map(|k| ChannelKey { time: k.time, value: k.value, curve: k.curve }).collect()
+            } else {
+                tr.shear.iter().map(|k| ChannelKey { time: k.time, value: k.y, curve: k.curve }).collect()
+            }
+        }
         _ => Vec::new(),
     }
 }
@@ -118,13 +130,25 @@ pub fn sample_channel_value(
         CurveTarget::Bone(bone_idx) => {
             let tr = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx)?;
             match ch {
-                CurveChannel::PosX => sample_vec2(&tr.translate, time).map(|v| v.x),
-                CurveChannel::PosY => sample_vec2(&tr.translate, time).map(|v| v.y),
+                CurveChannel::PosX => {
+                    if tr.has_separate_translate() { sample_f32(&tr.translate_x, time) } else { sample_vec2(&tr.translate, time).map(|v| v.x) }
+                }
+                CurveChannel::PosY => {
+                    if tr.has_separate_translate() { sample_f32(&tr.translate_y, time) } else { sample_vec2(&tr.translate, time).map(|v| v.y) }
+                }
                 CurveChannel::Rotate => sample_f32(&tr.rotate, time),
-                CurveChannel::ScaleX => sample_vec2(&tr.scale, time).map(|v| v.x),
-                CurveChannel::ScaleY => sample_vec2(&tr.scale, time).map(|v| v.y),
-                CurveChannel::ShearX => sample_vec2(&tr.shear, time).map(|v| v.x),
-                CurveChannel::ShearY => sample_vec2(&tr.shear, time).map(|v| v.y),
+                CurveChannel::ScaleX => {
+                    if tr.has_separate_scale() { sample_f32(&tr.scale_x, time) } else { sample_vec2(&tr.scale, time).map(|v| v.x) }
+                }
+                CurveChannel::ScaleY => {
+                    if tr.has_separate_scale() { sample_f32(&tr.scale_y, time) } else { sample_vec2(&tr.scale, time).map(|v| v.y) }
+                }
+                CurveChannel::ShearX => {
+                    if tr.has_separate_shear() { sample_f32(&tr.shear_x, time) } else { sample_vec2(&tr.shear, time).map(|v| v.x) }
+                }
+                CurveChannel::ShearY => {
+                    if tr.has_separate_shear() { sample_f32(&tr.shear_y, time) } else { sample_vec2(&tr.shear, time).map(|v| v.y) }
+                }
                 _ => None,
             }
         }
@@ -197,22 +221,46 @@ pub fn update_key_time_value(
                     reorder_by_time(&mut tr.rotate, key_idx, |k| k.time)
                 }
                 CurveChannel::PosX | CurveChannel::PosY => {
-                    if key_idx >= tr.translate.len() { return key_idx; }
-                    tr.translate[key_idx].time = new_time;
-                    if ch == CurveChannel::PosX { tr.translate[key_idx].x = new_val; } else { tr.translate[key_idx].y = new_val; }
-                    reorder_by_time(&mut tr.translate, key_idx, |k| k.time)
+                    if tr.has_separate_translate() {
+                        let vec = if ch == CurveChannel::PosX { &mut tr.translate_x } else { &mut tr.translate_y };
+                        if key_idx >= vec.len() { return key_idx; }
+                        vec[key_idx].time = new_time;
+                        vec[key_idx].value = new_val;
+                        reorder_by_time(vec, key_idx, |k| k.time)
+                    } else {
+                        if key_idx >= tr.translate.len() { return key_idx; }
+                        tr.translate[key_idx].time = new_time;
+                        if ch == CurveChannel::PosX { tr.translate[key_idx].x = new_val; } else { tr.translate[key_idx].y = new_val; }
+                        reorder_by_time(&mut tr.translate, key_idx, |k| k.time)
+                    }
                 }
                 CurveChannel::ScaleX | CurveChannel::ScaleY => {
-                    if key_idx >= tr.scale.len() { return key_idx; }
-                    tr.scale[key_idx].time = new_time;
-                    if ch == CurveChannel::ScaleX { tr.scale[key_idx].x = new_val; } else { tr.scale[key_idx].y = new_val; }
-                    reorder_by_time(&mut tr.scale, key_idx, |k| k.time)
+                    if tr.has_separate_scale() {
+                        let vec = if ch == CurveChannel::ScaleX { &mut tr.scale_x } else { &mut tr.scale_y };
+                        if key_idx >= vec.len() { return key_idx; }
+                        vec[key_idx].time = new_time;
+                        vec[key_idx].value = new_val;
+                        reorder_by_time(vec, key_idx, |k| k.time)
+                    } else {
+                        if key_idx >= tr.scale.len() { return key_idx; }
+                        tr.scale[key_idx].time = new_time;
+                        if ch == CurveChannel::ScaleX { tr.scale[key_idx].x = new_val; } else { tr.scale[key_idx].y = new_val; }
+                        reorder_by_time(&mut tr.scale, key_idx, |k| k.time)
+                    }
                 }
                 CurveChannel::ShearX | CurveChannel::ShearY => {
-                    if key_idx >= tr.shear.len() { return key_idx; }
-                    tr.shear[key_idx].time = new_time;
-                    if ch == CurveChannel::ShearX { tr.shear[key_idx].x = new_val; } else { tr.shear[key_idx].y = new_val; }
-                    reorder_by_time(&mut tr.shear, key_idx, |k| k.time)
+                    if tr.has_separate_shear() {
+                        let vec = if ch == CurveChannel::ShearX { &mut tr.shear_x } else { &mut tr.shear_y };
+                        if key_idx >= vec.len() { return key_idx; }
+                        vec[key_idx].time = new_time;
+                        vec[key_idx].value = new_val;
+                        reorder_by_time(vec, key_idx, |k| k.time)
+                    } else {
+                        if key_idx >= tr.shear.len() { return key_idx; }
+                        tr.shear[key_idx].time = new_time;
+                        if ch == CurveChannel::ShearX { tr.shear[key_idx].x = new_val; } else { tr.shear[key_idx].y = new_val; }
+                        reorder_by_time(&mut tr.shear, key_idx, |k| k.time)
+                    }
                 }
                 _ => key_idx,
             }
@@ -278,9 +326,24 @@ pub fn set_key_curve(
             };
             match ch {
                 CurveChannel::Rotate => { if let Some(k) = tr.rotate.get_mut(key_idx) { k.curve = curve; } }
-                CurveChannel::PosX | CurveChannel::PosY => { if let Some(k) = tr.translate.get_mut(key_idx) { k.curve = curve; } }
-                CurveChannel::ScaleX | CurveChannel::ScaleY => { if let Some(k) = tr.scale.get_mut(key_idx) { k.curve = curve; } }
-                CurveChannel::ShearX | CurveChannel::ShearY => { if let Some(k) = tr.shear.get_mut(key_idx) { k.curve = curve; } }
+                CurveChannel::PosX | CurveChannel::PosY => {
+                    if tr.has_separate_translate() {
+                        let vec = if ch == CurveChannel::PosX { &mut tr.translate_x } else { &mut tr.translate_y };
+                        if let Some(k) = vec.get_mut(key_idx) { k.curve = curve; }
+                    } else if let Some(k) = tr.translate.get_mut(key_idx) { k.curve = curve; }
+                }
+                CurveChannel::ScaleX | CurveChannel::ScaleY => {
+                    if tr.has_separate_scale() {
+                        let vec = if ch == CurveChannel::ScaleX { &mut tr.scale_x } else { &mut tr.scale_y };
+                        if let Some(k) = vec.get_mut(key_idx) { k.curve = curve; }
+                    } else if let Some(k) = tr.scale.get_mut(key_idx) { k.curve = curve; }
+                }
+                CurveChannel::ShearX | CurveChannel::ShearY => {
+                    if tr.has_separate_shear() {
+                        let vec = if ch == CurveChannel::ShearX { &mut tr.shear_x } else { &mut tr.shear_y };
+                        if let Some(k) = vec.get_mut(key_idx) { k.curve = curve; }
+                    } else if let Some(k) = tr.shear.get_mut(key_idx) { k.curve = curve; }
+                }
                 _ => {}
             }
         }
@@ -352,31 +415,55 @@ pub fn insert_key_on_channel(
                     pos
                 }
                 CurveChannel::PosX | CurveChannel::PosY => {
-                    let sampled = sample_vec2(&tr.translate, time);
-                    let x = if ch == CurveChannel::PosX { value } else { sampled.map(|v| v.x).unwrap_or(setup.x) };
-                    let y = if ch == CurveChannel::PosY { value } else { sampled.map(|v| v.y).unwrap_or(setup.y) };
-                    let pos = tr.translate.partition_point(|k| k.time < time);
-                    tr.translate.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
-                    apply_split_vec2(&mut tr.translate, pos, split_curves);
-                    pos
+                    if tr.has_separate_translate() {
+                        let vec = if ch == CurveChannel::PosX { &mut tr.translate_x } else { &mut tr.translate_y };
+                        let pos = vec.partition_point(|k| k.time < time);
+                        vec.insert(pos, KeyframeF32 { time, value, curve: new_curve });
+                        apply_split_f32(vec, pos, split_curves);
+                        pos
+                    } else {
+                        let sampled = sample_vec2(&tr.translate, time);
+                        let x = if ch == CurveChannel::PosX { value } else { sampled.map(|v| v.x).unwrap_or(setup.x) };
+                        let y = if ch == CurveChannel::PosY { value } else { sampled.map(|v| v.y).unwrap_or(setup.y) };
+                        let pos = tr.translate.partition_point(|k| k.time < time);
+                        tr.translate.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                        apply_split_vec2(&mut tr.translate, pos, split_curves);
+                        pos
+                    }
                 }
                 CurveChannel::ScaleX | CurveChannel::ScaleY => {
-                    let sampled = sample_vec2(&tr.scale, time);
-                    let x = if ch == CurveChannel::ScaleX { value } else { sampled.map(|v| v.x).unwrap_or(setup.scale_x) };
-                    let y = if ch == CurveChannel::ScaleY { value } else { sampled.map(|v| v.y).unwrap_or(setup.scale_y) };
-                    let pos = tr.scale.partition_point(|k| k.time < time);
-                    tr.scale.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
-                    apply_split_vec2(&mut tr.scale, pos, split_curves);
-                    pos
+                    if tr.has_separate_scale() {
+                        let vec = if ch == CurveChannel::ScaleX { &mut tr.scale_x } else { &mut tr.scale_y };
+                        let pos = vec.partition_point(|k| k.time < time);
+                        vec.insert(pos, KeyframeF32 { time, value, curve: new_curve });
+                        apply_split_f32(vec, pos, split_curves);
+                        pos
+                    } else {
+                        let sampled = sample_vec2(&tr.scale, time);
+                        let x = if ch == CurveChannel::ScaleX { value } else { sampled.map(|v| v.x).unwrap_or(setup.scale_x) };
+                        let y = if ch == CurveChannel::ScaleY { value } else { sampled.map(|v| v.y).unwrap_or(setup.scale_y) };
+                        let pos = tr.scale.partition_point(|k| k.time < time);
+                        tr.scale.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                        apply_split_vec2(&mut tr.scale, pos, split_curves);
+                        pos
+                    }
                 }
                 CurveChannel::ShearX | CurveChannel::ShearY => {
-                    let sampled = sample_vec2(&tr.shear, time);
-                    let x = if ch == CurveChannel::ShearX { value } else { sampled.map(|v| v.x).unwrap_or(setup.shear_x) };
-                    let y = if ch == CurveChannel::ShearY { value } else { sampled.map(|v| v.y).unwrap_or(setup.shear_y) };
-                    let pos = tr.shear.partition_point(|k| k.time < time);
-                    tr.shear.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
-                    apply_split_vec2(&mut tr.shear, pos, split_curves);
-                    pos
+                    if tr.has_separate_shear() {
+                        let vec = if ch == CurveChannel::ShearX { &mut tr.shear_x } else { &mut tr.shear_y };
+                        let pos = vec.partition_point(|k| k.time < time);
+                        vec.insert(pos, KeyframeF32 { time, value, curve: new_curve });
+                        apply_split_f32(vec, pos, split_curves);
+                        pos
+                    } else {
+                        let sampled = sample_vec2(&tr.shear, time);
+                        let x = if ch == CurveChannel::ShearX { value } else { sampled.map(|v| v.x).unwrap_or(setup.shear_x) };
+                        let y = if ch == CurveChannel::ShearY { value } else { sampled.map(|v| v.y).unwrap_or(setup.shear_y) };
+                        let pos = tr.shear.partition_point(|k| k.time < time);
+                        tr.shear.insert(pos, KeyframeVec2 { time, x, y, curve: new_curve });
+                        apply_split_vec2(&mut tr.shear, pos, split_curves);
+                        pos
+                    }
                 }
                 _ => return None,
             };
@@ -455,9 +542,24 @@ pub fn delete_channel_keys(
             for idx in indices {
                 match ch {
                     CurveChannel::Rotate if idx < tr.rotate.len() => { tr.rotate.remove(idx); removed += 1; }
-                    CurveChannel::PosX | CurveChannel::PosY if idx < tr.translate.len() => { tr.translate.remove(idx); removed += 1; }
-                    CurveChannel::ScaleX | CurveChannel::ScaleY if idx < tr.scale.len() => { tr.scale.remove(idx); removed += 1; }
-                    CurveChannel::ShearX | CurveChannel::ShearY if idx < tr.shear.len() => { tr.shear.remove(idx); removed += 1; }
+                    CurveChannel::PosX | CurveChannel::PosY => {
+                        if tr.has_separate_translate() {
+                            let vec = if ch == CurveChannel::PosX { &mut tr.translate_x } else { &mut tr.translate_y };
+                            if idx < vec.len() { vec.remove(idx); removed += 1; }
+                        } else if idx < tr.translate.len() { tr.translate.remove(idx); removed += 1; }
+                    }
+                    CurveChannel::ScaleX | CurveChannel::ScaleY => {
+                        if tr.has_separate_scale() {
+                            let vec = if ch == CurveChannel::ScaleX { &mut tr.scale_x } else { &mut tr.scale_y };
+                            if idx < vec.len() { vec.remove(idx); removed += 1; }
+                        } else if idx < tr.scale.len() { tr.scale.remove(idx); removed += 1; }
+                    }
+                    CurveChannel::ShearX | CurveChannel::ShearY => {
+                        if tr.has_separate_shear() {
+                            let vec = if ch == CurveChannel::ShearX { &mut tr.shear_x } else { &mut tr.shear_y };
+                            if idx < vec.len() { vec.remove(idx); removed += 1; }
+                        } else if idx < tr.shear.len() { tr.shear.remove(idx); removed += 1; }
+                    }
                     _ => {}
                 }
             }
@@ -816,6 +918,7 @@ mod tests {
             mix_rotate: 0.8,
             position_percent: true,
             spacing_mode: PathSpacingMode::Length,
+            rotate_mode: seric_core::PathRotateMode::Tangent,
             offset_rotation: 0.0,
         }));
         let skel = &mut app.document.skeleton;

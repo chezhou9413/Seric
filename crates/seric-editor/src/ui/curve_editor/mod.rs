@@ -1,7 +1,7 @@
 // 曲线编辑器面板主入口（支持底部停靠与独立可缩放弹窗、通道侧栏、切线工具栏与预设缩略图条）
 
 mod canvas;
-mod math;
+pub(crate) mod math;
 pub mod state;
 
 pub use state::{
@@ -348,7 +348,7 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                             ui.label(
                                 egui::RichText::new(lang.text("路径约束", "Path Constraints"))
                                     .size(10.0)
-                                    .color(Color32::from_rgb(100, 226, 178)),
+                                    .color(theme::ink_color(Color32::from_rgb(100, 226, 178))),
                             );
                             for (ci, name, count) in &path_entries {
                                 let label = if *count > 0 {
@@ -357,7 +357,7 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                                     format!("{} {name}", lang.text("[路径]", "[Path]"))
                                 };
                                 let text = egui::RichText::new(label).size(11.5).color(if *count > 0 {
-                                    Color32::from_rgb(100, 226, 178)
+                                    theme::ink_color(Color32::from_rgb(100, 226, 178))
                                 } else {
                                     theme::palette().text_muted
                                 });
@@ -431,6 +431,42 @@ fn show_curve_toolbar(app: &mut SericApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     canvas::delete_selected_keys(app);
+                }
+
+                if has_sel {
+                    ui.separator();
+                    for (lbl, factor, tip) in [
+                        ("×0.85", 0.85_f32, lang.text("缩小选中关键帧振幅", "Scale selected key values ×0.85")),
+                        ("×1.15", 1.15_f32, lang.text("放大选中关键帧振幅", "Scale selected key values ×1.15")),
+                        ("×-1", -1.0_f32, lang.text("镜像反转选中关键帧数值", "Invert selected key values")),
+                    ] {
+                        if ui.small_button(lbl).on_hover_text(tip).clicked() {
+                            crate::ui::timeline_polish::scale_selected_curve_values(app, factor);
+                        }
+                    }
+                }
+                if let CurveTarget::Bone(bi) = target {
+                    let pair = match app.document.curve_editor.active_channel {
+                        CurveChannel::PosX | CurveChannel::PosY => Some(crate::ui::timeline_polish::AxisPairKind::Translate),
+                        CurveChannel::ScaleX | CurveChannel::ScaleY => Some(crate::ui::timeline_polish::AxisPairKind::Scale),
+                        CurveChannel::ShearX | CurveChannel::ShearY => Some(crate::ui::timeline_polish::AxisPairKind::Shear),
+                        _ => None,
+                    };
+                    if let Some(kind) = pair {
+                        let sep = crate::ui::timeline_polish::is_bone_axis_separated(app, bi, kind);
+                        let lbl = if sep {
+                            lang.text("合并 XY", "Combine XY")
+                        } else {
+                            lang.text("拆分 X/Y", "Separate X/Y")
+                        };
+                        if ui
+                            .small_button(lbl)
+                            .on_hover_text(lang.text("在耦合 XY 与独立 X/Y 轴轨道之间切换", "Toggle coupled XY vs independent X/Y axis curves"))
+                            .clicked()
+                        {
+                            crate::ui::timeline_polish::toggle_separate_xy_for_selected(app, kind);
+                        }
+                    }
                 }
 
                 ui.separator();
@@ -717,6 +753,37 @@ fn show_preset_strip(app: &mut SericApp, ui: &mut egui::Ui) {
                 app.document.active_curve = preset.curve;
                 apply_preset_curve(app, preset.curve);
             }
+        }
+        // 用户自定义收藏的贝塞尔曲线预设
+        let mut apply_custom = None;
+        let mut remove_custom = None;
+        for (idx, (name, c)) in app.config.custom_curve_presets.iter().enumerate() {
+            let curve = Curve::Bezier { cx1: c[0], cy1: c[1], cx2: c[2], cy2: c[3] };
+            let active = app.document.active_curve == curve;
+            let resp = mini_curve_preset_button(ui, curve, active, &format!("{name}（右键删除）"));
+            if resp.clicked() {
+                apply_custom = Some(curve);
+            } else if resp.secondary_clicked() {
+                remove_custom = Some(idx);
+            }
+        }
+        if let Some(curve) = apply_custom {
+            app.document.active_curve = curve;
+            apply_preset_curve(app, curve);
+        }
+        if let Some(idx) = remove_custom {
+            app.config.custom_curve_presets.remove(idx);
+            app.save_config();
+        }
+        if let Curve::Bezier { cx1, cy1, cx2, cy2 } = app.document.active_curve
+            && ui
+                .small_button(lang.text("+ 收藏", "+ Save"))
+                .on_hover_text(lang.text("将当前贝塞尔缓动曲线保存为常用预设", "Save current Bezier curve as custom preset"))
+                .clicked()
+        {
+            let name = format!("自定义 #{}", app.config.custom_curve_presets.len() + 1);
+            app.config.custom_curve_presets.push((name, [cx1, cy1, cx2, cy2]));
+            app.save_config();
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

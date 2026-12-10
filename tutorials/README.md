@@ -1,10 +1,10 @@
 # Seric 配置化交互教程开发指南
 
-丝线（Seric）的交互式教程完全数据驱动并与编辑器核心解耦。无论你是社区创作者、团队导师还是插件开发者，只需编写一份 UTF-8 `.json` 配置文件即可为编辑器新增全新交互关卡与安全沙箱，无需修改一行 Rust 代码。
+编辑器从 UTF-8 JSON 文件或插件清单读取教程章节。步骤可以使用现有的工具、沙箱和交互事件。
 
 ## 两种扩展方式
 
-1. **外部教程包**：将 `*.json` 放入 `tutorials/` 目录，在编辑器「交互教程中心」点击 **热重载** 即可出现。
+1. **外部教程包**：在「交互教程中心」点 **打开教程目录**，将 JSON 文件放入打开的目录，再点 **刷新课程列表**。随编辑器发行的官方课程由同目录下的 `official.txt` 列出。
 2. **插件内置教程**：在插件 `plugin.json`（或 Rust `PluginManifest.tutorials`）中添加 `"tutorials": [ ... ]` 章节数组，加载插件时自动合并到教程中心。
 
 ## 配置文件结构（`tutorials/my_course.json`）
@@ -30,10 +30,10 @@
         {
           "id": "step_1",
           "title": "打开物理编辑面板",
-          "instruction": "按 F4 或点击右侧属性栏的「物理」图标。",
+          "instruction": "按 {OpenPhysicsPanel} 或点击右侧属性栏的「物理」页签。",
           "hint": "也可以从顶栏「视图 → 物理编辑面板」进入。",
-          "shortcut": "F4",
-          "highlight_target": "properties_rail",
+          "shortcut": "{OpenPhysicsPanel}",
+          "highlight_target": "prop_tab_physics",
           "goal": { "type": "open_property_tab", "tab": "physics" },
           "cheer": "精准直达！风场控制台已经向你敞开 🌪️"
         }
@@ -45,8 +45,8 @@
 
 ## 可用沙箱预设（`sandbox`）
 
-- `none`：保持当前工程不变
-- `blank`：空白自由画布
+- `none` 在当前工程的练习副本上操作。
+- `blank` 提供 root、body、角色贴图和一段 Idle 动画。
 - `humanoid_ik`：双足角色 2-Bone IK 骨架
 - `ik_rigging`：双骨链手动绑定 IK 练习骨架
 - `physics_portrait`：二次元双侧三节物理飘带立绘
@@ -54,7 +54,11 @@
 - `mesh_practice`：可细分软体网格 + 3 骨蒙皮练习
 - `skinning_practice`：网格柔性蒙皮与多骨权重过渡刷涂练习
 - `pro_studio`：双皮肤叠加、跨插槽链接网格、碰撞框、挂点、绘制顺序组与通用属性驱动演示
-- `demo_full`：丝线灵偶完整动作演示
+- `demo_full` 提供丝线剑士及完整动作、特效，可练习状态机。
+- `sword_effects` 保留挥剑动作并隐藏示例剑光，适合从空白效果开始练习粒子与刀光。
+- `retarget_lab` 同时放置源角色丝线剑士和目标角色冒险家少年，供跨骨架重定向练习。
+
+重置练习会重建沙箱并回到本章第一步。退出时可以还原原工程，选择留在练习工程后也可以从顶栏点「返回原工程」。
 
 ## 可用自动检测目标（`goal.type`）
 
@@ -64,18 +68,28 @@
 - `open_property_tab` (`tab`: `bone` | `slot` | `ik` | `physics` | `rig` | `curve`)
 - `select_different_bone` / `bone_selected` / `bone_count_increased`
 - `bone_transformed` (`channel`: 可选 `translate` | `rotate` | `scale`)
-- `bone_position_keys` / `keyframe_count_increased` / `toggle_playback` / `open_curve_editor` / `toggle_onion_skin`
+- `bone_pose_keyed` 在学员写入或覆盖骨骼关键帧后完成。键盘变换需要先确认。
+- `bone_position_keys` 的 `bone` 指定骨骼，`count` 指定位移帧的不同时间数。X、Y 分轴在同一时间计为一帧。可选的 `time` 要求学员在指定秒数为这根骨骼实际写帧。
+- `path_position_key` 用 `time` 指定秒数，用 `min` 和 `max` 指定路径进度范围，学员在该时刻写入范围内的进度后完成。
+- `keyframe_count_increased` / `toggle_playback` / `open_curve_editor` / `toggle_onion_skin`
+- `effect_created` 要求在 `bone` 指定的骨骼上新建特效，`preset` 可填 `sparks` 或 `sword_slash`。
+- `play_current_clip` 要求播放进入该步骤时所选的动作，适合验证刚打帧或迁移的片段。
+- `effect_key` 在选中的特效插槽写入指定关键帧。`action` 可填 `stop_emission`、`burst`、`start_trail` 或 `cut_trail`，`time` 以秒计。
 - `camera_adjusted` / `toggle_grid_or_wireframe`
 - `mesh_modified` / `brush_bone` / `weight_painted`
-- `constraint_count_increased` (`kind`: 可选 `ik` | `physics`) / `ik_bound` / `physics_on_bone` / `physics_parameter`
-- `open_popup` (`popup`: `export` | `preferences` | `projects` | `texture_tool` | `diagnostics` | `curve`)
+- `constraint_count_increased` (`kind`: 可选 `ik` | `path` | `physics`) / `ik_bound` / `physics_on_bone` / `physics_parameter`
+- `open_popup` (`popup`: `export` | `preferences` | `projects` | `texture_tool` | `diagnostics` | `curve` | `lipsync` | `blend_pad` | `state_machine` | `retarget`)
 - `undo_triggered` / `action_event` (`event`: 自定义事件名)
+
+插件课程可以用 `plugin_action:插件ID:动作ID` 等待本插件的动作成功完成，配合 `plugin_panel_bone`、`plugin_floating_window` 或 `topbar_plugins` 定位操作入口。
+
+步骤说明、提示和键帽都可使用动作占位符，例如 `{PlayPause}`、`{ToolRotate}` 和 `{OpenPhysicsPanel}`。编辑器会显示用户当前的键位。需要学员实际完成编辑时，选择对应的动作事件。例如，`deform_key_created` 检查变形关键帧写入，`blend_pad_center_captured` 检查中心姿态录制，`retarget_applied` 检查是否成功迁移动作。
 
 ## 可用焦点聚焦目标（`highlight_target`）
 
 支持精准按钮级与区域级聚焦（找不到具体按钮时会自动回退到所属区域）：
 
-- 顶栏菜单：`topbar_file` · `topbar_edit`
+- 顶栏菜单与工具入口：`topbar_file` · `topbar_edit` · `topbar_tools` · `btn_open_blend_pad` · `btn_open_state_machine` · `btn_open_retarget`
 - 模式切换：`topbar_modes` · `mode_setup` · `mode_animate` · `mode_mesh` · `mode_weight`
 - 顶栏常用入口：`topbar_utils` · `btn_projects` · `btn_curve` · `btn_texture_tool` · `btn_diagnostics` · `btn_export` · `btn_preferences`
 - 视口与工具条：`viewport_canvas` · `viewport_t_panel` · `tool_select` · `tool_move` · `tool_rotate` · `tool_scale` · `btn_add_bone` · `viewport_overlays` · `btn_grid` · `btn_wireframe` · `btn_onion_skin`
@@ -84,6 +98,6 @@
 
 ## 可选动画示范类型（`demo`）
 
-省略时会按 `goal` 自动匹配，也可显式指定：
+操作步骤省略 `demo` 时会按目标匹配示范。阅读步骤使用 `click_next`，省略 `demo` 即可让学员自行观察并确认。可选类型如下。
 
 `click_target` · `pan_zoom` · `select_bone` · `add_bone` · `undo` · `drag_move` · `drag_rotate` · `drag_scale` · `scrub_and_key` · `play_anim` · `onion_skin` · `mesh_edit` · `wireframe_toggle` · `weight_paint` · `physics_wind` · `create_ik`

@@ -273,6 +273,34 @@ fn inspect_attachment(
                 });
             }
         }
+        Attachment::Particle(p) => {
+            if p.texture_id > 0 {
+                used_tex.insert(p.texture_id);
+                if !tex_ids.contains(&p.texture_id) {
+                    issues.push(DiagnosticIssue {
+                        severity: DiagnosticSeverity::Error,
+                        title: format!("粒子发射器 '{}' 引用了不存在的贴图 #{}", p.name, p.texture_id),
+                        detail: "请重新指定粒子贴图或切回内置程序化形状。".to_string(),
+                        target: DiagnosticTarget::Slot(slot_idx),
+                        fix: None,
+                    });
+                }
+            }
+        }
+        Attachment::Trail(tr) => {
+            if tr.texture_id > 0 {
+                used_tex.insert(tr.texture_id);
+                if !tex_ids.contains(&tr.texture_id) {
+                    issues.push(DiagnosticIssue {
+                        severity: DiagnosticSeverity::Error,
+                        title: format!("刀光拖尾 '{}' 引用了不存在的贴图 #{}", tr.name, tr.texture_id),
+                        detail: "请重新指定拖尾贴图或切回内置柔边刀光。".to_string(),
+                        target: DiagnosticTarget::Slot(slot_idx),
+                        fix: None,
+                    });
+                }
+            }
+        }
         Attachment::Clipping(c) => {
             if c.polygon.len() < 3 {
                 issues.push(DiagnosticIssue {
@@ -424,6 +452,8 @@ pub fn repair_issue(data: &mut SkeletonData, fix: &DiagnosticFix) -> bool {
                 .filter_map(|att| match att {
                     Attachment::Region(r) => Some(r.texture_id),
                     Attachment::Mesh(m) => Some(m.texture_id),
+                    Attachment::Particle(p) if p.texture_id > 0 => Some(p.texture_id),
+                    Attachment::Trail(tr) if tr.texture_id > 0 => Some(tr.texture_id),
                     _ => None,
                 })
                 .collect();
@@ -667,5 +697,53 @@ mod tests {
         assert!(issues.len() >= 2);
         assert!(repair_skeleton(&mut data) >= 2);
         compile_skeleton(&mut data).unwrap();
+    }
+
+    #[test]
+    fn particle_texture_preserved_by_strip_unused_textures() {
+        let mut data = crate::demo::create_demo_skeleton();
+        data.slots.clear();
+        data.skins.clear();
+        data.textures = vec![
+            crate::TextureAsset {
+                pick_alpha_edges: None,
+                id: 10,
+                name: "spark".into(),
+                path: "spark.png".into(),
+                width: 32,
+                height: 32,
+            },
+            crate::TextureAsset {
+                pick_alpha_edges: None,
+                id: 11,
+                name: "unused".into(),
+                path: "unused.png".into(),
+                width: 32,
+                height: 32,
+            },
+        ];
+        let mut ptl = crate::ParticleAttachment::from_preset("fx", crate::ParticlePreset::Sparks);
+        ptl.texture_id = 10;
+        data.slots.push(SlotData {
+            name: "fx".into(),
+            bone_index: 0,
+            color: crate::Color::WHITE,
+            dark_color: crate::Color::BLACK_ZERO,
+            blend_mode: crate::BlendMode::Additive,
+            visible: true,
+            attachment: Some(Attachment::Particle(ptl)),
+            extra_attachments: Vec::new(),
+        });
+
+        assert!(repair_issue(&mut data, &DiagnosticFix::StripUnusedTextures));
+        assert_eq!(data.textures.len(), 1);
+        assert_eq!(data.textures[0].id, 10);
+
+        // 粒子引用不存在贴图时应报 Error
+        if let Some(Attachment::Particle(p)) = &mut data.slots[0].attachment {
+            p.texture_id = 999;
+        }
+        let issues = audit_skeleton(&data);
+        assert!(issues.iter().any(|i| i.severity == DiagnosticSeverity::Error && i.title.contains("999")));
     }
 }

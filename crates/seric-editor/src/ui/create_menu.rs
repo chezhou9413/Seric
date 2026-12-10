@@ -17,6 +17,8 @@ pub enum CreateAction {
     ClippingMask,
     BoundingBox,
     PointAttachment,
+    ParticleEmitter(seric_core::ParticlePreset),
+    TrailEmitter(seric_core::TrailPreset),
     IkAutoTarget,
     IkManual,
     PhysicsSingle,
@@ -27,6 +29,7 @@ pub enum CreateAction {
     SliderControlBone { vertical: bool },
     FreeControlBone,
     SliderConstraint,
+    BlendPad2D,
 }
 
 // 菜单项分组标题
@@ -99,21 +102,7 @@ pub fn show_outliner_create_footer(app: &mut SericApp, ui: &mut egui::Ui) {
                     );
                     svg_icons::paint_svg(ui.painter(), chev, SvgIcon::ChevronDown, pal.accent_warm);
 
-                    // 记录统一「+ 新建...」入口；仅当菜单未展开记录对应子项时才用入口按钮兜底，防止覆盖展开菜单里的精确子项坐标
                     app.record_tutorial_target("btn_new_menu", r);
-                    for id in [
-                        "btn_add_bone",
-                        "btn_create_ik",
-                        "manual_ik",
-                        "single_physics",
-                        "btn_add_path_constraint",
-                        "btn_add_bbox",
-                        "btn_add_point",
-                    ] {
-                        if !app.tutorial.menu_item_targets.contains_key(id) {
-                            app.record_tutorial_target(id, r);
-                        }
-                    }
                     if let Some(act) = pending {
                         apply_create_action(app, &ctx, None, act);
                     }
@@ -257,6 +246,81 @@ pub fn show_create_menu_items(
         picked = Some(CreateAction::PointAttachment);
         ui.close_menu();
     }
+    let ptl_menu_resp = ui.menu_button(
+        egui::RichText::new(format!("     {}", lang.text("粒子发射器（内置导出）", "Particle Emitter")))
+            .color(theme::ink_color(Color32::from_rgb(255, 168, 76))),
+        |ui| {
+            ui.set_min_width(180.0);
+            for (preset, lbl_zh, lbl_en, col) in [
+                (seric_core::ParticlePreset::Sparks, "火星 / 火花 (Sparks)", "Sparks", Color32::from_rgb(255, 152, 68)),
+                (seric_core::ParticlePreset::GlowDust, "星芒光尘 (Glow Dust)", "Glow Dust", Color32::from_rgb(96, 218, 255)),
+                (seric_core::ParticlePreset::Smoke, "轻烟雾气 (Smoke)", "Smoke", Color32::from_rgb(168, 178, 196)),
+                (seric_core::ParticlePreset::Petals, "飘落花瓣 (Petals)", "Petals", Color32::from_rgb(248, 138, 186)),
+                (seric_core::ParticlePreset::BurstRing, "能量爆发环 (Burst Ring)", "Burst Ring", Color32::from_rgb(248, 206, 86)),
+                (seric_core::ParticlePreset::MagicTrail, "魔法移动拖尾 (Magic Trail)", "Magic Trail", Color32::from_rgb(186, 138, 255)),
+            ] {
+                let item = svg_icons::svg_menu_item(ui, SvgIcon::Particle, col, lang.text(lbl_zh, lbl_en), None);
+                if preset == seric_core::ParticlePreset::Sparks {
+                    app.record_tutorial_menu_item_target("menu_sparks", item.rect.intersect(ui.clip_rect()));
+                }
+                if item.clicked() {
+                    picked = Some(CreateAction::ParticleEmitter(preset));
+                    ui.close_menu();
+                }
+            }
+        },
+    );
+    let ptl_icon_rect = Rect::from_center_size(
+        Pos2::new(
+            ptl_menu_resp.response.rect.left() + 13.5,
+            ptl_menu_resp.response.rect.center().y,
+        ),
+        Vec2::splat(13.5 * theme::palette().button_scale.clamp(0.85, 1.25)),
+    );
+    svg_icons::paint_svg(
+        ui.painter(),
+        ptl_icon_rect,
+        SvgIcon::Particle,
+        Color32::from_rgb(255, 162, 72),
+    );
+    app.record_tutorial_menu_item_target("btn_add_particle", ptl_menu_resp.response.rect);
+
+    let tr_menu_resp = ui.menu_button(
+        egui::RichText::new(format!("     {}", lang.text("刀光与丝带拖尾（内置导出）", "Ribbon & Trail")))
+            .color(theme::ink_color(Color32::from_rgb(86, 204, 255))),
+        |ui| {
+            ui.set_min_width(184.0);
+            for (preset, lbl_zh, lbl_en, col) in [
+                (seric_core::TrailPreset::SwordSlash, "弯月刀光 (Sword Slash)", "Sword Slash", Color32::from_rgb(86, 206, 255)),
+                (seric_core::TrailPreset::SilkRibbon, "飘逸丝带 (Silk Ribbon)", "Silk Ribbon", Color32::from_rgb(248, 138, 186)),
+                (seric_core::TrailPreset::EnergyArc, "奥术弧光 (Energy Arc)", "Energy Arc", Color32::from_rgb(255, 178, 72)),
+                (seric_core::TrailPreset::CometFlame, "流星尾焰 (Comet Flame)", "Comet Flame", Color32::from_rgb(255, 118, 62)),
+            ] {
+                let item = svg_icons::svg_menu_item(ui, SvgIcon::Trail, col, lang.text(lbl_zh, lbl_en), None);
+                if preset == seric_core::TrailPreset::SwordSlash {
+                    app.record_tutorial_menu_item_target("menu_sword_slash", item.rect.intersect(ui.clip_rect()));
+                }
+                if item.clicked() {
+                    picked = Some(CreateAction::TrailEmitter(preset));
+                    ui.close_menu();
+                }
+            }
+        },
+    );
+    let tr_icon_rect = Rect::from_center_size(
+        Pos2::new(
+            tr_menu_resp.response.rect.left() + 13.5,
+            tr_menu_resp.response.rect.center().y,
+        ),
+        Vec2::splat(13.5 * theme::palette().button_scale.clamp(0.85, 1.25)),
+    );
+    svg_icons::paint_svg(
+        ui.painter(),
+        tr_icon_rect,
+        SvgIcon::Trail,
+        Color32::from_rgb(86, 204, 255),
+    );
+    app.record_tutorial_menu_item_target("btn_add_trail", tr_menu_resp.response.rect);
 
     ui.separator();
 
@@ -484,6 +548,18 @@ pub fn show_create_menu_items(
             picked = Some(CreateAction::SliderConstraint);
             ui.close_menu();
         }
+        let bp_item = svg_icons::svg_menu_item(
+            ui,
+            SvgIcon::BlendPad,
+            Color32::from_rgb(96, 212, 255),
+            lang.text("2.5D 姿态混合盘 (5点转向)", "2.5D Pose Blend Pad"),
+            None,
+        );
+        app.record_tutorial_menu_item_target("btn_add_blend_pad", bp_item.rect);
+        if bp_item.clicked() {
+            picked = Some(CreateAction::BlendPad2D);
+            ui.close_menu();
+        }
     });
 
     picked
@@ -526,6 +602,14 @@ pub fn apply_create_action(
             app.add_point_slot_to_selected_bone();
             app.panels.prop_tab = PropertyTab::Slot;
         }
+        CreateAction::ParticleEmitter(preset) => {
+            app.add_particle_slot_to_selected_bone(preset);
+            app.panels.prop_tab = PropertyTab::Slot;
+        }
+        CreateAction::TrailEmitter(preset) => {
+            app.add_trail_slot_to_selected_bone(preset);
+            app.panels.prop_tab = PropertyTab::Slot;
+        }
         CreateAction::IkAutoTarget => {
             app.add_ik_with_target_bone();
             app.physics.active_ik_constraint =
@@ -559,5 +643,9 @@ pub fn apply_create_action(
             app.panels.prop_tab = PropertyTab::Bone;
         }
         CreateAction::SliderConstraint => app.add_slider_constraint_for_selected(),
+        CreateAction::BlendPad2D => {
+            crate::ui::blend_pad_panel::create_new_blend_pad(app, true);
+            app.panels.prop_tab = PropertyTab::Rig;
+        }
     }
 }

@@ -1,6 +1,6 @@
 use crate::curve::eval_cubic_scalar;
 use crate::math::{Vec2, shortest_angle_diff};
-use crate::model::{Attachment, PathConstraint, PathSpacingMode, SkeletonData};
+use crate::model::{Attachment, PathConstraint, PathRotateMode, PathSpacingMode, SkeletonData};
 use crate::runtime::{SkeletonInstance, update_bone_subtree_world};
 
 //同一播放实例的路径约束共用采样缓冲，容量随最大路径增长。
@@ -114,6 +114,22 @@ pub(super) fn apply_path(
         eff_position * slot_scale
     };
 
+    // Proportional 模式预计算总有效骨长以按比例铺满整条路径
+    let prop_scale = if pc.spacing_mode == PathSpacingMode::Proportional {
+        let sum: f32 = pc
+            .bones
+            .iter()
+            .filter_map(|&bi| {
+                let w = instance.world_transforms.get(bi)?;
+                let s = (w.a * w.a + w.c * w.c).sqrt().max(1e-4);
+                Some((instance.effective_bone_length(data, bi) * s + eff_spacing * slot_scale).max(1e-4))
+            })
+            .sum();
+        if sum > 1e-4 { total_len / sum } else { 1.0 }
+    } else {
+        1.0
+    };
+
     let mut previous_bone: Option<usize> = None;
     for &bone_idx in &pc.bones {
         if bone_idx >= data.bones.len() {
@@ -126,37 +142,86 @@ pub(super) fn apply_path(
                 PathSpacingMode::Length => {
                     let prev_w = instance.world_transforms[prev_b];
                     let prev_s = (prev_w.a * prev_w.a + prev_w.c * prev_w.c).sqrt().max(1e-4);
-                    data.bones[prev_b].length * prev_s + eff_spacing * slot_scale
+                    instance.effective_bone_length(data, prev_b) * prev_s + eff_spacing * slot_scale
+                }
+                PathSpacingMode::Proportional => {
+                    let prev_w = instance.world_transforms[prev_b];
+                    let prev_s = (prev_w.a * prev_w.a + prev_w.c * prev_w.c).sqrt().max(1e-4);
+                    (instance.effective_bone_length(data, prev_b) * prev_s + eff_spacing * slot_scale)
+                        .max(1e-4)
+                        * prop_scale
                 }
             };
         }
         previous_bone = Some(bone_idx);
-        let d = if closed {
-            cur_d.rem_euclid(total_len)
-        } else {
-            cur_d.clamp(0.0, total_len)
+        let wrap_dist = |dist: f32| {
+            if closed {
+                dist.rem_euclid(total_len)
+            } else {
+                dist.clamp(0.0, total_len)
+            }
         };
+        let d = wrap_dist(cur_d);
         let (pos, tangent_deg) = sample_polyline(world_pts, cum_len, d);
         let cur_w = instance.world_transforms[bone_idx];
+        let bone_s = (cur_w.a * cur_w.a + cur_w.c * cur_w.c).sqrt().max(1e-4);
+        let bone_len_w = instance.effective_bone_length(data, bone_idx) * bone_s;
+        let (target_deg, scale_factor) = match pc.rotate_mode {
+            PathRotateMode::Tangent => (tangent_deg, 1.0),
+            PathRotateMode::Chain | PathRotateMode::ChainScale => {
+                let seg_len = if pc.spacing_mode == PathSpacingMode::Proportional {
+                    (bone_len_w + eff_spacing * slot_scale).max(1e-4) * prop_scale
+                } else {
+                    bone_len_w
+                };
+                if seg_len > 1e-4 {
+                    let (tip_pos, _) = sample_polyline(world_pts, cum_len, wrap_dist(cur_d + seg_len));
+                    let dx = tip_pos.x - pos.x;
+                    let dy = tip_pos.y - pos.y;
+                    let chord = dx.hypot(dy);
+                    let deg = if chord > 1e-4 { dy.atan2(dx).to_degrees() } else { tangent_deg };
+                    let sf = if pc.rotate_mode == PathRotateMode::ChainScale && bone_len_w > 1e-4 {
+                        (chord / bone_len_w).clamp(0.1, 4.0)
+                    } else {
+                        1.0
+                    };
+                    (deg, sf)
+                } else {
+                    (tangent_deg, 1.0)
+                }
+            }
+        };
         let nx = cur_w.tx + (pos.x - cur_w.tx) * mix_p;
         let ny = cur_w.ty + (pos.y - cur_w.ty) * mix_p;
         let cur_rot = cur_w.world_rotation_deg();
-        let nrot = cur_rot + shortest_angle_diff(cur_rot, tangent_deg + pc.offset_rotation) * mix_r;
+        let nrot = cur_rot + shortest_angle_diff(cur_rot, target_deg + pc.offset_rotation) * mix_r;
 
-        // 写回局部姿态并刷新子树世界矩阵，严格保留父骨骼缩放与子骨联动
+        // 写回局部姿态并刷新子树世界矩阵（通过父逆矩阵兼容镜像翻转与链式拉伸）
         if let Some(par) = data.bones[bone_idx].parent {
             let par_w = instance.world_transforms[par];
             if let Some(inv) = par_w.inverse() {
                 let loc = inv.transform_point(Vec2::new(nx, ny));
                 instance.local_poses[bone_idx].x = loc.x;
                 instance.local_poses[bone_idx].y = loc.y;
-                instance.local_poses[bone_idx].rotation = nrot - par_w.world_rotation_deg();
+                let (sin_r, cos_r) = nrot.to_radians().sin_cos();
+                let dir_l = inv.transform_vector(Vec2::new(cos_r, sin_r));
+                let mut loc_rot = dir_l.y.atan2(dir_l.x).to_degrees();
+                if instance.local_poses[bone_idx].scale_x < 0.0 {
+                    loc_rot += 180.0;
+                }
+                instance.local_poses[bone_idx].rotation = loc_rot;
+                if pc.rotate_mode == PathRotateMode::ChainScale {
+                    instance.local_poses[bone_idx].scale_x *= 1.0 + (scale_factor - 1.0) * mix_r;
+                }
                 update_bone_subtree_world(data, instance, bone_idx);
             }
         } else {
             instance.local_poses[bone_idx].x = nx;
             instance.local_poses[bone_idx].y = ny;
             instance.local_poses[bone_idx].rotation = nrot;
+            if pc.rotate_mode == PathRotateMode::ChainScale {
+                instance.local_poses[bone_idx].scale_x *= 1.0 + (scale_factor - 1.0) * mix_r;
+            }
             update_bone_subtree_world(data, instance, bone_idx);
         }
     }

@@ -11,7 +11,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Vec2};
-use seric_core::demo::create_demo_skeleton;
+use crate::app::templates::build_demo_full;
 
 // 渲染顶部 Topbar（菜单 + 模式切换 + 右侧快捷工具）
 pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
@@ -129,7 +129,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().text_muted, lang.text("重置内置演示", "Reset Demo"), None).clicked() {
                         let backup = (app.document.history.revision() > 0).then_some("before-switch");
-                        let demo = create_demo_skeleton();
+                        let demo = build_demo_full();
                         app.replace_with_backup(
                             ctx,
                             demo,
@@ -276,6 +276,18 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         ui.close_menu();
                     }
                     ui.separator();
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Filter, theme::palette().accent_primary, lang.text("批量查找与替换命名...", "Find & Replace Names..."), None).clicked() {
+                        app.panels.show_find_replace_window = true;
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Reload, theme::palette().accent_warm, lang.text("立即刷新全部外部贴图", "Reload All External Textures"), None).clicked() {
+                        crate::app::asset_watch::reload_all_external_textures(app);
+                        ui.close_menu();
+                    }
+                    if svg_icons::svg_menu_checkbox(ui, SvgIcon::Sync, theme::palette().accent_primary, &mut app.config.auto_reload_textures, lang.text("外部贴图改动自动热重载", "Auto Hot-Reload Textures")) {
+                        app.save_config();
+                    }
+                    ui.separator();
                     let s_del = sc(app, ShortcutAction::DeleteBone);
                     if svg_icons::svg_menu_item(ui, SvgIcon::Trash, theme::AUTO_KEY_RED, lang.text("删除选中", "Delete Selected"), s_del.as_deref()).clicked() {
                         if app.work_mode() == WorkMode::MeshEdit {
@@ -291,7 +303,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                 app.record_tutorial_target("topbar_edit", edit_menu_resp.response.rect);
 
                 // 工具菜单（纹理打包器 / 解包器 / 快捷图集打包 / 曲线编辑器 / 导出中心）
-                ui.menu_button(lang.text("工具", "Tools"), |ui| {
+                let tools_menu = ui.menu_button(lang.text("工具", "Tools"), |ui| {
                     app.tutorial.any_menu_open = true;
                     ui.set_min_width(218.0);
                     if svg_icons::svg_menu_item(ui, SvgIcon::AtlasPack, theme::palette().accent_primary, lang.text("纹理打包器 (Packer)...", "Texture Packer..."), None).clicked() {
@@ -304,6 +316,25 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                     if svg_icons::svg_menu_item(ui, SvgIcon::PackageOut, Color32::from_rgb(104, 188, 248), lang.text("当前骨架一键合图集...", "Pack Project Atlas..."), None).clicked() {
                         app.pack_atlas_dialog(ctx);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let bp_item = svg_icons::svg_menu_item(ui, SvgIcon::BlendPad, Color32::from_rgb(96, 212, 255), lang.text("2.5D 姿态混合盘...", "2.5D Pose Blend Pad..."), None);
+                    app.record_tutorial_menu_item_target("btn_open_blend_pad", bp_item.rect);
+                    if bp_item.clicked() {
+                        app.panels.show_blend_pad_window = true;
+                        ui.close_menu();
+                    }
+                    let sm_item = svg_icons::svg_menu_item(ui, SvgIcon::StateMachine, Color32::from_rgb(76, 218, 152), lang.text("动画状态机与试玩台...", "State Machine & Playtest..."), None);
+                    app.record_tutorial_menu_item_target("btn_open_state_machine", sm_item.rect);
+                    if sm_item.clicked() {
+                        app.panels.show_state_machine_window = true;
+                        ui.close_menu();
+                    }
+                    let rt_item = svg_icons::svg_menu_item(ui, SvgIcon::Retarget, theme::palette().accent_warm, lang.text("跨骨架动作重定向...", "Animation Retargeting..."), None);
+                    app.record_tutorial_menu_item_target("btn_open_retarget", rt_item.rect);
+                    if rt_item.clicked() {
+                        app.panels.show_retarget_window = true;
                         ui.close_menu();
                     }
                     ui.separator();
@@ -323,6 +354,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                 });
 
                 // 视图菜单（全项 SVG 图标 + 停靠面板开关 + Blender 风格布局预设）
+                app.record_tutorial_target("topbar_tools", tools_menu.response.rect);
                 ui.menu_button(lang.text("视图", "View"), |ui| {
                     app.tutorial.any_menu_open = true;
                     ui.set_min_width(226.0);
@@ -445,6 +477,15 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         changed |= svg_icons::svg_menu_checkbox(ui, SvgIcon::Onion, theme::palette().accent_primary, &mut p.show_onion_skin, lang.text("洋葱皮残影", "Onion Skin"));
                     }
                     svg_icons::svg_menu_checkbox(ui, SvgIcon::MeshGrid, Color32::from_rgb(42, 186, 162), &mut app.mesh.show_mesh_wireframe, lang.text("网格线框与顶点 (Shift+M)", "Mesh Wireframe (Shift+M)"));
+                    ui.separator();
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::Play, theme::palette().accent_warm, &mut app.panels.show_preview_window, lang.text("多轨道混合预览 (Preview)...", "Multi-Track Mix Preview..."));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::StateMachine, Color32::from_rgb(76, 218, 152), &mut app.panels.show_state_machine_window, lang.text("动画状态机与试玩台...", "State Machine & Playtest..."));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::BlendPad, Color32::from_rgb(96, 212, 255), &mut app.panels.show_blend_pad_window, lang.text("2.5D 姿态混合盘...", "2.5D Pose Blend Pad..."));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::CheckFile, theme::palette().accent_primary, &mut app.panels.show_metrics_window, lang.text("性能指标与过绘统计 (Metrics)...", "Performance Metrics..."));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::Eye, Color32::from_rgb(242, 128, 72), &mut app.view.overdraw_heatmap, lang.text("视口过绘热力图 (Overdraw)", "Overdraw Heatmap"));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::ImageAdd, theme::palette().accent_primary, &mut app.panels.show_reference_popover, lang.text("背景参考图设置...", "Reference Image..."));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::Grid, theme::palette().text_primary, &mut app.view.show_rulers, lang.text("标尺与可拖出参考线 (Rulers)", "Rulers & Guides"));
+                    svg_icons::svg_menu_checkbox(ui, SvgIcon::Layout, theme::palette().accent_warm, &mut app.panels.export_state.edit_crop_in_viewport, lang.text("视口编辑导出裁剪框 (Crop Box)", "Edit Export Crop Box"));
                     if changed {
                         app.save_config();
                     }

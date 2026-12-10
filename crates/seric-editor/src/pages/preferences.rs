@@ -461,7 +461,16 @@ fn show_interface_prefs(app: &mut SericApp, ui: &mut egui::Ui) -> bool {
         if app.config.custom_colors {
             ui.horizontal_wrapped(|ui| {
                 ui.label(lang.text("背景色", "Background"));
-                dirty |= ui.color_edit_button_srgb(&mut app.config.custom_bg_rgb).changed();
+                if ui.color_edit_button_srgb(&mut app.config.custom_bg_rgb).changed() {
+                    let bg = app.config.custom_bg_rgb;
+                    let tx = app.config.custom_text_rgb;
+                    let bg_luma = 0.299 * bg[0] as f32 + 0.587 * bg[1] as f32 + 0.114 * bg[2] as f32;
+                    let tx_luma = 0.299 * tx[0] as f32 + 0.587 * tx[1] as f32 + 0.114 * tx[2] as f32;
+                    if (bg_luma - tx_luma).abs() < 78.0 {
+                        app.config.custom_text_rgb = if bg_luma > 135.0 { [22, 26, 34] } else { [234, 238, 244] };
+                    }
+                    dirty = true;
+                }
                 ui.add_space(6.0);
                 ui.label(lang.text("强调色", "Accent"));
                 dirty |= ui.color_edit_button_srgb(&mut app.config.custom_accent_rgb).changed();

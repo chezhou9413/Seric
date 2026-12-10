@@ -11,7 +11,7 @@ use crate::ui::theme::bone_weight_color;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
 use seric_core::{
     Attachment, BrushFalloff, Vec2 as CoreVec2, WeightBrushOp, apply_weight_gradient,
-    paint_vertex_weight, sharpen_vertex_weight, smooth_mesh_weights,
+    find_symmetric_bone, paint_vertex_weight, sharpen_vertex_weight, smooth_mesh_weights,
 };
 
 // 权重热力图渐变色（0=深蓝 → 0.25=青 → 0.5=绿 → 0.75=黄 → 1.0=炽红）
@@ -120,8 +120,8 @@ fn handle_move_vertex(
                     app.document.history.begin_drag(&app.document.skeleton);
                     app.mesh.drag_base_uv_affine = None;
                     app.mesh.vertex_drag_targets = app.collect_soft_selection_targets(slot_idx, &selected);
-                    app.mesh.vertex_drag_base_local = base_local;
-                    app.mesh.vertex_drag_base_deform = base_deform;
+                    app.mesh.vertex_drag_base_local = base_local.into();
+                    app.mesh.vertex_drag_base_deform = base_deform.into();
                     app.mesh.vertex_drag_start_world =
                         Some(screen_to_world(rect, app.view.pan, app.view.zoom, pos));
                     app.view.viewport_drag_dirty = false;
@@ -187,8 +187,8 @@ fn handle_move_vertex(
             app.view.viewport_drag_dirty = false;
             app.mesh.vertex_drag_start_world = None;
             app.mesh.vertex_drag_targets.clear();
-            app.mesh.vertex_drag_base_local.clear();
-            app.mesh.vertex_drag_base_deform.clear();
+            app.mesh.vertex_drag_base_local = Default::default();
+            app.mesh.vertex_drag_base_deform = Default::default();
             app.mesh.drag_base_uv_affine = None;
         }
     }
@@ -262,6 +262,15 @@ fn handle_weight_brush(
             let strength = app.mesh.weight_brush_strength.clamp(0.05, 1.0);
             let before = app.document.skeleton.clone();
             let mut applied_any = false;
+            let mirror_x = app.mesh.weight_mirror_x;
+            let sym_bone = if mirror_x {
+                symmetric_bone_for(app, paint_bone, Some(&setup_worlds))
+            } else {
+                paint_bone
+            };
+            let mirror_slots = slots_with_mirror_partners(app, &target_slots);
+            let mstart = mirror_screen_pos(app, rect, start);
+            let mend = mirror_screen_pos(app, rect, end);
             for &slot_idx in &target_slots {
                 let Some(screen_pts) = compute_mesh_screen_pts(app, rect, slot_idx) else {
                     continue;
@@ -281,11 +290,40 @@ fn handle_weight_brush(
                     applied_any = true;
                 }
             }
+            if mirror_x {
+                for &slot_idx in &mirror_slots {
+                    // 同网格且刷中轴骨时不重复覆盖已写渐变；独立对称网格或左右骨均同步写镜像渐变
+                    if sym_bone == paint_bone && target_slots.contains(&slot_idx) {
+                        continue;
+                    }
+                    let Some(screen_pts) = compute_mesh_screen_pts(app, rect, slot_idx) else {
+                        continue;
+                    };
+                    let pts: Vec<CoreVec2> = screen_pts.iter().map(|p| CoreVec2::new(p.x, p.y)).collect();
+                    let slot_bone = app.document.skeleton.slots[slot_idx].bone_index;
+                    if app.document.edit_mesh_weights(slot_idx, |mesh| apply_weight_gradient(
+                            mesh,
+                            &pts,
+                            CoreVec2::new(mstart.x, mstart.y),
+                            CoreVec2::new(mend.x, mend.y),
+                            sym_bone,
+                            strength,
+                            slot_bone,
+                            &setup_worlds,
+                        )).unwrap_or(false) {
+                        applied_any = true;
+                    }
+                }
+            }
             if applied_any {
                 app.document.skeleton.sync_linked_meshes();
                 app.document.history.record(before);
                 app.refresh_pose();
-                app.status_message = format!("已沿渐变方向同步写入 {} 个网格的平滑权重", target_slots.len());
+                app.status_message = if mirror_x {
+                    format!("已沿对称渐变方向同步写入 {} 个网格的镜像权重", mirror_slots.len())
+                } else {
+                    format!("已沿渐变方向同步写入 {} 个网格的平滑权重", target_slots.len())
+                };
             }
         }
         return;
@@ -340,112 +378,84 @@ fn handle_weight_brush(
             app.mesh.selected_mesh_vertex = Some(vi);
         }
 
-        if !slot_hits.is_empty() {
+        let mirror_x = app.mesh.weight_mirror_x;
+        let sym_bone = if mirror_x {
+            symmetric_bone_for(app, paint_bone, Some(&setup_worlds))
+        } else {
+            paint_bone
+        };
+        let mut mirror_slot_hits: Vec<(usize, Vec<(usize, f32)>)> = Vec::new();
+        if mirror_x {
+            let mpos = mirror_screen_pos(app, rect, pos);
+            let mirror_slots = slots_with_mirror_partners(app, &target_slots);
+            for &slot_idx in &mirror_slots {
+                let Some(screen_pts) = compute_mesh_screen_pts(app, rect, slot_idx) else {
+                    continue;
+                };
+                let primary_set = if sym_bone == paint_bone {
+                    slot_hits.iter().find(|(s, _)| *s == slot_idx).map(|(_, h)| h.as_slice())
+                } else {
+                    None
+                };
+                let mut hits = Vec::new();
+                for (vi, &sp) in screen_pts.iter().enumerate() {
+                    if primary_set.is_some_and(|list| list.binary_search_by_key(&vi, |&(index, _)| index).is_ok()) {
+                        continue;
+                    }
+                    let d = sp.distance(mpos);
+                    if d <= radius {
+                        let f = falloff_mode.eval(d / radius).max(0.06);
+                        hits.push((vi, f));
+                    }
+                }
+                if !hits.is_empty() {
+                    mirror_slot_hits.push((slot_idx, hits));
+                }
+            }
+        }
+
+        if !slot_hits.is_empty() || !mirror_slot_hits.is_empty() {
             if paint_click {
                 app.push_history_snapshot();
             }
             for (slot_idx, hits) in slot_hits {
                 let slot_bone = app.document.skeleton.slots[slot_idx].bone_index;
                 app.document.edit_mesh_weights(slot_idx, |mesh| {
-                    match tool {
-                        WeightPaintTool::Smooth => {
-                            let list: Vec<(usize, f32)> = hits
-                                .iter()
-                                .map(|&(vi, f)| (vi, (strength * f * step_scale).clamp(0.02, 0.85)))
-                                .collect();
-                            smooth_mesh_weights(mesh, slot_bone, Some(&list), 0.0, &setup_worlds);
-                        }
-                        WeightPaintTool::Sharpen => {
-                            for &(vi, f) in &hits {
-                                sharpen_vertex_weight(
-                                    mesh,
-                                    vi,
-                                    (strength * f * step_scale).clamp(0.02, 1.0),
-                                    slot_bone,
-                                    &setup_worlds,
-                                );
-                            }
-                        }
-                        WeightPaintTool::Replace => {
-                            for &(vi, f) in &hits {
-                                let cur = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
-                                let blend = (strength * f * if paint_drag { 0.45 } else { 1.0 }).clamp(0.02, 1.0);
-                                let next_v = cur + (target_val - cur) * blend;
-                                paint_vertex_weight(
-                                    mesh,
-                                    vi,
-                                    slot_bone,
-                                    paint_bone,
-                                    WeightBrushOp::Replace,
-                                    next_v,
-                                    &setup_worlds,
-                                );
-                            }
-                        }
-                        WeightPaintTool::Erase => {
-                            for &(vi, f) in &hits {
-                                let cur = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
-                                if cur <= 1e-4 {
-                                    continue;
-                                }
-                                let next_v = if falloff_mode == BrushFalloff::Hard || f >= 0.65 {
-                                    0.0
-                                } else {
-                                    let v = cur * (1.0 - f * strength.max(0.55));
-                                    if v < 0.02 { 0.0 } else { v }
-                                };
-                                paint_vertex_weight(
-                                    mesh,
-                                    vi,
-                                    slot_bone,
-                                    paint_bone,
-                                    WeightBrushOp::Replace,
-                                    next_v,
-                                    &setup_worlds,
-                                );
-                            }
-                        }
-                        WeightPaintTool::Decay => {
-                            let step = if paint_drag { 0.35 } else { 0.65 };
-                            for &(vi, f) in &hits {
-                                let cur = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
-                                if cur <= 1e-4 {
-                                    continue;
-                                }
-                                let factor = (1.0 - strength * f * step).clamp(0.0, 1.0);
-                                let next_v = cur * factor;
-                                let next_v = if next_v < 0.01 { 0.0 } else { next_v };
-                                paint_vertex_weight(
-                                    mesh,
-                                    vi,
-                                    slot_bone,
-                                    paint_bone,
-                                    WeightBrushOp::Replace,
-                                    next_v,
-                                    &setup_worlds,
-                                );
-                            }
-                        }
-                        WeightPaintTool::Add | WeightPaintTool::Subtract => {
-                            let op = if tool == WeightPaintTool::Add {
-                                WeightBrushOp::Add
-                            } else {
-                                WeightBrushOp::Subtract
-                            };
-                            for &(vi, f) in &hits {
-                                let amt = (strength * f * step_scale).clamp(0.01, 1.0);
-                                paint_vertex_weight(mesh, vi, slot_bone, paint_bone, op, amt, &setup_worlds);
-                            }
-                        }
-                        WeightPaintTool::Gradient
-                        | WeightPaintTool::Select
-                        | WeightPaintTool::HardBind
-                        | WeightPaintTool::Knife => {}
-                    }
+                    apply_weight_brush_to_slot(
+                        mesh,
+                        slot_bone,
+                        paint_bone,
+                        tool,
+                        falloff_mode,
+                        strength,
+                        step_scale,
+                        target_val,
+                        paint_drag,
+                        &hits,
+                        &setup_worlds,
+                    );
+                });
+            }
+            for (slot_idx, hits) in mirror_slot_hits {
+                let slot_bone = app.document.skeleton.slots[slot_idx].bone_index;
+                app.document.edit_mesh_weights(slot_idx, |mesh| {
+                    apply_weight_brush_to_slot(
+                        mesh,
+                        slot_bone,
+                        sym_bone,
+                        tool,
+                        falloff_mode,
+                        strength,
+                        step_scale,
+                        target_val,
+                        paint_drag,
+                        &hits,
+                        &setup_worlds,
+                    );
                 });
             }
             app.document.skeleton.sync_linked_meshes();
-            app.view.viewport_drag_dirty = true;
+            app.view.viewport_drag_dirty |= paint_drag;
             app.refresh_pose();
         }
     }
@@ -616,6 +626,7 @@ fn handle_weight_hard_bind(
             app.mesh.selected_mesh_vertex = Some(vi);
             app.mesh.mesh_selected_vertices = vec![vi];
             app.set_vertices_bone_weight(hit_slot, &[vi], paint_bone, target_w, true);
+            apply_mirrored_hard_bind_at(app, rect, pos, primary_slot_idx, target_slots, hit_slot, vi, paint_bone, target_w);
             app.status_message = if shift {
                 format!("已解绑顶点 #{vi} 的骨骼 '{bone_name}' 权重")
             } else {
@@ -638,6 +649,7 @@ fn handle_weight_hard_bind(
             app.mesh.selected_mesh_vertex = Some(vi);
             app.mesh.mesh_selected_vertices = vec![vi];
             app.set_vertices_bone_weight(hit_slot, &[vi], paint_bone, target_w, false);
+            apply_mirrored_hard_bind_at(app, rect, pos, primary_slot_idx, target_slots, hit_slot, vi, paint_bone, target_w);
         } else {
             app.mesh.mesh_box_select_start = Some(pos);
         }
@@ -662,6 +674,7 @@ fn handle_weight_hard_bind(
                 app.mesh.mesh_selected_vertices.push(vi);
             }
             app.set_vertices_bone_weight(hit_slot, &[vi], paint_bone, target_w, false);
+            apply_mirrored_hard_bind_at(app, rect, pos, primary_slot_idx, target_slots, hit_slot, vi, paint_bone, target_w);
             app.view.viewport_drag_dirty = true;
         }
     }
@@ -688,21 +701,66 @@ fn handle_weight_hard_bind(
                         hits_by_slot.push((si, verts));
                     }
                 }
-                if total > 0 {
-                    app.push_history_snapshot();
-                    for (si, verts) in &hits_by_slot {
-                        app.set_vertices_bone_weight(*si, verts, paint_bone, target_w, false);
-                    }
-                    if let Some((first_slot, first_verts)) = hits_by_slot.first() {
-                        app.selection.selected_slot = Some(*first_slot);
-                        app.mesh.mesh_selected_vertices = first_verts.clone();
-                        app.mesh.selected_mesh_vertex = first_verts.last().copied();
-                    }
-                    app.status_message = if shift {
-                        format!("已批量解绑框内 {total} 个顶点的骨骼 '{bone_name}' 权重")
+                if total > 0 || app.mesh.weight_mirror_x {
+                    let mut mirror_hits_by_slot: Vec<(usize, Vec<usize>)> = Vec::new();
+                    let mut mirror_total = 0usize;
+                    let sym_bone = if app.mesh.weight_mirror_x {
+                        let sb = resolve_symmetric_bone(app, paint_bone);
+                        let mrect = Rect::from_two_pos(
+                            mirror_screen_pos(app, rect, start),
+                            mirror_screen_pos(app, rect, end),
+                        );
+                        let mirror_slots = slots_with_mirror_partners(app, target_slots);
+                        for &si in &mirror_slots {
+                            let Some(screen_pts) = compute_mesh_screen_pts(app, rect, si) else {
+                                continue;
+                            };
+                            let primary_verts = if sb == paint_bone {
+                                hits_by_slot.iter().find(|(s, _)| *s == si).map(|(_, v)| v.as_slice())
+                            } else {
+                                None
+                            };
+                            let verts: Vec<usize> = screen_pts
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(vi, &sp)| {
+                                    if primary_verts.is_some_and(|pv| pv.contains(&vi)) {
+                                        return None;
+                                    }
+                                    mrect.contains(sp).then_some(vi)
+                                })
+                                .collect();
+                            if !verts.is_empty() {
+                                mirror_total += verts.len();
+                                mirror_hits_by_slot.push((si, verts));
+                            }
+                        }
+                        sb
                     } else {
-                        format!("已将框内 {total} 个顶点硬绑定 100% → '{bone_name}'")
+                        paint_bone
                     };
+                    let combined = total + mirror_total;
+                    if combined > 0 {
+                        app.push_history_snapshot();
+                        for (si, verts) in &hits_by_slot {
+                            app.set_vertices_bone_weight(*si, verts, paint_bone, target_w, false);
+                        }
+                        for (si, verts) in &mirror_hits_by_slot {
+                            app.set_vertices_bone_weight(*si, verts, sym_bone, target_w, false);
+                        }
+                        if let Some((first_slot, first_verts)) =
+                            hits_by_slot.first().or_else(|| mirror_hits_by_slot.first())
+                        {
+                            app.selection.selected_slot = Some(*first_slot);
+                            app.mesh.mesh_selected_vertices = first_verts.clone();
+                            app.mesh.selected_mesh_vertex = first_verts.last().copied();
+                        }
+                        app.status_message = if shift {
+                            format!("已批量解绑框内 {combined} 个顶点的骨骼 '{bone_name}' 权重")
+                        } else {
+                            format!("已将框内 {combined} 个顶点硬绑定 100% → '{bone_name}'")
+                        };
+                    }
                 }
             }
         } else {
@@ -1040,6 +1098,18 @@ pub(super) fn draw_mesh_and_weight_overlay(
             (Color32::from_rgba_unmultiplied(64, 216, 192, 42), Color32::from_rgb(76, 232, 198))
         };
         draw_select_box(painter, Rect::from_two_pos(start, cur), fill_c, stroke_c);
+        if is_weight_hard_bind && app.mesh.weight_mirror_x {
+            let mrect = Rect::from_two_pos(
+                mirror_screen_pos(app, rect, start),
+                mirror_screen_pos(app, rect, cur),
+            );
+            draw_select_box(
+                painter,
+                mrect,
+                Color32::from_rgba_unmultiplied(64, 212, 232, 34),
+                Color32::from_rgb(64, 212, 232),
+            );
+        }
     }
 
     // 5. 权重模式多骨组标记、主目标骨标牌、笔刷圆环与渐变刷预览线
@@ -1088,6 +1158,40 @@ pub(super) fn draw_mesh_and_weight_overlay(
             }
         }
 
+        // 实时 X 对称镜像绘制辅助线与对称骨环标记
+        let sym_bone = if app.mesh.weight_mirror_x {
+            let sb = resolve_symmetric_bone(app, paint_bone);
+            let axis_x = world_to_screen(rect, app.view.pan, app.view.zoom, 0.0, 0.0).x;
+            if axis_x >= rect.left() - 2.0 && axis_x <= rect.right() + 2.0 {
+                let sym_col = Color32::from_rgba_unmultiplied(64, 212, 232, 175);
+                let mut y = rect.top() + 8.0;
+                while y < rect.bottom() - 8.0 {
+                    let y2 = (y + 7.0).min(rect.bottom() - 8.0);
+                    painter.line_segment(
+                        [Pos2::new(axis_x, y), Pos2::new(axis_x, y2)],
+                        Stroke::new(1.3_f32, sym_col),
+                    );
+                    y += 13.0;
+                }
+                draw_tag_pill(
+                    &painter,
+                    rect,
+                    Pos2::new(axis_x + 6.0, rect.top() + 36.0),
+                    "X 对称轴",
+                    Color32::from_rgb(64, 212, 232),
+                );
+            }
+            if sb != paint_bone
+                && let Some(&sbw) = app.document.instance.world_transforms.get(sb)
+            {
+                let sbp = world_to_screen(rect, app.view.pan, app.view.zoom, sbw.tx, sbw.ty);
+                painter.circle_stroke(sbp, 8.5, Stroke::new(1.6_f32, Color32::from_rgb(64, 212, 232)));
+            }
+            Some(sb)
+        } else {
+            None
+        };
+
         if let Some((gs, ge)) = app.mesh.weight_gradient_drag {
             let col_s = Color32::from_rgb(255, 96, 136);
             let col_e = Color32::from_rgb(76, 216, 245);
@@ -1108,6 +1212,14 @@ pub(super) fn draw_mesh_and_weight_overlay(
                 egui::FontId::proportional(10.5),
                 col_e,
             );
+            if app.mesh.weight_mirror_x {
+                let mgs = mirror_screen_pos(app, rect, gs);
+                let mge = mirror_screen_pos(app, rect, ge);
+                let mcol = Color32::from_rgba_unmultiplied(64, 212, 232, 180);
+                painter.line_segment([mgs, mge], Stroke::new(1.8_f32, mcol));
+                painter.circle_stroke(mgs, 5.0, Stroke::new(1.5_f32, mcol));
+                painter.circle_stroke(mge, 5.0, Stroke::new(1.5_f32, mcol));
+            }
         } else if let Some(cursor) = hover_pos.filter(|p| rect.contains(*p))
             && app.mesh.weight_tool.is_brush()
             && app.mesh.weight_tool != WeightPaintTool::Gradient
@@ -1140,7 +1252,211 @@ pub(super) fn draw_mesh_and_weight_overlay(
                 egui::FontId::proportional(10.5),
                 col,
             );
+            if let Some(sb) = sym_bone {
+                let mcursor = mirror_screen_pos(app, rect, cursor);
+                let mcol = Color32::from_rgba_unmultiplied(64, 212, 232, 200);
+                painter.circle_stroke(mcursor, r, Stroke::new(1.3_f32, mcol));
+                painter.circle_stroke(
+                    mcursor,
+                    r * inner_ratio,
+                    Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(64, 212, 232, 105)),
+                );
+                let sb_name = app
+                    .document
+                    .skeleton
+                    .bones
+                    .get(sb)
+                    .map(|b| b.name.as_str())
+                    .unwrap_or("-");
+                painter.text(
+                    Pos2::new(mcursor.x + r * 0.72 + 4.0, mcursor.y - r * 0.72),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("镜像 · {sb_name}"),
+                    egui::FontId::proportional(10.0),
+                    mcol,
+                );
+            }
         }
+    }
+}
+
+// 按世界 X = 0 对称轴镜像屏幕光标坐标
+fn mirror_screen_pos(app: &SericApp, rect: Rect, pos: Pos2) -> Pos2 {
+    let w = screen_to_world(rect, app.view.pan, app.view.zoom, pos);
+    world_to_screen(rect, app.view.pan, app.view.zoom, -w.x, w.y)
+}
+
+// 查找指定骨骼在 X = 0 对称轴对侧的配对骨骼索引（单骨 O(B) 零分配查询）
+fn symmetric_bone_for(
+    app: &SericApp,
+    bone_idx: usize,
+    setup_worlds: Option<&[seric_core::Affine2D]>,
+) -> usize {
+    find_symmetric_bone(&app.document.skeleton.bones, setup_worlds, bone_idx, 0.0)
+}
+
+// 先按名称零成本匹配对称骨，未命中时再按装配世界坐标对称回退
+fn resolve_symmetric_bone(app: &SericApp, bone_idx: usize) -> usize {
+    let sb = symmetric_bone_for(app, bone_idx, None);
+    if sb == bone_idx && app.document.skeleton.bones.len() > 1 {
+        let setup_worlds = app.compute_setup_worlds();
+        symmetric_bone_for(app, bone_idx, Some(&setup_worlds))
+    } else {
+        sb
+    }
+}
+
+// 收集笔刷目标网格及其跨插槽对称配对网格（用于 X 对称镜像笔刷同时刷左右肢体）
+fn slots_with_mirror_partners(app: &SericApp, target_slots: &[usize]) -> Vec<usize> {
+    let mut out = target_slots.to_vec();
+    if app.mesh.weight_mirror_x {
+        for &si in target_slots {
+            if let Some(partner) = app.find_symmetric_mesh_slot(si)
+                && !out.contains(&partner)
+            {
+                out.push(partner);
+            }
+        }
+    }
+    out
+}
+
+// 开启实时 X 镜像时，硬绑顶点同步写入对侧对称顶点与对称骨骼
+#[allow(clippy::too_many_arguments)]
+fn apply_mirrored_hard_bind_at(
+    app: &mut SericApp,
+    rect: Rect,
+    pos: Pos2,
+    primary_slot_idx: usize,
+    target_slots: &[usize],
+    hit_slot: usize,
+    hit_vi: usize,
+    paint_bone: usize,
+    target_w: f32,
+) {
+    if !app.mesh.weight_mirror_x {
+        return;
+    }
+    let sym_bone = resolve_symmetric_bone(app, paint_bone);
+    let mpos = mirror_screen_pos(app, rect, pos);
+    let mirror_slots = slots_with_mirror_partners(app, target_slots);
+    if let Some((mslot, mvi)) =
+        pick_mesh_vertex_in_slots(app, rect, mpos, primary_slot_idx, &mirror_slots, HANDLE_PICK_PX)
+        && (mslot != hit_slot || mvi != hit_vi || sym_bone != paint_bone)
+    {
+        app.set_vertices_bone_weight(mslot, &[mvi], sym_bone, target_w, false);
+    }
+}
+
+// 对单个网格执行各类权重笔刷的统一运算（主笔刷与实时对称镜像笔刷共用）
+#[allow(clippy::too_many_arguments)]
+fn apply_weight_brush_to_slot(
+    mesh: &mut seric_core::MeshAttachment,
+    slot_bone: usize,
+    paint_bone: usize,
+    tool: WeightPaintTool,
+    falloff_mode: BrushFalloff,
+    strength: f32,
+    step_scale: f32,
+    target_val: f32,
+    paint_drag: bool,
+    hits: &[(usize, f32)],
+    setup_worlds: &[seric_core::Affine2D],
+) {
+    match tool {
+        WeightPaintTool::Smooth => {
+            let list: Vec<(usize, f32)> = hits
+                .iter()
+                .map(|&(vi, f)| (vi, (strength * f * step_scale).clamp(0.02, 0.85)))
+                .collect();
+            smooth_mesh_weights(mesh, slot_bone, Some(&list), 0.0, setup_worlds);
+        }
+        WeightPaintTool::Sharpen => {
+            for &(vi, f) in hits {
+                sharpen_vertex_weight(
+                    mesh,
+                    vi,
+                    (strength * f * step_scale).clamp(0.02, 1.0),
+                    slot_bone,
+                    setup_worlds,
+                );
+            }
+        }
+        WeightPaintTool::Replace => {
+            for &(vi, f) in hits {
+                let cur = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
+                let blend = (strength * f * if paint_drag { 0.45 } else { 1.0 }).clamp(0.02, 1.0);
+                let next_v = cur + (target_val - cur) * blend;
+                paint_vertex_weight(
+                    mesh,
+                    vi,
+                    slot_bone,
+                    paint_bone,
+                    WeightBrushOp::Replace,
+                    next_v,
+                    setup_worlds,
+                );
+            }
+        }
+        WeightPaintTool::Erase => {
+            for &(vi, f) in hits {
+                let cur = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
+                if cur <= 1e-4 {
+                    continue;
+                }
+                let next_v = if falloff_mode == BrushFalloff::Hard || f >= 0.65 {
+                    0.0
+                } else {
+                    let v = cur * (1.0 - f * strength.max(0.55));
+                    if v < 0.02 { 0.0 } else { v }
+                };
+                paint_vertex_weight(
+                    mesh,
+                    vi,
+                    slot_bone,
+                    paint_bone,
+                    WeightBrushOp::Replace,
+                    next_v,
+                    setup_worlds,
+                );
+            }
+        }
+        WeightPaintTool::Decay => {
+            let step = if paint_drag { 0.35 } else { 0.65 };
+            for &(vi, f) in hits {
+                let cur = vertex_bone_weight(mesh, vi, slot_bone, paint_bone);
+                if cur <= 1e-4 {
+                    continue;
+                }
+                let factor = (1.0 - strength * f * step).clamp(0.0, 1.0);
+                let next_v = cur * factor;
+                let next_v = if next_v < 0.01 { 0.0 } else { next_v };
+                paint_vertex_weight(
+                    mesh,
+                    vi,
+                    slot_bone,
+                    paint_bone,
+                    WeightBrushOp::Replace,
+                    next_v,
+                    setup_worlds,
+                );
+            }
+        }
+        WeightPaintTool::Add | WeightPaintTool::Subtract => {
+            let op = if tool == WeightPaintTool::Add {
+                WeightBrushOp::Add
+            } else {
+                WeightBrushOp::Subtract
+            };
+            for &(vi, f) in hits {
+                let amt = (strength * f * step_scale).clamp(0.01, 1.0);
+                paint_vertex_weight(mesh, vi, slot_bone, paint_bone, op, amt, setup_worlds);
+            }
+        }
+        WeightPaintTool::Gradient
+        | WeightPaintTool::Select
+        | WeightPaintTool::HardBind
+        | WeightPaintTool::Knife => {}
     }
 }
 

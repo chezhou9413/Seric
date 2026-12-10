@@ -108,7 +108,9 @@ pub(super) fn handle_special_attachment_points(
             Attachment::Path(_)
             | Attachment::Clipping(_)
             | Attachment::BoundingBox(_)
-            | Attachment::Point(_),
+            | Attachment::Point(_)
+            | Attachment::Particle(_)
+            | Attachment::Trail(_),
         ) => None,
         _ => {
             app.mesh.special_dragging = false;
@@ -185,7 +187,10 @@ pub(super) fn handle_special_attachment_points(
         // 3. Alt+左键在曲线/边上或空白处插入新节点
         if alt
             && response.clicked_by(egui::PointerButton::Primary)
-            && !matches!(app.document.attachment(slot_idx), Some(Attachment::Point(_)))
+            && !matches!(
+                app.document.attachment(slot_idx),
+                Some(Attachment::Point(_) | Attachment::Particle(_) | Attachment::Trail(_))
+            )
         {
             let wp = screen_to_world(rect, app.view.pan, app.view.zoom, pos);
             if let Some(closed) = path_bezier_closed {
@@ -339,10 +344,29 @@ pub(super) fn draw_special_interactive_handles(
             Stroke::new(if is_sel { 1.8_f32 } else { 1.1_f32 }, Color32::from_rgb(16, 20, 28)),
         );
         if is_sel || is_hov {
+            let tag = if matches!(app.document.attachment(slot_idx), Some(Attachment::Particle(_))) {
+                let lang = app.config.language;
+                match pi {
+                    0 => lang.text("位置", "Pos").to_string(),
+                    1 => lang.text("方向", "Dir").to_string(),
+                    2 => lang.text("张角", "Spread").to_string(),
+                    3 => lang.text("范围", "Size").to_string(),
+                    _ => format!("P{pi}"),
+                }
+            } else if matches!(app.document.attachment(slot_idx), Some(Attachment::Trail(_))) {
+                let lang = app.config.language;
+                match pi {
+                    0 => lang.text("柄端 A", "Tip A").to_string(),
+                    1 => lang.text("刃尖 B", "Tip B").to_string(),
+                    _ => format!("P{pi}"),
+                }
+            } else {
+                format!("P{pi}")
+            };
             painter.text(
                 Pos2::new(sp.x + 8.0, sp.y - 8.0),
                 egui::Align2::LEFT_BOTTOM,
-                format!("P{pi}"),
+                tag,
                 egui::FontId::proportional(10.0),
                 fill,
             );

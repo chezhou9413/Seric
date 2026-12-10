@@ -135,6 +135,8 @@ pub fn apply_theme_from_config(ctx: &egui::Context, cfg: &EditorConfig) {
     } else {
         egui::Visuals::dark()
     };
+    v.hyperlink_color = pal.accent_primary;
+    v.warn_fg_color = pal.accent_warm;
     v.override_text_color = Some(pal.text_primary);
     v.panel_fill = pal.bg_panel;
     v.window_fill = pal.bg_subpanel;
@@ -166,9 +168,9 @@ pub fn apply_theme_from_config(ctx: &egui::Context, cfg: &EditorConfig) {
     v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     v.widgets.inactive.corner_radius = r;
 
-    // 悬停加入通透象牙白细边高光，提升整体艺术呼吸感
+    // 悬停加入通透高光，亮色模式用略深纸面色提升按键可读性
     v.widgets.hovered.bg_fill = pal.bg_input_hover;
-    v.widgets.hovered.weak_bg_fill = pal.bg_elevated;
+    v.widgets.hovered.weak_bg_fill = if pal.is_light { pal.bg_input_hover } else { pal.bg_elevated };
     v.widgets.hovered.bg_stroke = Stroke::new(
         1.0_f32,
         if pal.is_light {
@@ -181,21 +183,66 @@ pub fn apply_theme_from_config(ctx: &egui::Context, cfg: &EditorConfig) {
     v.widgets.hovered.corner_radius = r;
 
     v.widgets.active.bg_fill = pal.bg_input_active;
-    v.widgets.active.weak_bg_fill = pal.bg_elevated;
+    v.widgets.active.weak_bg_fill = if pal.is_light { pal.bg_input_active } else { pal.bg_elevated };
     v.widgets.active.bg_stroke = Stroke::new(1.0_f32, pal.accent_primary);
     //egui 的加粗标题同样读取 active.fg_stroke，正文背景和按下背景都要能显示这个前景色。
     v.widgets.active.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     v.widgets.active.corner_radius = r;
 
+    v.widgets.open.bg_fill = pal.bg_subpanel;
+    v.widgets.open.weak_bg_fill = pal.bg_elevated;
+    v.widgets.open.bg_stroke = Stroke::new(1.0_f32, pal.accent_primary);
+    v.widgets.open.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
+    v.widgets.open.corner_radius = r;
+
     style.visuals = v;
+    ctx.set_theme(if pal.is_light {
+        egui::ThemePreference::Light
+    } else {
+        egui::ThemePreference::Dark
+    });
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style.clone());
     ctx.set_style(style);
 }
 
-//依照背景的相对亮度选择对比度较高的黑字或白字。
+//依照背景的相对亮度选择对比度较高的黑字或白字（半透明填充先与面板底色合成再判断）。
 pub fn text_on_fill(fill: Color32) -> Color32 {
-    let rgb = egui::Rgba::from(fill);
+    let eff = if fill.a() < 255 {
+        let bg = palette().bg_panel;
+        let inv_a = 1.0 - fill.a() as f32 / 255.0;
+        let comp = |premul: u8, b: u8| -> u8 {
+            (premul as f32 + b as f32 * inv_a).round().clamp(0.0, 255.0) as u8
+        };
+        Color32::from_rgb(
+            comp(fill.r(), bg.r()),
+            comp(fill.g(), bg.g()),
+            comp(fill.b(), bg.b()),
+        )
+    } else {
+        fill
+    };
+    let rgb = egui::Rgba::from(eff);
     let luminance = 0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b();
     if luminance > 0.179 { Color32::BLACK } else { Color32::WHITE }
+}
+
+// 将深色模式设计的亮彩/粉彩语义色在亮色主题下自动压深为高对比度墨彩，保证浅色底清晰易读
+pub fn ink_color(c: Color32) -> Color32 {
+    if !palette().is_light {
+        return c;
+    }
+    let luma = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+    if luma <= 118.0 {
+        return c;
+    }
+    let scale = (114.0 / luma).clamp(0.42, 0.85);
+    Color32::from_rgba_unmultiplied(
+        (c.r() as f32 * scale).round().clamp(0.0, 255.0) as u8,
+        (c.g() as f32 * scale).round().clamp(0.0, 255.0) as u8,
+        (c.b() as f32 * scale).round().clamp(0.0, 255.0) as u8,
+        c.a(),
+    )
 }
 
 fn palette_from_preset(preset: ThemePreset, font_size: f32, button_scale: f32, animations: bool) -> LivePalette {
@@ -278,22 +325,22 @@ fn palette_from_preset(preset: ThemePreset, font_size: f32, button_scale: f32, a
         ThemePreset::PaperLight => LivePalette {
             bg_panel: Color32::from_rgb(242, 240, 235),
             bg_subpanel: Color32::from_rgb(252, 251, 248),
-            bg_header: Color32::from_rgb(232, 229, 222),
-            bg_subheader: Color32::from_rgb(238, 236, 230),
-            bg_timeline: Color32::from_rgb(236, 234, 228),
+            bg_header: Color32::from_rgb(230, 227, 220),
+            bg_subheader: Color32::from_rgb(237, 235, 229),
+            bg_timeline: Color32::from_rgb(235, 233, 227),
             bg_input: Color32::from_rgb(255, 255, 255),
-            bg_input_hover: Color32::from_rgb(228, 232, 240),
-            bg_input_active: Color32::from_rgb(218, 224, 236),
-            bg_elevated: Color32::from_rgb(246, 244, 239),
-            border_dark: Color32::from_rgb(206, 202, 194),
-            border_subtle: Color32::from_rgb(214, 210, 202),
-            accent_primary: Color32::from_rgb(52, 112, 202),
-            accent_warm: Color32::from_rgb(212, 116, 48),
-            text_primary: Color32::from_rgb(30, 34, 42),
-            text_muted: Color32::from_rgb(104, 110, 122),
-            active_btn_fill: Color32::from_rgb(36, 42, 52),
+            bg_input_hover: Color32::from_rgb(224, 229, 238),
+            bg_input_active: Color32::from_rgb(212, 220, 234),
+            bg_elevated: Color32::from_rgb(245, 243, 238),
+            border_dark: Color32::from_rgb(190, 186, 178),
+            border_subtle: Color32::from_rgb(202, 198, 188),
+            accent_primary: Color32::from_rgb(32, 92, 186),
+            accent_warm: Color32::from_rgb(186, 88, 22),
+            text_primary: Color32::from_rgb(20, 24, 32),
+            text_muted: Color32::from_rgb(76, 84, 98),
+            active_btn_fill: Color32::from_rgb(32, 38, 48),
             active_btn_fg: Color32::from_rgb(252, 252, 254),
-            hover_sheen: Color32::from_rgba_unmultiplied(30, 40, 60, 14),
+            hover_sheen: Color32::from_rgba_unmultiplied(30, 40, 60, 16),
             is_light: true,
             mono_white_buttons: false,
             font_size,
@@ -338,6 +385,13 @@ fn palette_from_custom(
 ) -> LivePalette {
     let luma = 0.299 * bg[0] as f32 + 0.587 * bg[1] as f32 + 0.114 * bg[2] as f32;
     let is_light = luma > 135.0;
+    // 自定义浅色背景时若文字仍沿用默认浅白，自动强制转为深墨色避免浅底浅字看不清
+    let text_luma = 0.299 * text[0] as f32 + 0.587 * text[1] as f32 + 0.114 * text[2] as f32;
+    let eff_text = if (luma - text_luma).abs() < 78.0 {
+        if is_light { [22u8, 26, 34] } else { [236u8, 240, 248] }
+    } else {
+        text
+    };
     let shift = |rgb: [u8; 3], delta: i32| -> Color32 {
         Color32::from_rgb(
             (rgb[0] as i32 + delta).clamp(0, 255) as u8,
@@ -363,11 +417,11 @@ fn palette_from_custom(
         border_subtle: shift(bg, if is_light { -26 } else { 28 }),
         accent_primary: Color32::from_rgb(accent[0], accent[1], accent[2]),
         accent_warm: Color32::from_rgb(accent[0], accent[1], accent[2]),
-        text_primary: Color32::from_rgb(text[0], text[1], text[2]),
+        text_primary: Color32::from_rgb(eff_text[0], eff_text[1], eff_text[2]),
         text_muted: Color32::from_rgb(
-            ((text[0] as u16 * 3 + bg[0] as u16 * 2) / 5) as u8,
-            ((text[1] as u16 * 3 + bg[1] as u16 * 2) / 5) as u8,
-            ((text[2] as u16 * 3 + bg[2] as u16 * 2) / 5) as u8,
+            ((eff_text[0] as u16 * 3 + bg[0] as u16 * 2) / 5) as u8,
+            ((eff_text[1] as u16 * 3 + bg[1] as u16 * 2) / 5) as u8,
+            ((eff_text[2] as u16 * 3 + bg[2] as u16 * 2) / 5) as u8,
         ),
         active_btn_fill: Color32::from_rgb(accent[0], accent[1], accent[2]),
         active_btn_fg: if acc_luma > 165.0 { Color32::from_rgb(18, 20, 26) } else { Color32::WHITE },
@@ -414,7 +468,178 @@ pub fn sub_panel(
     ui.add_space(6.0);
 }
 
-// 渲染单轴带左侧色标的紧凑数值拖动条
+// 属性面板与表单统一左标签列宽，保证输入、下拉、滑杆与双轴控件严格垂直对齐
+pub const FORM_LABEL_W: f32 = 58.0;
+
+// 统一紧凑表单行高
+#[inline]
+pub fn form_row_height() -> f32 {
+    (20.0 * palette().button_scale).clamp(18.0, 26.0)
+}
+
+// 统一「左定宽标签 + 右占满控件」标准表单行（消除字数不同导致的控件左右锯齿）
+pub fn form_row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    add_control: impl FnOnce(&mut egui::Ui, f32) -> R,
+) -> R {
+    form_row_with_label_w(ui, label, FORM_LABEL_W, add_control)
+}
+
+// 指定左侧标签宽度的标准表单行（适合宽窗口导出/打包等长标签表单）
+pub fn form_row_with_label_w<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    label_w: f32,
+    add_control: impl FnOnce(&mut egui::Ui, f32) -> R,
+) -> R {
+    let pal = palette();
+    let row_h = form_row_height();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let lbl_rect_resp = ui.add_sized(
+            [label_w, row_h],
+            egui::Label::new(
+                egui::RichText::new(label)
+                    .size((pal.font_size - 1.0).max(10.0))
+                    .color(pal.text_muted),
+            )
+            .truncate(),
+        );
+        lbl_rect_resp.on_hover_text(label);
+        let ctrl_w = ui.available_width().max(44.0);
+        add_control(ui, ctrl_w)
+    })
+    .inner
+}
+
+// 统一「左定宽标签 + 右占满下拉框」控件（替代把标签放右侧的 ComboBox::from_label）
+pub fn form_combo<R>(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    label: &str,
+    selected_text: impl Into<egui::WidgetText>,
+    add_items: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    form_row(ui, label, |ui, w| {
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(w.max(64.0))
+            .selected_text(selected_text)
+            .show_ui(ui, add_items)
+            .inner
+    })
+}
+
+// 严格 2 等分参数行（左右各占 50%，内置短标签定宽对齐，告别杂乱折行）
+pub fn form_pair_row<A, B>(
+    ui: &mut egui::Ui,
+    label_a: &str,
+    add_a: impl FnOnce(&mut egui::Ui, f32) -> A,
+    label_b: &str,
+    add_b: impl FnOnce(&mut egui::Ui, f32) -> B,
+) -> (A, B) {
+    let pal = palette();
+    let row_h = form_row_height();
+    let total_w = ui.available_width().max(120.0);
+    if total_w < 190.0 {
+        let a = form_row(ui, label_a, add_a);
+        let b = form_row(ui, label_b, add_b);
+        return (a, b);
+    }
+    let gap = 8.0;
+    let half = ((total_w - gap) * 0.5).max(80.0);
+    let inner_lbl_w = (half * 0.42).clamp(38.0, 56.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        let a = ui
+            .allocate_ui_with_layout(
+                Vec2::new(half, row_h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_sized(
+                        [inner_lbl_w, row_h],
+                        egui::Label::new(
+                            egui::RichText::new(label_a)
+                                .size((pal.font_size - 1.2).max(10.0))
+                                .color(pal.text_muted),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(label_a);
+                    let cw = ui.available_width().max(36.0);
+                    add_a(ui, cw)
+                },
+            )
+            .inner;
+        let b = ui
+            .allocate_ui_with_layout(
+                Vec2::new(half, row_h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_sized(
+                        [inner_lbl_w, row_h],
+                        egui::Label::new(
+                            egui::RichText::new(label_b)
+                                .size((pal.font_size - 1.2).max(10.0))
+                                .color(pal.text_muted),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(label_b);
+                    let cw = ui.available_width().max(36.0);
+                    add_b(ui, cw)
+                },
+            )
+            .inner;
+        (a, b)
+    })
+    .inner
+}
+
+// 渲染等宽齐整的多列按钮网格行（每列宽度一致、高度统一，避免 small_button 挤成锯齿）
+pub fn equal_columns_row(
+    ui: &mut egui::Ui,
+    cols: usize,
+    gap: f32,
+    mut render_col: impl FnMut(&mut egui::Ui, usize, f32),
+) -> egui::Response {
+    let cols = cols.max(1);
+    let total_w = ui.available_width().max(60.0);
+    let col_w = ((total_w - gap * (cols.saturating_sub(1) as f32)) / cols as f32).max(28.0);
+    let row_h = (22.0 * palette().button_scale).clamp(20.0, 28.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for ci in 0..cols {
+            ui.allocate_ui_with_layout(
+                Vec2::new(col_w, row_h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    render_col(ui, ci, col_w);
+                },
+            );
+        }
+    })
+    .response
+}
+
+// 统一高度与内边距的齐整工具按钮（供 equal_columns_row 与操作条共用）
+pub fn tidy_button(ui: &mut egui::Ui, label: &str, width: f32) -> egui::Response {
+    let pal = palette();
+    let row_h = (22.0 * pal.button_scale).clamp(20.0, 28.0);
+    ui.add_sized(
+        [width.max(28.0), row_h],
+        egui::Button::new(
+            egui::RichText::new(label)
+                .size((pal.font_size - 1.0).max(10.0))
+                .color(pal.text_primary),
+        )
+        .corner_radius(CornerRadius::same(4)),
+    )
+}
+
+// 渲染单轴带左侧色标的紧凑数值拖动条（左侧总宽严格对齐 FORM_LABEL_W）
 pub fn axis_drag_value(
     ui: &mut egui::Ui,
     label: &str,
@@ -424,16 +649,30 @@ pub fn axis_drag_value(
     suffix: &str,
 ) -> egui::Response {
     let pal = palette();
-    let row_h = (19.0 * pal.button_scale).clamp(17.0, 26.0);
+    let row_h = form_row_height();
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
-        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, row_h - 1.0), egui::Sense::hover());
-        ui.painter().rect_filled(bar_rect, CornerRadius::same(1), axis_color);
-        ui.add_sized(
-            [42.0, row_h - 1.0],
-            egui::Label::new(egui::RichText::new(label).size(pal.font_size - 1.0).color(pal.text_muted))
-                .truncate(),
-        ).on_hover_text(label);
+        // 左侧色标 + 标签合计占满 FORM_LABEL_W，与 form_row / axis_pair_drag_value 严格同轴
+        ui.allocate_ui_with_layout(
+            Vec2::new(FORM_LABEL_W, row_h),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, row_h - 4.0), egui::Sense::hover());
+                ui.painter().rect_filled(bar_rect, CornerRadius::same(1), axis_color);
+                ui.add_sized(
+                    [(FORM_LABEL_W - 7.0).max(24.0), row_h],
+                    egui::Label::new(
+                        egui::RichText::new(label)
+                            .size((pal.font_size - 1.0).max(10.0))
+                            .color(pal.text_muted),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(label);
+            },
+        );
         let mut drag = egui::DragValue::new(value).speed(speed);
         if !suffix.is_empty() {
             drag = drag.suffix(suffix);
@@ -443,7 +682,7 @@ pub fn axis_drag_value(
     .inner
 }
 
-// 渲染紧凑的 X/Y 并排双列轴向拖动行，压缩面板垂直占用
+// 渲染紧凑的 X/Y 并排双列轴向拖动行（左标签宽度严格对齐 FORM_LABEL_W）
 #[allow(clippy::too_many_arguments)]
 pub fn axis_pair_drag_value(
     ui: &mut egui::Ui,
@@ -456,21 +695,26 @@ pub fn axis_pair_drag_value(
     col_y: Color32,
 ) -> (egui::Response, egui::Response) {
     let pal = palette();
-    let row_h = (19.0 * pal.button_scale).clamp(17.0, 26.0);
-    if ui.available_width() < 174.0 {
-        ui.label(group_label);
-        let rx = axis_drag_value(ui, "X", col_x, x, speed, suffix);
-        let ry = axis_drag_value(ui, "Y", col_y, y, speed, suffix);
+    let row_h = form_row_height();
+    if ui.available_width() < 186.0 {
+        let rx = axis_drag_value(ui, &format!("{group_label} X"), col_x, x, speed, suffix);
+        let ry = axis_drag_value(ui, &format!("{group_label} Y"), col_y, y, speed, suffix);
         return (rx, ry);
     }
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_sized(
-            [36.0, row_h],
-            egui::Label::new(egui::RichText::new(group_label).size(pal.font_size - 1.0).color(pal.text_muted))
-                .truncate(),
-        ).on_hover_text(group_label);
-        let half = ((ui.available_width() - 4.0) * 0.5).max(56.0);
+            [FORM_LABEL_W, row_h],
+            egui::Label::new(
+                egui::RichText::new(group_label)
+                    .size((pal.font_size - 1.0).max(10.0))
+                    .color(pal.text_muted),
+            )
+            .truncate(),
+        )
+        .on_hover_text(group_label);
+        let gap = 6.0;
+        let half = ((ui.available_width() - gap) * 0.5).max(52.0);
         let rx = mini_axis_cell(ui, "X", col_x, x, speed, suffix, half, row_h);
         let ry = mini_axis_cell(ui, "Y", col_y, y, speed, suffix, half, row_h);
         (rx, ry)
@@ -495,17 +739,17 @@ fn mini_axis_cell(
         |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
-            let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, row_h - 2.0), egui::Sense::hover());
+            let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, row_h - 4.0), egui::Sense::hover());
             ui.painter().rect_filled(bar, CornerRadius::same(1), axis_color);
             ui.add(
-                egui::Label::new(egui::RichText::new(tag).size(11.0).color(axis_color))
+                egui::Label::new(egui::RichText::new(tag).size(10.5).strong().color(axis_color))
                     .wrap_mode(egui::TextWrapMode::Extend),
             );
             let mut drag = egui::DragValue::new(value).speed(speed);
             if !suffix.is_empty() {
                 drag = drag.suffix(suffix);
             }
-            ui.add_sized([ui.available_width().max(36.0), row_h], drag)
+            ui.add_sized([ui.available_width().max(34.0), row_h], drag)
         },
     )
     .inner
@@ -519,17 +763,46 @@ pub fn fitted_text(ui: &egui::Ui, text: &str, font: FontId, color: Color32, widt
     ui.fonts(|fonts| fonts.layout_job(job))
 }
 
-//空间不足时将参数名放在滑杆上方，数值输入仍可直接点击。
-pub fn parameter_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, label: &str) -> egui::Response {
-    let label_width = ui.painter().layout_no_wrap(label.to_owned(), egui::TextStyle::Body.resolve(ui.style()), palette().text_primary).size().x;
-    let width = ui.available_width();
-    if width >= ui.spacing().slider_width + label_width + 62.0 {
-        ui.add(egui::Slider::new(value, range).text(label))
-    } else {
-        ui.vertical(|ui| {
-            ui.label(label);
-            ui.spacing_mut().slider_width = (width - 54.0).clamp(16.0, 124.0);
-            ui.add(egui::Slider::new(value, range))
-        }).inner
+// 统一「左定宽标签 + 右占满滑杆与数值」标准滑杆行（全编辑器滑杆左缘与输入框严格对齐）
+pub fn parameter_slider(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    label: &str,
+) -> egui::Response {
+    let pal = palette();
+    let row_h = form_row_height();
+    let total_w = ui.available_width().max(90.0);
+    if total_w < 156.0 {
+        return ui
+            .vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .size((pal.font_size - 1.0).max(10.0))
+                        .color(pal.text_muted),
+                );
+                ui.spacing_mut().slider_width = (total_w - 52.0).clamp(24.0, 120.0);
+                ui.add(egui::Slider::new(value, range))
+            })
+            .inner;
     }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_sized(
+            [FORM_LABEL_W, row_h],
+            egui::Label::new(
+                egui::RichText::new(label)
+                    .size((pal.font_size - 1.0).max(10.0))
+                    .color(pal.text_muted),
+            )
+            .truncate(),
+        )
+        .on_hover_text(label);
+        let right_w = ui.available_width().max(72.0);
+        // egui Slider 内部由「滑轨 + 数值框(约 46px)」组成，按剩余宽度精确铺满右侧
+        let val_box_w = 50.0_f32;
+        ui.spacing_mut().slider_width = (right_w - val_box_w).max(28.0);
+        ui.add(egui::Slider::new(value, range))
+    })
+    .inner
 }

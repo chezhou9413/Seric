@@ -279,6 +279,8 @@ pub fn convert_moc3_to_skeleton(
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
         audio_tracks: Vec::new(),
+        blend_pads: Vec::new(),
+        state_machine: None,
         auto_mesh_settings: Default::default(),
         update_order: Vec::new(),
         topology_revision: 0,
@@ -987,6 +989,7 @@ fn build_tracks_from_samples(
             rotate: if has_r { compact_f32_keys(&bone_rot[b_idx], 0.01) } else { Vec::new() },
             scale: if has_s { compact_vec2_keys(&bone_scale[b_idx], 5e-4) } else { Vec::new() },
             shear: if has_sh { compact_vec2_keys(&bone_shear[b_idx], 0.01) } else { Vec::new() },
+            ..Default::default()
         });
     }
 
@@ -1218,6 +1221,9 @@ fn convert_motion3_clip(
         transform_tracks: Vec::new(),
         path_tracks: Vec::new(),
         physics_tracks: Vec::new(),
+        particle_tracks: Vec::new(),
+        trail_tracks: Vec::new(),
+        blend_pad_tracks: Vec::new(),
         draw_order: Vec::new(),
         events: Vec::new(),
     }
@@ -1415,6 +1421,9 @@ fn build_parameter_sliders(
             transform_tracks: Vec::new(),
             path_tracks: Vec::new(),
             physics_tracks: Vec::new(),
+            particle_tracks: Vec::new(),
+            trail_tracks: Vec::new(),
+            blend_pad_tracks: Vec::new(),
             draw_order: Vec::new(),
             events: Vec::new(),
         });

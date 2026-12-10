@@ -17,7 +17,9 @@ mod mesh_tools;
 pub(crate) mod modal_transform;
 mod mode_hud;
 mod path_draw_ui;
+pub mod reference_ui;
 mod render;
+mod rulers;
 mod special_points_ui;
 
 use crate::app::{
@@ -43,6 +45,14 @@ use render::{
 pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
     let available = ui.available_size();
     let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
+    crate::ui::blend_pad_panel::update_blend_pad_cursor_tracking(app, ui.ctx(), rect);
+    if matches!(app.tutorial.current_step().map(|s| &s.goal), Some(seric_plugin_api::TutorialGoal::ActionEvent { event }) if event == "blend_pad_gaze_previewed")
+        && response.hovered()
+        && ui.input(|i| i.pointer.delta().length_sq() > 0.0 && i.pointer.hover_pos().is_some_and(|p| p.x > rect.center().x))
+        && app.document.skeleton.blend_pads.get(app.panels.selected_blend_pad).is_some_and(|pad| pad.enabled && pad.follow_cursor)
+    {
+        app.tutorial.push_event("blend_pad_gaze_previewed");
+    }
     let painter = ui.painter_at(rect);
 
     let bg_g = app.config.viewport_bg_gray;
@@ -59,7 +69,9 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
             OnionSkinLayer::InFront => {}
         }
     }
+    reference_ui::paint_reference_image(&painter, rect, app, false);
     draw_core_batches(&painter, rect, app);
+    reference_ui::paint_reference_image(&painter, rect, app, true);
     if show_onion {
         match app.config.onion_layer {
             OnionSkinLayer::InFront => draw_onion_skin_pass(&painter, rect, app, true, true),
@@ -133,11 +145,16 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
     mesh_subdivide_ui::draw_mesh_subdivide_overlay(&painter, rect, app);
     auto_mesh_ui::draw_auto_mesh_overlay(&painter, rect, app);
 
+    let ruler_consumed = rulers::show_rulers_and_guides(app, ui, rect);
+    let crop_consumed = rulers::show_export_crop_box(app, ui, rect);
+
     let path_drawing = app.view.path_draw.is_some();
     let bone_extruding = app.view.bone_extrude.is_some();
     let bone_subdividing = app.view.bone_subdivide.is_some();
     let mesh_subdividing = app.view.mesh_subdivide.is_some();
-    if modal_active {
+    if ruler_consumed || crop_consumed {
+        // 标尺拖出参考线或导出裁剪框角点拖拽时暂停画布骨骼交互
+    } else if modal_active {
         modal_transform::handle_modal_transform_input(app, rect, ui);
         modal_transform::draw_modal_transform_overlay(
             &painter,
@@ -243,6 +260,7 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
     if app.view.show_onion_popover {
         show_onion_skin_popover(app, ui, rect);
     }
+    reference_ui::show_reference_popover(app, ui, rect);
     if app.view.path_draw.is_some() {
         path_draw_ui::show_path_draw_hud(app, ui, rect);
     } else if app.view.bone_subdivide.is_some() {
@@ -1268,7 +1286,7 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                 false,
                                 theme::palette().accent_primary,
                                 theme::palette().text_primary,
-                                lang.text("切回骨骼姿态 K 帧 (Esc)", "Switch to Bone Pose (Esc)"),
+                                lang.text("切回骨骼姿态模式 (Esc)", "Switch to Bone Pose (Esc)"),
                             )
                             .clicked()
                             {
@@ -1384,7 +1402,7 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                     true,
                                     theme::palette().accent_primary,
                                     Color32::WHITE,
-                                    lang.text("骨骼姿态 K 帧模式", "Bone Pose Mode"),
+                                    lang.text("骨骼姿态模式", "Bone Pose Mode"),
                                 );
                                 let ffd_resp = svg_icons::svg_toggle_btn(
                                     ui,
@@ -1395,7 +1413,7 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                     Color32::from_rgb(76, 178, 255),
                                     Color32::from_rgb(108, 212, 255),
                                     lang.text(
-                                        "切换至变形帧动画模式（顶点/晶格/控制点 FFD 独立 K 帧）",
+                                        "切换至变形帧动画模式（顶点/晶格/控制点 FFD 独立记录关键帧）",
                                         "Switch to Deform Keyframe Mode (FFD)",
                                     ),
                                 );
@@ -1428,6 +1446,32 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                                 if resp.clicked() {
                                     app.view.tool = tool;
                                 }
+                            }
+                            let shear_resp = svg_icons::svg_toggle_btn(
+                                ui,
+                                SvgIcon::Curve,
+                                Vec2::new(32.0, 30.0),
+                                17.0,
+                                app.view.tool == TransformTool::Shear,
+                                border_col,
+                                theme::palette().text_primary,
+                                lang.text("斜切工具 (Shear)：拖拽直接调整骨骼 X/Y 斜切角", "Shear Tool: drag in viewport to skew bone X/Y shear"),
+                            );
+                            if shear_resp.clicked() {
+                                app.view.tool = TransformTool::Shear;
+                            }
+                            let pose_resp = svg_icons::svg_toggle_btn(
+                                ui,
+                                SvgIcon::Ik,
+                                Vec2::new(32.0, 30.0),
+                                17.0,
+                                app.view.tool == TransformTool::Pose,
+                                border_col,
+                                theme::palette().text_primary,
+                                lang.text("临时姿势链工具 (Pose)：免建 IK 直接拖拽弯曲整条骨骼链", "Pose Chain Tool: bend ancestor bone chain directly without creating permanent IK"),
+                            );
+                            if pose_resp.clicked() {
+                                app.view.tool = TransformTool::Pose;
                             }
                         }
                         WorkMode::MeshEdit => {

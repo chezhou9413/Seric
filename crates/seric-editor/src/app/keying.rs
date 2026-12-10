@@ -2,6 +2,7 @@
 
 use super::{EditorMode, SericApp, WorkMode};
 use crate::config::i18n::Language;
+use crate::config::keymap::ShortcutAction;
 use seric_core::{
     BoneControl, BoneData, BonePose, BoneTrack, Constraint, Curve, IkConstraint, IkTrack,
     InheritMode, KeyframeF32, KeyframeIk, KeyframePhysics, KeyframeTransform, KeyframeVec2,
@@ -294,6 +295,13 @@ impl SericApp {
             })
     }
 
+    // 检测当前骨架是否存在任意生效的粒子发射器插槽
+    pub fn has_active_particles(&self) -> bool {
+        (0..self.document.skeleton.slots.len()).any(|si| {
+            matches!(self.document.attachment(si), Some(seric_core::Attachment::Particle(_)))
+        })
+    }
+
     pub fn effective_ik_state(
         &self,
         constraint_idx: usize,
@@ -347,6 +355,19 @@ impl SericApp {
         PhysicsOverride::from_constraint(p)
     }
 
+    //时间标尺与教程使用同一套帧和节拍吸附规则。
+    pub(crate) fn snap_timeline_time(&self, raw_time: f32) -> f32 {
+        let duration = self.current_duration();
+        if self.audio.beat_snap {
+            let tracks = &self.document.skeleton.audio_tracks;
+            let (bpm, start) = tracks.iter().find(|track| !track.muted).or_else(|| tracks.first())
+                .map_or((120.0, 0.0), |track| (track.bpm, track.start_time));
+            self.audio.snap_time(raw_time, bpm, start).clamp(0.0, duration)
+        } else {
+            self.document.dopesheet.snap_frame_time(raw_time, self.config.default_fps.max(1), duration)
+        }
+    }
+
     // 跳转到指定播放时间并清理未落帧的临时手动姿态
     pub fn seek_to_time(&mut self, time: f32) {
         let dur = self.current_duration();
@@ -363,6 +384,9 @@ impl SericApp {
     pub fn clear_pending_manual_edits(&mut self) {
         self.document.dirty_bones.clear();
         self.document.pending_manual_poses.clear();
+        for (pad, coord) in self.document.skeleton.blend_pads.iter().zip(&mut self.document.instance.blend_pad_overrides) {
+            if !pad.follow_cursor { *coord = None; }
+        }
     }
 
     // 按指定通道批量应用骨骼姿态编辑（自动处理 Setup / Auto-Key / IK 链联动 / 未K脏标记）
@@ -468,7 +492,7 @@ impl SericApp {
                     } else {
                         String::new()
                     };
-                    let msg = format!("● 自动K帧 @ {time:.2}s [{ch_str}] → {names_preview}{extra_ik}");
+                    let msg = format!("● 自动插帧 @ {time:.2}s [{ch_str}] → {names_preview}{extra_ik}");
                     self.document.auto_key_feedback = Some((msg.clone(), 2.4));
                     self.status_message = msg;
                 } else {
@@ -485,8 +509,9 @@ impl SericApp {
                     self.document.instance.update_world_transforms(&self.document.skeleton);
                     self.rebuild_render_data();
                     let ch_str = channels.label(self.config.language);
+                    let key_lbl = self.config.keymap.label(ShortcutAction::InsertKeyframe);
                     self.status_message = format!(
-                        "已暂存修改 [{ch_str}]（未开自动插帧，共 {} 根待 K 帧，按 I 写入）",
+                        "已暂存修改 [{ch_str}]（未开自动插帧，共 {} 根待记录，按 {key_lbl} 写入）",
                         self.document.dirty_bones.len()
                     );
                 }
@@ -519,7 +544,12 @@ impl SericApp {
         };
 
         if channels.translate {
-            upsert_vec2(&mut track.translate, time, pose.x - setup.x, pose.y - setup.y, curve);
+            if track.has_separate_translate() {
+                upsert_f32(&mut track.translate_x, time, pose.x - setup.x, curve);
+                upsert_f32(&mut track.translate_y, time, pose.y - setup.y, curve);
+            } else {
+                upsert_vec2(&mut track.translate, time, pose.x - setup.x, pose.y - setup.y, curve);
+            }
         }
         if channels.rotate {
             upsert_f32(&mut track.rotate, time, pose.rotation - setup.rotation, curve);
@@ -527,10 +557,24 @@ impl SericApp {
         if channels.scale {
             let sx = if setup.scale_x.abs() > 1e-5 { pose.scale_x / setup.scale_x } else { 1.0 };
             let sy = if setup.scale_y.abs() > 1e-5 { pose.scale_y / setup.scale_y } else { 1.0 };
-            upsert_vec2(&mut track.scale, time, sx, sy, curve);
+            if track.has_separate_scale() {
+                upsert_f32(&mut track.scale_x, time, sx, curve);
+                upsert_f32(&mut track.scale_y, time, sy, curve);
+            } else {
+                upsert_vec2(&mut track.scale, time, sx, sy, curve);
+            }
         }
         if channels.shear {
-            upsert_vec2(&mut track.shear, time, pose.shear_x - setup.shear_x, pose.shear_y - setup.shear_y, curve);
+            if track.has_separate_shear() {
+                upsert_f32(&mut track.shear_x, time, pose.shear_x - setup.shear_x, curve);
+                upsert_f32(&mut track.shear_y, time, pose.shear_y - setup.shear_y, curve);
+            } else {
+                upsert_vec2(&mut track.shear, time, pose.shear_x - setup.shear_x, pose.shear_y - setup.shear_y, curve);
+            }
+        }
+        self.tutorial.push_event("bone_pose_keyed");
+        if channels.translate && self.tutorial.active.is_some() {
+            self.tutorial.push_event(format!("position_keyed:{bone_idx}"));
         }
     }
 
@@ -547,15 +591,21 @@ impl SericApp {
         {
             if channels.translate {
                 track.translate.retain(|k| (k.time - now).abs() > 0.025);
+                track.translate_x.retain(|k| (k.time - now).abs() > 0.025);
+                track.translate_y.retain(|k| (k.time - now).abs() > 0.025);
             }
             if channels.rotate {
                 track.rotate.retain(|k| (k.time - now).abs() > 0.025);
             }
             if channels.scale {
                 track.scale.retain(|k| (k.time - now).abs() > 0.025);
+                track.scale_x.retain(|k| (k.time - now).abs() > 0.025);
+                track.scale_y.retain(|k| (k.time - now).abs() > 0.025);
             }
             if channels.shear {
                 track.shear.retain(|k| (k.time - now).abs() > 0.025);
+                track.shear_x.retain(|k| (k.time - now).abs() > 0.025);
+                track.shear_y.retain(|k| (k.time - now).abs() > 0.025);
             }
         }
     }
@@ -573,16 +623,28 @@ impl SericApp {
         else {
             return false;
         };
-        if channel.translate && track.translate.iter().any(|k| (k.time - now).abs() < 0.025) {
+        if channel.translate
+            && (track.translate.iter().any(|k| (k.time - now).abs() < 0.025)
+                || track.translate_x.iter().any(|k| (k.time - now).abs() < 0.025)
+                || track.translate_y.iter().any(|k| (k.time - now).abs() < 0.025))
+        {
             return true;
         }
         if channel.rotate && track.rotate.iter().any(|k| (k.time - now).abs() < 0.025) {
             return true;
         }
-        if channel.scale && track.scale.iter().any(|k| (k.time - now).abs() < 0.025) {
+        if channel.scale
+            && (track.scale.iter().any(|k| (k.time - now).abs() < 0.025)
+                || track.scale_x.iter().any(|k| (k.time - now).abs() < 0.025)
+                || track.scale_y.iter().any(|k| (k.time - now).abs() < 0.025))
+        {
             return true;
         }
-        if channel.shear && track.shear.iter().any(|k| (k.time - now).abs() < 0.025) {
+        if channel.shear
+            && (track.shear.iter().any(|k| (k.time - now).abs() < 0.025)
+                || track.shear_x.iter().any(|k| (k.time - now).abs() < 0.025)
+                || track.shear_y.iter().any(|k| (k.time - now).abs() < 0.025))
+        {
             return true;
         }
         false
@@ -607,7 +669,7 @@ impl SericApp {
         }
         self.clear_pending_manual_edits();
         self.refresh_pose();
-        let msg = format!("已将 {count} 根待 K 骨骼的改动写入 {:.2}s 关键帧", self.document.instance.time);
+        let msg = format!("已将 {count} 根待记录骨骼的改动写入 {:.2}s 关键帧", self.document.instance.time);
         self.document.auto_key_feedback = Some((msg.clone(), 2.0));
         self.status_message = msg;
     }
@@ -851,6 +913,15 @@ impl SericApp {
                 curve,
             });
             track.mix.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
+        if self.tutorial.active.is_some() {
+            self.tutorial.push_event(format!("path_key:{constraint_idx}"));
+        }
+        self.tutorial.push_event("path_key_start");
+        if self.tutorial.active.is_some() && track.position.iter().any(|key|
+            (key.time - time).abs() >= 0.08 && (key.value - position).abs() >= 0.08)
+        {
+            self.tutorial.push_event("path_key_animated");
         }
         self.refresh_pose();
         let cname = self

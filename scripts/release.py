@@ -1,5 +1,6 @@
 """核对六个发行包，并将已核对的附件发布到对应源码提交。"""
 import argparse
+import configparser
 import hashlib
 import json
 import os
@@ -7,12 +8,40 @@ import re
 import subprocess
 import tarfile
 import tomllib
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import PurePosixPath
 
 from package_files import ROOT, file_sha256
 
 DIST = ROOT / "dist"
+
+
+def check_release_sources(version):
+    """核对各接入包声明的版本，以及本次标签对应的发布说明。"""
+    tag = "v" + version
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
+        raise ValueError(f"触发标签与工作区版本 {tag} 不符")
+    if not (ROOT / "docs/releases" / (tag + ".md")).read_text(encoding="utf-8").strip():
+        raise ValueError(f"{tag} 的发布说明为空")
+    runtimes = ROOT / "runtimes"
+    versions = {}
+    for package in ("seric-cocos", "seric-cocos/extensions/seric-character", "seric-web", "seric-unity"):
+        manifest = f"{package}/package.json"
+        versions[manifest] = json.loads((runtimes / manifest).read_text(encoding="utf-8"))["version"]
+    lock = json.loads((runtimes / "seric-cocos/package-lock.json").read_text(encoding="utf-8"))
+    versions["seric-cocos/package-lock.json"] = lock["version"]
+    versions["seric-cocos/package-lock.json (根包)"] = lock["packages"][""]["version"]
+    project = "seric-dotnet/Seric.Runtime.csproj"
+    versions[project] = ET.parse(runtimes / project).findtext("./PropertyGroup/Version")
+    godot = configparser.ConfigParser()
+    godot.read(runtimes / "seric-godot/plugin.cfg", encoding="utf-8")
+    versions["seric-godot/plugin.cfg"] = godot["plugin"]["version"].strip('"')
+    unreal = "seric-unreal/SericRuntime.uplugin"
+    versions[unreal] = json.loads((runtimes / unreal).read_text(encoding="utf-8"))["VersionName"]
+    for manifest, actual in versions.items():
+        if actual != version:
+            raise ValueError(f"{manifest} 的版本为 {actual}，工作区版本为 {version}")
 
 
 def checked_contents(path, version, shared):
@@ -46,6 +75,13 @@ def checked_contents(path, version, shared):
         if not {"LICENSE.txt", "licenses/dependencies.tsv"} <= files.keys():
             raise ValueError(f"{path.name} 缺少许可文件")
         if any(name in files for name in ("seric-editor.exe", "seric-editor", "Seric.app/Contents/MacOS/seric-editor")):
+            prefix = "Seric.app/Contents/Resources/" if "Seric.app/Contents/MacOS/seric-editor" in files else ""
+            tutorials = ROOT / "tutorials"
+            lessons = (tutorials / "official.txt").read_text(encoding="utf-8").splitlines()
+            for name in ("official.txt", "README.md", *lessons):
+                member = files.get(f"{prefix}tutorials/{name}")
+                if member is None or read(member).replace(b"\r\n", b"\n") != (tutorials / name).read_bytes().replace(b"\r\n", b"\n"):
+                    raise ValueError(f"{path.name} 中的教程文件 {name} 缺失或与源码不一致")
             for name in ("README.md", "README.en.md"):
                 if name not in files:
                     raise ValueError(f"{path.name} 缺少 {name}")
@@ -96,8 +132,6 @@ def publish(tag, hashes):
                          cwd=ROOT, capture_output=True, text=True)
     if ref.returncode == 0 and ref.stdout.strip() != sha:
         raise ValueError(f"{tag} 已指向其他提交")
-    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
-        raise ValueError("触发标签与工作区版本不符")
     repo = os.environ["GITHUB_REPOSITORY"]
     endpoint = f"repos/{repo}/releases"
     query = f'.[] | select(.tag_name == "{tag}") | {{id,draft,target_commitish}}'
@@ -121,9 +155,15 @@ def publish(tag, hashes):
 def main():
     """逐个核对正式附件，并在指定发布选项时创建公开版本。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--publish", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--publish", action="store_true")
+    mode.add_argument("--check-source", action="store_true", help="仅核对源码中的发行版本和发布说明")
     args = parser.parse_args()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    check_release_sources(version)
+    if args.check_source:
+        print(f"v{version} release metadata OK")
+        return
     tag = "v" + version
     names = [f"Seric-{version}-windows-x64.zip", f"Seric-{version}-linux-x86_64.tar.gz",
              f"Seric-{version}-Runtime-SDK.zip", f"com.seric.runtime-{version}.tgz",

@@ -7,8 +7,19 @@ namespace Seric.Runtime;
 //单次播放的轨道状态。
 public sealed record SericTrack(uint Track, ulong Entry, int Animation, float Time, float Start, float End, float Alpha, float Speed, bool Looping, int Queued, float MixTime, float MixDuration);
 
-//未设置的字段保持当前值。
-public sealed record SericTrackOptions(float? Time=null, float? Speed=null, float? Alpha=null, float? Start=null, float? End=null, bool? Looping=null);
+//未设置的字段保持当前值（speed 支持负数倒放）。
+public sealed record SericTrackOptions(
+    float? Time = null,
+    float? Speed = null,
+    float? Alpha = null,
+    float? Start = null,
+    float? End = null,
+    bool? Looping = null,
+    bool? HoldPrevious = null,
+    float? EventThreshold = null,
+    float? AttachmentThreshold = null,
+    float? DrawOrderThreshold = null,
+    bool? ShortestRotation = null);
 
 //保留关键帧作者输入的名称和三种参数。
 public sealed record SericMarker(string Name, float Time, [property: JsonPropertyName("int_value")] int Integer,

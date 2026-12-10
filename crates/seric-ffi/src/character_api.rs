@@ -7,13 +7,17 @@ use std::{ffi::c_char, ptr, slice};
 pub unsafe extern "C" fn seric_skeleton_name(data: *const SkeletonData, kind: u32, index: u32, out: *mut c_char, capacity: usize) -> usize {
     let Some(data) = (unsafe { data.as_ref() }) else { return 0 };
     let i = index as usize;
-    let name = match kind {
-        0 => data.bones.get(i).map(|v| &v.name),
-        1 => data.slots.get(i).map(|v| &v.name),
-        2 => data.animations.get(i).map(|v| &v.name),
-        3 => data.skins.get(i).map(|v| &v.name),
-        4 => data.textures.get(i).map(|v| &v.path),
-        5 => data.textures.get(i).map(|v| &v.name),
+    let name: Option<&str> = match kind {
+        0 => data.bones.get(i).map(|v| v.name.as_str()),
+        1 => data.slots.get(i).map(|v| v.name.as_str()),
+        2 => data.animations.get(i).map(|v| v.name.as_str()),
+        3 => data.skins.get(i).map(|v| v.name.as_str()),
+        4 => data.textures.get(i).map(|v| v.path.as_str()),
+        5 => data.textures.get(i).map(|v| v.name.as_str()),
+        6 => data.constraints.get(i).map(|v| v.name()),
+        7 => data.blend_pads.get(i).map(|v| v.name.as_str()),
+        8 => data.state_machine.as_ref().and_then(|sm| sm.states.get(i)).map(|v| v.name.as_str()),
+        9 => data.state_machine.as_ref().and_then(|sm| sm.parameters.get(i)).map(|v| v.name.as_str()),
         _ => None,
     };
     let Some(name) = name else { return 0 };

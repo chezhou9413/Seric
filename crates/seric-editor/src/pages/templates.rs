@@ -1,5 +1,6 @@
 // 首页内置 5 套开箱即用模版工程卡片元数据
 
+use crate::app::builtin_assets::BuiltinSprite;
 use crate::ui::svg_icons::SvgIcon;
 use seric_plugin_api::SandboxPreset;
 
@@ -8,6 +9,7 @@ use seric_plugin_api::SandboxPreset;
 pub struct ProjectTemplate {
     pub preset: SandboxPreset,
     pub icon: SvgIcon,
+    pub preview: BuiltinSprite,
     pub accent_rgb: [u8; 3],
     pub title_zh: &'static str,
     pub title_en: &'static str,
@@ -21,6 +23,7 @@ pub const STARTER_TEMPLATES: &[ProjectTemplate] = &[
     ProjectTemplate {
         preset: SandboxPreset::Blank,
         icon: SvgIcon::Plus,
+        preview: BuiltinSprite::BlankMascot,
         accent_rgb: [130, 178, 245],
         title_zh: "空白自由画布",
         title_en: "Blank Canvas",
@@ -32,6 +35,7 @@ pub const STARTER_TEMPLATES: &[ProjectTemplate] = &[
     ProjectTemplate {
         preset: SandboxPreset::HumanoidIk,
         icon: SvgIcon::Ik,
+        preview: BuiltinSprite::IkHead,
         accent_rgb: [64, 212, 186],
         title_zh: "双足角色 2-Bone IK",
         title_en: "Humanoid 2-Bone IK",
@@ -43,6 +47,7 @@ pub const STARTER_TEMPLATES: &[ProjectTemplate] = &[
     ProjectTemplate {
         preset: SandboxPreset::PhysicsPortrait,
         icon: SvgIcon::Physics,
+        preview: BuiltinSprite::PortraitHead,
         accent_rgb: [108, 186, 255],
         title_zh: "二次元物理飘带立绘",
         title_en: "Physics Ribbon Portrait",
@@ -54,6 +59,7 @@ pub const STARTER_TEMPLATES: &[ProjectTemplate] = &[
     ProjectTemplate {
         preset: SandboxPreset::MeshPractice,
         icon: SvgIcon::MeshGrid,
+        preview: BuiltinSprite::SoftRibbon,
         accent_rgb: [232, 114, 168],
         title_zh: "柔性网格与蒙皮练习",
         title_en: "Mesh & Weight Lab",
@@ -65,6 +71,7 @@ pub const STARTER_TEMPLATES: &[ProjectTemplate] = &[
     ProjectTemplate {
         preset: SandboxPreset::ProStudio,
         icon: SvgIcon::Layers,
+        preview: BuiltinSprite::ProHead,
         accent_rgb: [152, 134, 246],
         title_zh: "进阶换装与属性驱动工坊",
         title_en: "Pro Skins & Drivers Studio",
@@ -76,6 +83,7 @@ pub const STARTER_TEMPLATES: &[ProjectTemplate] = &[
     ProjectTemplate {
         preset: SandboxPreset::DemoFull,
         icon: SvgIcon::Animate,
+        preview: BuiltinSprite::DemoHead,
         accent_rgb: [244, 176, 76],
         title_zh: "丝线灵偶 · 跃起挥斩",
         title_en: "Seric Sprite Full Demo",

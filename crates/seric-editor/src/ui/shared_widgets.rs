@@ -162,6 +162,12 @@ pub fn onion_skin_settings_ui(ui: &mut egui::Ui, cfg: &mut EditorConfig) -> bool
     });
     dirty |= ui
         .checkbox(
+            &mut cfg.onion_selected_only,
+            lang.text("仅显示选中骨骼/部件残影 (Ghosting)", "Selected Bones/Slots Only (Ghosting)"),
+        )
+        .changed();
+    dirty |= ui
+        .checkbox(
             &mut cfg.onion_tint_enabled,
             lang.text("启用前后帧双色染色（取消则显示原图半透明残影）", "Tint Prev/Next Frames"),
         )

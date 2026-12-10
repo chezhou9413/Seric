@@ -8,7 +8,7 @@ use eframe::egui::{
     Vec2,
 };
 use seric_core::Vec2 as CoreVec2;
-use seric_plugin_api::{TutorialDemo, TutorialGoal, TutorialStep};
+use seric_plugin_api::{tutorial::{EffectCreationPreset, EffectKeyAction}, TutorialDemo, TutorialGoal, TutorialStep};
 use std::f32::consts::TAU;
 
 // 界面实景手势示范类型
@@ -24,8 +24,8 @@ enum LiveGesture {
     ScrubAndKey,
 }
 
-struct ResolvedFocus {
-    rect: Rect,
+pub(super) struct ResolvedFocus {
+    pub(super) rect: Rect,
     is_canvas: bool,
     in_open_menu: bool,
     callout: Option<&'static str>,
@@ -33,15 +33,10 @@ struct ResolvedFocus {
     bone_anchor: Option<(Pos2, Pos2)>,
 }
 
-// 供步骤引导卡在布局前查询当前高亮目标区域，实现自动避让不挡按钮
-pub(super) fn current_avoid_rect(app: &SericApp) -> Option<Rect> {
-    if app.tutorial_highlight_target().is_none() {
-        return None;
-    }
-    let active_step = app.tutorial.active.as_ref().and_then(|a| {
-        (!a.completed).then(|| a.chapter.steps.get(a.step_index)).flatten()
-    })?;
-    resolve_focus(app, active_step).map(|f| f.rect)
+//卡片避让和聚光绘制使用同一次目标解析。
+pub(super) fn current_focus(app: &SericApp) -> Option<ResolvedFocus> {
+    app.tutorial_highlight_target()?;
+    resolve_focus(app, app.tutorial.current_step()?)
 }
 
 //让卡片始终位于聚光层之上，遮罩本身不参与指针命中。
@@ -53,22 +48,9 @@ fn focus_painter(ctx: &egui::Context, card: LayerId) -> egui::Painter {
 }
 
 //绘制聚光遮罩和手势，并按卡片的实际位置连接指引线。
-pub fn paint_tutorial_focus(app: &mut SericApp, ctx: &egui::Context, dt: f32, card: LayerId) {
-    let suppress = app.tutorial_highlight_target().is_none();
-    let active_step = app.tutorial.active.as_ref().and_then(|a| {
-        if a.completed {
-            None
-        } else {
-            a.chapter.steps.get(a.step_index).cloned()
-        }
-    });
-
-    let resolved = if suppress {
-        None
-    } else {
-        active_step.as_ref().and_then(|s| resolve_focus(app, s))
-    };
-
+pub(super) fn paint_tutorial_focus(
+    app: &mut SericApp, ctx: &egui::Context, dt: f32, card: LayerId, resolved: Option<ResolvedFocus>,
+) {
     let target_alpha = if resolved.is_some() && app.tutorial.focus_mode {
         1.0
     } else {
@@ -85,6 +67,13 @@ pub fn paint_tutorial_focus(app: &mut SericApp, ctx: &egui::Context, dt: f32, ca
         return;
     };
 
+    let show_gesture = app.tutorial.show_demo_anim && app.tutorial.current_step().is_some_and(|step|
+        step.demo.is_some() || !matches!(step.goal, TutorialGoal::ClickNext));
+    if !show_gesture && app.tutorial.spotlight_alpha == 0.0 && !app.tutorial.focus_mode {
+        app.tutorial.spotlight_rect = None;
+        return;
+    }
+
     // 在步骤切换或子目标切换时平滑过渡聚光灯窗口
     let smooth_rect = match app.tutorial.spotlight_rect {
         Some(prev) => lerp_rect(prev, focus.rect, 1.0 - (-14.0 * dt.clamp(0.001, 0.05)).exp()),
@@ -96,16 +85,18 @@ pub fn paint_tutorial_focus(app: &mut SericApp, ctx: &egui::Context, dt: f32, ca
     let pal = theme::palette();
     let t = ctx.input(|i| i.time) as f32;
     let menu_open = app.tutorial.any_menu_open
-        || app.panels.show_lipsync_window
         || ctx.memory(|m| m.any_popup_open())
         || app.view.viewport_context_menu.is_some()
         || app.document.curve_editor.context_menu.is_some()
         || app.view.show_onion_popover
         || app.view.show_fade_popover;
 
-    // 菜单展开时绝不铺暗幕遮挡下拉项；若目标正好在展开菜单内部，仅绘清晰呼吸金框精准标出该菜单项
-    if menu_open {
-        if focus.in_open_menu {
+    let tool_open = app.panels.show_lipsync_window || app.panels.show_state_machine_window
+        || app.panels.show_retarget_window || app.panels.show_blend_pad_window
+        || app.tutorial.frame_targets.contains_key("plugin_floating_window");
+    //菜单展开时只标记菜单项，工具浮窗中也能看到指向主界面的下一步。
+    if menu_open || tool_open {
+        if !menu_open || focus.in_open_menu {
             let menu_painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("seric_tut_menu_ring")));
             let pulse = (t * 4.8).sin() * 0.5 + 0.5;
             let ring_col = with_alpha(pal.accent_warm, (185.0 + pulse * 70.0) as u8);
@@ -122,12 +113,19 @@ pub fn paint_tutorial_focus(app: &mut SericApp, ctx: &egui::Context, dt: f32, ca
     }
     let painter = focus_painter(ctx, card);
 
-    let pad = if focus.is_canvas || smooth_rect.width() > 260.0 {
+    let near_edge = smooth_rect.top() < screen.top() + 8.0
+        || smooth_rect.left() < screen.left() + 8.0
+        || smooth_rect.bottom() > screen.bottom() - 8.0
+        || smooth_rect.right() > screen.right() - 8.0;
+    let pad = if focus.is_canvas || smooth_rect.width() > 260.0 || near_edge {
         2.0
     } else {
-        6.0
+        5.0
     };
-    let hole = smooth_rect.expand(pad).intersect(screen);
+    // 贴近屏幕边缘的目标（如顶栏「工具」菜单）保持四边对称留白，避免上边被裁切导致视觉下偏
+    let safe_bounds = screen.shrink(2.0);
+    let hole = smooth_rect.expand(pad).intersect(if safe_bounds.is_positive() { safe_bounds } else { screen });
+    if !hole.is_positive() { return; }
     let scrim_mul = app.tutorial.spotlight_alpha;
 
     // 1. 四周柔和聚光灯暗幕（纯绘制层，不吞噬任何真实点击或快捷键）
@@ -217,7 +215,7 @@ pub fn paint_tutorial_focus(app: &mut SericApp, ctx: &egui::Context, dt: f32, ca
     }
 
     // 4. 在目标位置播放实景手势示范动画（当用户鼠标靠近操作点时自动淡化避让）
-    if app.tutorial.show_demo_anim {
+    if show_gesture {
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         paint_live_gesture(&painter, hole, &focus, pointer, pal, t);
     }
@@ -236,6 +234,10 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
         .map(|b| b.name.as_str())
         .unwrap_or("");
 
+    let play_goal = matches!(&step.goal, TutorialGoal::TogglePlayback | TutorialGoal::PlayCurrentClip)
+        || matches!(&step.goal, TutorialGoal::ActionEvent { event } if event == "animation_playing");
+    let wireframe_goal = matches!(&step.goal, TutorialGoal::ToggleGridOrWireframe)
+        || matches!(&step.goal, TutorialGoal::ActionEvent { event } if event == "mesh_wireframe_hidden");
     let (target_id, gesture, callout) = match &step.goal {
         TutorialGoal::BoneTransformed { .. }
             if matches!(app.work_mode(), WorkMode::MeshEdit | WorkMode::WeightPaint) =>
@@ -246,6 +248,9 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 "先切回「物体」或「动画」模式",
             )
         }
+        TutorialGoal::BoneTransformed { .. } if app.is_slot_focused_in_setup() => (
+            "outliner_panel", LiveGesture::ClickButton, "先在大纲层级树选中目标骨骼",
+        ),
         TutorialGoal::BoneTransformed { .. } if app.view.modal_transform.is_some() => (
             "viewport_canvas",
             LiveGesture::DragMove,
@@ -288,6 +293,9 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 "在画布拖动调整骨骼",
             ),
         },
+        TutorialGoal::BoneSelected { .. } => (
+            "outliner_goal_bone", LiveGesture::ClickButton, "在大纲层级树选中步骤指定的骨骼",
+        ),
         TutorialGoal::ConstraintCountIncreased { kind }
             if kind.as_deref() == Some("ik")
                 && step.highlight_target.as_deref() == Some("manual_ik") =>
@@ -319,7 +327,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
             }
         }
         TutorialGoal::PhysicsOnBone { bone } if selected_bone_name != bone.as_str() => (
-            "outliner_panel",
+            "outliner_goal_bone",
             LiveGesture::ClickButton,
             "先在大纲层级树选中目标骨骼",
         ),
@@ -337,12 +345,15 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
             if app.physics.rig_filter_selected_only && selected_bone_name != bone.as_str() =>
         {
             (
-                "outliner_panel",
+                "outliner_goal_bone",
                 LiveGesture::ClickButton,
                 "先在大纲层级树选中目标骨骼",
             )
         }
-        TutorialGoal::BonePositionKeys { bone, count } => {
+        TutorialGoal::PhysicsParameter { .. } => (
+            "physics_parameter", LiveGesture::ClickButton, "调整步骤中指定骨骼的物理参数",
+        ),
+        TutorialGoal::BonePositionKeys { bone, count, time } => {
             if app.work_mode() != WorkMode::Animate {
                 (
                     "mode_animate",
@@ -351,10 +362,14 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             } else if selected_bone_name != bone.as_str() {
                 (
-                    "outliner_panel",
+                    "outliner_goal_bone",
                     LiveGesture::ClickButton,
                     "先在大纲层级树选中目标骨骼",
                 )
+            } else if time.is_some() && app.document.playing {
+                ("timeline_play", LiveGesture::ClickButton, "暂停播放")
+            } else if time.is_some_and(|t| !super::goals::near_lesson_time(app, t)) {
+                lesson_ruler_focus(app)
             } else {
                 let now = app.document.instance.time;
                 let bone_idx = app.selection.selected_bone;
@@ -366,14 +381,14 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                     .is_some_and(|a| {
                         a.bone_tracks.iter().any(|t| {
                             t.bone_index == bone_idx
-                                && t.translate.iter().any(|k| (k.time - now).abs() >= 0.08)
+                                && super::goals::position_key_times(t).any(|time| (time - now).abs() >= 0.08)
                         })
                     });
-                if *count > 1 && !has_other_time {
+                if time.is_none() && *count > 1 && !has_other_time {
                     (
                         "timeline_bar",
                         LiveGesture::ScrubAndKey,
-                        "先在底部时间轴把播放头拖到另一个时间点（如 0.9s）",
+                        "在底部标尺选择卡片指定的时间",
                     )
                 } else {
                     (
@@ -418,8 +433,8 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
             LiveGesture::MeshEdit,
             "拖动晶格角点、操控钉或网格顶点做变形",
         ),
-        TutorialGoal::MeshModified
-            if step.id.contains("ffd") && app.work_mode() != WorkMode::Animate =>
+        TutorialGoal::ActionEvent { event }
+            if event == "deform_key_created" && app.work_mode() != WorkMode::Animate =>
         {
             (
                 "mode_animate",
@@ -427,7 +442,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 "先切到「动画」模式 ({ToggleMode})",
             )
         }
-        TutorialGoal::MeshModified if step.id.contains("ffd") && !app.view.anim_deform_mode => {
+        TutorialGoal::ActionEvent { event } if event == "deform_key_created" && !app.view.anim_deform_mode => {
             if !app.can_enter_edit_mode() {
                 (
                     "outliner_panel",
@@ -442,6 +457,9 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             }
         }
+        TutorialGoal::ActionEvent { event } if event == "deform_key_created" => (
+            "viewport_canvas", LiveGesture::MeshEdit, "拖动晶格角点、操控钉或网格顶点做变形",
+        ),
         TutorialGoal::MeshModified if app.work_mode() != WorkMode::MeshEdit => {
             if !app.can_enter_edit_mode() {
                 (
@@ -457,8 +475,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             }
         }
-        TutorialGoal::ToggleGridOrWireframe
-            if step.highlight_target.as_deref() == Some("btn_wireframe")
+        _ if wireframe_goal && step.highlight_target.as_deref() == Some("btn_wireframe")
                 && !app.is_mesh_viewport_active() =>
         {
             if app.can_enter_edit_mode() {
@@ -469,9 +486,9 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             } else {
                 (
-                    "btn_grid",
+                    "outliner_panel",
                     LiveGesture::ClickButton,
-                    "点这里切换坐标网格显隐",
+                    "先在大纲点选一张图像/网格插槽",
                 )
             }
         }
@@ -512,7 +529,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 (
                     "btn_key_draw_order",
                     LiveGesture::ClickButton,
-                    "点「K 绘制顺序」记录当前帧",
+                    "点「记录绘制顺序」写入当前帧",
                 )
             }
         }
@@ -537,6 +554,23 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             }
         }
+        TutorialGoal::PathPositionKey { time, min, max } => {
+            if app.work_mode() != WorkMode::Animate {
+                ("mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})")
+            } else if app.document.playing {
+                ("timeline_play", LiveGesture::ClickButton, "暂停播放")
+            } else if !super::goals::near_lesson_time(app, *time) {
+                lesson_ruler_focus(app)
+            } else if app.panels.prop_tab != PropertyTab::Rig {
+                ("prop_tab_rig", LiveGesture::ClickButton, "先切到右侧「约束」页签")
+            } else if app.document.skeleton.constraints.iter().enumerate().any(|(i, c)| {
+                matches!(c, seric_core::Constraint::Path(path) if (*min..=*max).contains(&app.effective_path_state(i, path).0))
+            }) {
+                ("btn_key_path", LiveGesture::ClickButton, "记录路径帧")
+            } else {
+                ("slider_path_position", LiveGesture::DragMove, "把路径进度调到卡片指定的范围")
+            }
+        }
         TutorialGoal::ActionEvent { event } if event == "path_key_start" => {
             if app.work_mode() != WorkMode::Animate {
                 (
@@ -554,7 +588,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 (
                     "btn_key_path",
                     LiveGesture::ClickButton,
-                    "先在当前起点点「K 路径帧」记下第 1 帧",
+                    "先在当前起点点「记录路径帧」记下第 1 帧",
                 )
             }
         }
@@ -590,7 +624,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                     (
                         "btn_key_path",
                         LiveGesture::ClickButton,
-                        "先在当前起点点「K 路径帧」记下第 1 帧",
+                        "先在当前起点点「记录路径帧」记下第 1 帧",
                     )
                 } else if !has_other_time {
                     (
@@ -628,9 +662,8 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                     .current_animation
                     .and_then(|i| app.document.skeleton.animations.get(i));
                 let has_other_time = anim.is_some_and(|a| {
-                    a.deform_tracks
-                        .iter()
-                        .any(|t| t.keys.iter().any(|k| (k.time - now).abs() >= 0.08))
+                    a.deform_tracks.iter().any(|t| Some(t.slot_index) == app.selection.selected_slot
+                        && t.keys.iter().any(|k| (k.time - now).abs() >= 0.08))
                 });
                 if !has_other_time {
                     (
@@ -647,45 +680,16 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 }
             }
         }
-        TutorialGoal::ActionEvent { event } if event == "plugin_action:rotate_step" => {
-            if app.panels.prop_tab != PropertyTab::Bone {
-                (
-                    "prop_tab_bone",
-                    LiveGesture::ClickButton,
-                    "先切到右侧「骨骼」页签",
-                )
-            } else if app.tutorial.frame_targets.contains_key("plugin_panel_bone") {
-                (
-                    "plugin_panel_bone",
-                    LiveGesture::ClickButton,
-                    "点击插件卡片里的「应用旋转」按钮",
-                )
+        TutorialGoal::ActionEvent { event } if event.starts_with("plugin_action:") => {
+            let target = step.highlight_target.as_deref()?;
+            if target == "plugin_panel_bone" && app.panels.prop_tab != PropertyTab::Bone {
+                ("prop_tab_bone", LiveGesture::ClickButton, "先切到右侧「骨骼」页签")
+            } else if target == "plugin_floating_window" && !app.tutorial.frame_targets.contains_key(target) {
+                ("topbar_plugins", LiveGesture::ClickButton, "从「插件」菜单打开本课的工具窗口")
+            } else if target == "plugin_panel_bone" && !app.tutorial.frame_targets.contains_key(target) {
+                ("properties_rail", LiveGesture::ClickButton, "向下滚动右侧属性栏，找到本课的插件面板")
             } else {
-                (
-                    "properties_rail",
-                    LiveGesture::ClickButton,
-                    "向下滚动右侧「骨骼」面板找到插件卡片并点「应用旋转」",
-                )
-            }
-        }
-        TutorialGoal::ActionEvent { event } if event == "plugin_action:open_toolkit_window" => (
-            "topbar_plugins",
-            LiveGesture::ClickButton,
-            "点顶栏「插件 → 官方示范工具集 → 打开示范浮窗工具箱」",
-        ),
-        TutorialGoal::ActionEvent { event } if event == "plugin_action:add_float_anim" => {
-            if app.tutorial.frame_targets.contains_key("plugin_floating_window") {
-                (
-                    "plugin_floating_window",
-                    LiveGesture::ClickButton,
-                    "在弹出的插件浮窗里点击「悬浮动画」",
-                )
-            } else {
-                (
-                    "topbar_plugins",
-                    LiveGesture::ClickButton,
-                    "从顶栏「插件」重新打开示范浮窗工具箱",
-                )
+                (target, LiveGesture::ClickButton, "")
             }
         }
         TutorialGoal::ActionEvent { event } if event == "key_mesh_deform" => {
@@ -705,7 +709,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 (
                     "btn_hud_key_deform",
                     LiveGesture::ClickButton,
-                    "点底部「K 变形帧」或按 {InsertKeyframe} 写入变形帧",
+                    "点底部「插入变形帧」或按 {InsertKeyframe} 写入变形帧",
                 )
             }
         }
@@ -745,8 +749,11 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             }
         }
-        TutorialGoal::TogglePlayback
-            if step.highlight_target.as_deref() == Some("btn_lipsync_play") =>
+        TutorialGoal::PlayCurrentClip if app.tutorial.active.as_ref().is_some_and(|active|
+            active.baseline.animation != app.document.instance.current_animation) => (
+            "timeline_clip", LiveGesture::ClickButton, "在动作列表选回刚编辑的动作",
+        ),
+        _ if play_goal && step.highlight_target.as_deref() == Some("btn_lipsync_play") =>
         {
             if app.panels.show_lipsync_window {
                 (
@@ -762,7 +769,11 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 )
             }
         }
-        TutorialGoal::KeyframeCountIncreased
+        _ if play_goal && app.work_mode() != WorkMode::Animate
+            && !app.tutorial.frame_targets.contains_key("timeline_play") => (
+            "mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})",
+        ),
+        TutorialGoal::KeyframeCountIncreased | TutorialGoal::BonePoseKeyed
             if step.highlight_target.as_deref() != Some("btn_key_path") =>
         {
             if app.work_mode() != WorkMode::Animate {
@@ -804,7 +815,7 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
                 (
                     "btn_key_path",
                     LiveGesture::ClickButton,
-                    "调「路径进度」后点「K 路径帧」记录沿轨关键帧",
+                    "调「路径进度」后点「记录路径帧」记录沿轨关键帧",
                 )
             }
         }
@@ -817,6 +828,385 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
             "btn_add_point",
             LiveGesture::ClickButton,
             "点大纲底部「+ 新建...」→ 挂点",
+        ),
+        TutorialGoal::EffectKey { action, time } => {
+            let (hud, properties, label, particle) = match action {
+                EffectKeyAction::StopEmission => ("hud_particle_stop", "property_particle_stop", "停止发射", true),
+                EffectKeyAction::Burst => ("hud_particle_burst", "property_particle_burst", "瞬时爆发", true),
+                EffectKeyAction::StartTrail => ("hud_trail_start", "property_trail_start", "开启拖尾", false),
+                EffectKeyAction::CutTrail => ("hud_trail_cut", "property_trail_cut", "断开拖尾", false),
+            };
+            let slot = app.selection.selected_slot.and_then(|i| app.document.attachment(i));
+            if app.work_mode() != WorkMode::Animate {
+                ("mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})")
+            } else if app.document.playing {
+                ("timeline_play", LiveGesture::ClickButton, "暂停播放")
+            } else if particle && !matches!(slot, Some(seric_core::Attachment::Particle(_))) {
+                ("outliner_panel", LiveGesture::ClickButton, "先在大纲层级树点选刚才创建的粒子插槽")
+            } else if !particle && !matches!(slot, Some(seric_core::Attachment::Trail(_))) {
+                ("outliner_panel", LiveGesture::ClickButton, "先在大纲层级树选中刀光拖尾插槽")
+            } else if !super::goals::near_lesson_time(app, *time) {
+                lesson_ruler_focus(app)
+            } else if app.tutorial.frame_targets.contains_key(hud) {
+                (hud, LiveGesture::ClickButton, label)
+            } else if app.panels.prop_tab != PropertyTab::Slot {
+                ("prop_tab_slot", LiveGesture::ClickButton, "先切到右侧「图像」页签找到「时间轴关键帧」按钮")
+            } else {
+                (properties, LiveGesture::ClickButton, label)
+            }
+        }
+        TutorialGoal::EffectCreated { bone, .. } if selected_bone_name != bone => (
+            "outliner_goal_bone", LiveGesture::ClickButton, "先在大纲层级树选中目标骨骼",
+        ),
+        TutorialGoal::EffectCreated { preset, .. } => match preset {
+            EffectCreationPreset::Sparks if app.tutorial.frame_targets.contains_key("menu_sparks") =>
+                ("menu_sparks", LiveGesture::ClickButton, "火星 / 火花 (Sparks)"),
+            EffectCreationPreset::Sparks =>
+                ("btn_add_particle", LiveGesture::ClickButton, "点大纲底部「+ 新建...」→ 粒子发射器"),
+            EffectCreationPreset::SwordSlash if app.tutorial.frame_targets.contains_key("menu_sword_slash") =>
+                ("menu_sword_slash", LiveGesture::ClickButton, "弯月刀光 (Sword Slash)"),
+            EffectCreationPreset::SwordSlash =>
+                ("btn_add_trail", LiveGesture::ClickButton, "点大纲底部「+ 新建...」→ 刀光与丝带拖尾"),
+        },
+        TutorialGoal::ActionEvent { event } if event == "particle_created" && step.highlight_target.as_deref() == Some("menu_sparks") && app.tutorial.frame_targets.contains_key("menu_sparks") => (
+            "menu_sparks", LiveGesture::ClickButton, "火星 / 火花 (Sparks)",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "particle_created" => (
+            "btn_add_particle",
+            LiveGesture::ClickButton,
+            "点大纲底部「+ 新建...」→ 粒子发射器",
+        ),
+        TutorialGoal::ActionEvent { event } if matches!(event.as_str(), "particle_modified" | "particle_glow_dust_applied") => {
+            let has_ptl_sel = app
+                .selection
+                .selected_slot
+                .and_then(|si| app.document.attachment(si))
+                .is_some_and(|a| matches!(a, seric_core::Attachment::Particle(_)));
+            if !has_ptl_sel {
+                (
+                    "outliner_panel",
+                    LiveGesture::ClickButton,
+                    "先在大纲层级树点选刚才创建的粒子插槽",
+                )
+            } else if app.panels.prop_tab != PropertyTab::Slot {
+                (
+                    "prop_tab_slot",
+                    LiveGesture::ClickButton,
+                    "先切到右侧「图像」页签展开粒子面板",
+                )
+            } else if event == "particle_glow_dust_applied" && app.tutorial.frame_targets.contains_key("preset_glow_dust") {
+                ("preset_glow_dust", LiveGesture::ClickButton, "光尘")
+            } else if app.tutorial.frame_targets.contains_key("panel_particle_presets") {
+                (
+                    "panel_particle_presets",
+                    LiveGesture::ClickButton,
+                    "点一个其他预设按钮，或切换发射形状 / 世界空间（拖尾）",
+                )
+            } else {
+                (
+                    "properties_rail",
+                    LiveGesture::ClickButton,
+                    "向下滚动右侧「图像」面板，点选粒子预设或调整发射参数",
+                )
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "particle_key_created" => {
+            let has_ptl_sel = app
+                .selection
+                .selected_slot
+                .and_then(|si| app.document.attachment(si))
+                .is_some_and(|a| matches!(a, seric_core::Attachment::Particle(_)));
+            if app.work_mode() != WorkMode::Animate {
+                (
+                    "mode_animate",
+                    LiveGesture::ClickButton,
+                    "先切到「动画」模式 ({ToggleMode})",
+                )
+            } else if !has_ptl_sel {
+                (
+                    "outliner_panel",
+                    LiveGesture::ClickButton,
+                    "先在大纲层级树选中粒子插槽",
+                )
+            } else if app.tutorial.frame_targets.contains_key("btn_hud_particle_key") {
+                (
+                    "btn_hud_particle_key",
+                    LiveGesture::ClickButton,
+                    "点这里（或右侧粒子面板）的「停止发射 / 瞬时爆发」插入第 1 帧",
+                )
+            } else if app.panels.prop_tab != PropertyTab::Slot {
+                (
+                    "prop_tab_slot",
+                    LiveGesture::ClickButton,
+                    "先切到右侧「图像」页签找到「时间轴关键帧」按钮",
+                )
+            } else if app.tutorial.frame_targets.contains_key("btn_particle_keys") {
+                (
+                    "btn_particle_keys",
+                    LiveGesture::ClickButton,
+                    "点「停止发射 (0%)」或「插入瞬时爆发」写入第 1 帧",
+                )
+            } else {
+                (
+                    "properties_rail",
+                    LiveGesture::ClickButton,
+                    "向下滚动右侧面板点「时间轴关键帧」按钮",
+                )
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "particle_key_animated" => {
+            let has_ptl_sel = app
+                .selection
+                .selected_slot
+                .and_then(|si| app.document.attachment(si))
+                .is_some_and(|a| matches!(a, seric_core::Attachment::Particle(_)));
+            if app.work_mode() != WorkMode::Animate {
+                (
+                    "mode_animate",
+                    LiveGesture::ClickButton,
+                    "先切到「动画」模式 ({ToggleMode})",
+                )
+            } else if !has_ptl_sel {
+                (
+                    "outliner_panel",
+                    LiveGesture::ClickButton,
+                    "先在大纲层级树选中粒子插槽",
+                )
+            } else {
+                let now = app.document.instance.time;
+                let track = super::goals::selected_particle_track(app);
+                let has_any = track.is_some_and(|t| !t.rate_scale.is_empty() || !t.burst.is_empty());
+                let has_other_time = track.is_some_and(|t| t.rate_scale.iter().chain(&t.burst)
+                    .any(|k| (k.time - now).abs() >= 0.08));
+                if has_any && !has_other_time {
+                    (
+                        "timeline_bar",
+                        LiveGesture::ScrubAndKey,
+                        "先在底部时间轴把播放头拖到另一个时间点（如 0.5s 挥斩瞬间）",
+                    )
+                } else if app.tutorial.frame_targets.contains_key("btn_hud_particle_key") {
+                    (
+                        "btn_hud_particle_key",
+                        LiveGesture::ClickButton,
+                        "点「开启发射 / 停止发射 / 瞬时爆发」写入第 2 个粒子关键帧",
+                    )
+                } else if app.tutorial.frame_targets.contains_key("btn_particle_keys") {
+                    (
+                        "btn_particle_keys",
+                        LiveGesture::ClickButton,
+                        "点这里的「时间轴关键帧」按钮写入第 2 帧",
+                    )
+                } else {
+                    (
+                        "properties_rail",
+                        LiveGesture::ClickButton,
+                        "点右侧「时间轴关键帧」按钮写入第 2 帧",
+                    )
+                }
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "trail_created" && step.highlight_target.as_deref() == Some("menu_sword_slash") && app.tutorial.frame_targets.contains_key("menu_sword_slash") => (
+            "menu_sword_slash", LiveGesture::ClickButton, "弯月刀光 (Sword Slash)",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "trail_created" => (
+            "btn_add_trail",
+            LiveGesture::ClickButton,
+            "点大纲底部「+ 新建...」→ 刀光与丝带拖尾",
+        ),
+        TutorialGoal::ActionEvent { event } if matches!(event.as_str(), "trail_modified" | "trail_energy_arc_applied") => {
+            let has_tr_sel = app
+                .selection
+                .selected_slot
+                .and_then(|si| app.document.attachment(si))
+                .is_some_and(|a| matches!(a, seric_core::Attachment::Trail(_)));
+            if !has_tr_sel {
+                ("outliner_panel", LiveGesture::ClickButton, "先在大纲层级树选中刀光拖尾插槽")
+            } else if app.panels.prop_tab != PropertyTab::Slot {
+                ("prop_tab_slot", LiveGesture::ClickButton, "切到右侧「图像」页签展开刀光面板")
+            } else if event == "trail_energy_arc_applied" && app.tutorial.frame_targets.contains_key("preset_energy_arc") {
+                ("preset_energy_arc", LiveGesture::ClickButton, "奥术弧光")
+            } else if app.tutorial.frame_targets.contains_key("panel_trail_presets") {
+                ("panel_trail_presets", LiveGesture::ClickButton, "切换预设、颜色、宽度或绑定贴图")
+            } else {
+                ("properties_rail", LiveGesture::ClickButton, "滚动右侧「图像」面板调整刀光参数")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "trail_key_created" => {
+            let has_tr_sel = app
+                .selection
+                .selected_slot
+                .and_then(|si| app.document.attachment(si))
+                .is_some_and(|a| matches!(a, seric_core::Attachment::Trail(_)));
+            if app.work_mode() != WorkMode::Animate {
+                ("mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})")
+            } else if !has_tr_sel {
+                ("outliner_panel", LiveGesture::ClickButton, "先在大纲层级树选中刀光拖尾插槽")
+            } else if app.tutorial.frame_targets.contains_key("btn_hud_trail_key") {
+                ("btn_hud_trail_key", LiveGesture::ClickButton, "点「开启拖尾 / 断开拖尾」写入第 1 帧")
+            } else if app.tutorial.frame_targets.contains_key("btn_trail_keys") {
+                ("btn_trail_keys", LiveGesture::ClickButton, "点右侧「开启拖尾 / 断开拖尾」写入第 1 帧")
+            } else {
+                ("properties_rail", LiveGesture::ClickButton, "切到右侧「图像」面板写入拖尾关键帧")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "trail_key_animated" => {
+            let has_tr_sel = app
+                .selection
+                .selected_slot
+                .and_then(|si| app.document.attachment(si))
+                .is_some_and(|a| matches!(a, seric_core::Attachment::Trail(_)));
+            if app.work_mode() != WorkMode::Animate {
+                ("mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})")
+            } else if !has_tr_sel {
+                ("outliner_panel", LiveGesture::ClickButton, "先在大纲层级树选中刀光拖尾插槽")
+            } else {
+                let now = app.document.instance.time;
+                let track = super::goals::selected_trail_track(app);
+                let has_any = track.is_some_and(|t| !t.active.is_empty());
+                let has_other = track.is_some_and(|t| t.active.iter().any(|k| (k.time - now).abs() >= 0.08));
+                if has_any && !has_other {
+                    ("timeline_bar", LiveGesture::ScrubAndKey, "先把底部播放头拖到另一个时间点（如 0.55s）")
+                } else if app.tutorial.frame_targets.contains_key("btn_hud_trail_key") {
+                    ("btn_hud_trail_key", LiveGesture::ClickButton, "点「开启拖尾 / 断开拖尾」写入第 2 帧")
+                } else {
+                    ("btn_trail_keys", LiveGesture::ClickButton, "点「开启拖尾 / 断开拖尾」写入第 2 帧")
+                }
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "blend_pad_pose_editing" => {
+            if app.work_mode() != WorkMode::Animate {
+                ("mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})")
+            } else if app.document.playing {
+                ("timeline_play", LiveGesture::ClickButton, "暂停播放")
+            } else {
+                ("timeline_auto_key", LiveGesture::ClickButton, "关闭自动关键帧")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "blend_pad_head_rotated" => (
+            "viewport_canvas", LiveGesture::DragRotate, "拖动旋转环或按 {ToolRotate} 转动",
+        ),
+        TutorialGoal::ActionEvent { event } if matches!(event.as_str(),
+            "blend_pad_at_right" | "blend_pad_at_center" | "blend_pad_right_captured" | "blend_pad_gaze_previewed"
+        ) => {
+            if !app.panels.show_blend_pad_window && app.panels.prop_tab != PropertyTab::Rig {
+                ("btn_open_blend_pad", LiveGesture::ClickButton, "点顶栏「工具 → 2.5D 姿态混合盘...」")
+            } else {
+                match event.as_str() {
+                    "blend_pad_right_captured" => ("btn_blend_pad_capture", LiveGesture::ClickButton, "录制姿态到此点"),
+                    "blend_pad_gaze_previewed" if app.document.skeleton.blend_pads.get(app.panels.selected_blend_pad).is_some_and(|pad| pad.follow_cursor) => (
+                        "viewport_canvas", LiveGesture::DragMove, "把鼠标移向画布右侧",
+                    ),
+                    "blend_pad_gaze_previewed" => ("blend_pad_gaze", LiveGesture::ClickButton, "鼠标视线跟随"),
+                    "blend_pad_at_right" => ("panel_blend_pad", LiveGesture::DragMove, "把摇杆拖到最右侧的点"),
+                    _ => ("panel_blend_pad", LiveGesture::DragMove, "先把摇杆移回中心 (0, 0)"),
+                }
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "blend_pad_multi_samples" && app.work_mode() != WorkMode::Animate => (
+            "mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "blend_pad_created" => {
+            if app.panels.prop_tab != PropertyTab::Rig && !app.panels.show_blend_pad_window {
+                ("prop_tab_rig", LiveGesture::ClickButton, "先切到右侧「约束与换装」页签")
+            } else {
+                ("btn_add_blend_pad", LiveGesture::ClickButton, "+ 5点转向盘")
+            }
+        }
+        TutorialGoal::ActionEvent { event }
+            if matches!(event.as_str(), "blend_pad_sample_added" | "blend_pad_center_captured" | "blend_pad_multi_samples") =>
+        {
+            if app.panels.prop_tab != PropertyTab::Rig && !app.panels.show_blend_pad_window {
+                ("prop_tab_rig", LiveGesture::ClickButton, "先切到右侧「约束与换装」页签")
+            } else if let Some(pad) = app.document.skeleton.blend_pads.get(app.panels.selected_blend_pad)
+                && event == "blend_pad_multi_samples" && pad.x.abs().max(pad.y.abs()) <= 0.1
+            {
+                ("panel_blend_pad", LiveGesture::DragMove, "先把摇杆拖到侧面，再调整头部骨骼")
+            } else if let Some(pad) = app.document.skeleton.blend_pads.get(app.panels.selected_blend_pad)
+                && event == "blend_pad_center_captured" && pad.x.abs().max(pad.y.abs()) > 0.1
+            {
+                ("panel_blend_pad", LiveGesture::DragMove, "先把摇杆移回中心 (0, 0)")
+            } else {
+                ("btn_blend_pad_capture", LiveGesture::ClickButton, "点「录制姿态到此点」记录当前骨骼姿态")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "blend_pad_moved" => {
+            if app.panels.prop_tab != PropertyTab::Rig && !app.panels.show_blend_pad_window {
+                ("prop_tab_rig", LiveGesture::ClickButton, "切到右侧「约束与换装」页签操作混合盘")
+            } else {
+                ("panel_blend_pad", LiveGesture::DragMove, "在 2D 摇杆盘内拖动，或勾选「鼠标视线跟随」")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if matches!(event.as_str(), "blend_pad_keyed" | "blend_pad_manual_xy_keyed") => {
+            if app.work_mode() != WorkMode::Animate {
+                ("mode_animate", LiveGesture::ClickButton, "先切到「动画」模式 ({ToggleMode})")
+            } else if app.panels.prop_tab != PropertyTab::Rig && !app.panels.show_blend_pad_window {
+                ("prop_tab_rig", LiveGesture::ClickButton, "切到右侧「约束与换装」页签找到混合盘")
+            } else if event == "blend_pad_manual_xy_keyed" && app.document.skeleton.blend_pads.get(app.panels.selected_blend_pad).is_some_and(|pad| pad.follow_cursor) {
+                ("blend_pad_gaze", LiveGesture::ClickButton, "关闭鼠标视线跟随")
+            } else {
+                ("btn_blend_pad_key", LiveGesture::ClickButton, "点「写入混合盘关键帧」把当前 XY 写入时间轴")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event.starts_with("sm_") && !app.panels.show_state_machine_window => (
+            "btn_open_state_machine", LiveGesture::ClickButton, "点顶栏「工具 → 动画状态机与试玩台...」",
+        ),
+        TutorialGoal::ActionEvent { event } if event.starts_with("retarget_") && !app.panels.show_retarget_window => (
+            "btn_open_retarget", LiveGesture::ClickButton, "点「跨骨架动作重定向...」打开工具",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "animation_playing" => (
+            "timeline_play", LiveGesture::ClickButton, "点播放或按 {PlayPause}",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "sm_initialized" => (
+            "btn_sm_autogen",
+            LiveGesture::ClickButton,
+            "点浮窗顶部的「智能生成状态机」",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "sm_entry_inspected" => (
+            "sm_entry", LiveGesture::ClickButton, "点带 ★ 的入口节点",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "sm_attack_played" => {
+            if app.panels.state_machine_playtest {
+                ("sm_fire_trigger", LiveGesture::ClickButton, "按 J 或点击 attack")
+            } else {
+                ("btn_sm_playtest", LiveGesture::ClickButton, "点浮窗顶部的「开启键盘试玩」")
+            }
+        }
+        TutorialGoal::ActionEvent { event } if event == "sm_inspected" => (
+            "sm_canvas",
+            LiveGesture::ClickButton,
+            "在节点画布点选或拖拽任意状态节点或过渡箭头",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "sm_playtest_stopped" => (
+            "btn_sm_playtest", LiveGesture::ClickButton, "停止试玩",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "sm_playtest_started" => (
+            "btn_sm_playtest",
+            LiveGesture::ClickButton,
+            "点浮窗顶部的「开启键盘试玩」",
+        ),
+        TutorialGoal::ActionEvent { event } if event == "retarget_first_clip_selected"
+            || (event == "retarget_first_clip_applied" && !app.panels.retarget.only_first_clip_selected()) => (
+            "retarget_choose_clip", LiveGesture::ClickButton, "",
+        ),
+        TutorialGoal::ActionEvent { event } if matches!(event.as_str(), "retarget_applied" | "retarget_first_clip_applied") => (
+            "btn_retarget_exec",
+            LiveGesture::ClickButton,
+            "点弹窗底部的「迁移选中动画到当前骨架」",
+        ),
+        TutorialGoal::OpenPopup { popup } if popup.eq_ignore_ascii_case("retarget") => {
+            if app.tutorial.frame_targets.contains_key("btn_open_retarget") {
+                ("btn_open_retarget", LiveGesture::ClickButton, "点「跨骨架动作重定向...」打开工具")
+            } else {
+                ("topbar_tools", LiveGesture::ClickButton, "点顶栏「工具 → 跨骨架动作重定向...」")
+            }
+        }
+        TutorialGoal::OpenPopup { popup } if popup.eq_ignore_ascii_case("blend_pad") => (
+            "btn_open_blend_pad", LiveGesture::ClickButton, "点顶栏「工具 → 2.5D 姿态混合盘...」",
+        ),
+        TutorialGoal::OpenPopup { popup } if popup.eq_ignore_ascii_case("state_machine") => (
+            "btn_open_state_machine",
+            LiveGesture::ClickButton,
+            "点顶栏「工具 → 动画状态机与试玩台...」",
         ),
         TutorialGoal::BoneCountIncreased => (
             "btn_add_bone",
@@ -858,7 +1248,16 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
         }
     };
 
-    let in_open_menu = app.tutorial.menu_item_targets.contains_key(target_id);
+    let (target_id, callout) = if target_id == "outliner_goal_bone" && !app.tutorial.frame_targets.contains_key(target_id) {
+        if app.selection.outliner_tab != OutlinerTab::Hierarchy {
+            ("outliner_tab_hierarchy", "先打开大纲的层级树")
+        } else {
+            ("outliner_search", "在大纲搜索框输入卡片里的骨骼名，再点选结果")
+        }
+    } else {
+        (target_id, callout)
+    };
+    let in_open_menu = app.tutorial.menu_item_targets.contains(target_id);
     let rect = lookup_target_with_fallback(app, target_id)?;
     let is_canvas = target_id == "viewport_canvas";
     // 绝不对整块空白画布绘制指向空气的「点击这里」气泡
@@ -883,35 +1282,49 @@ fn resolve_focus(app: &SericApp, step: &TutorialStep) -> Option<ResolvedFocus> {
     })
 }
 
-fn lookup_target_with_fallback(app: &SericApp, id: &str) -> Option<Rect> {
-    if let Some(&r) = app.tutorial.menu_item_targets.get(id) {
-        return Some(r);
+//目标时间移出当前视野时，先引导用户平移或缩放标尺。
+fn lesson_ruler_focus(app: &SericApp) -> (&'static str, LiveGesture, &'static str) {
+    if app.tutorial.frame_targets.contains_key("lesson_ruler_offscreen") {
+        ("lesson_ruler_offscreen", LiveGesture::PanZoom, "在标尺上用 Shift 加滚轮平移，或用 Ctrl 加滚轮缩小，找到目标时间")
+    } else {
+        ("lesson_key_time", LiveGesture::ClickButton, "在标尺上点亮框的位置")
     }
+}
+
+fn lookup_target_with_fallback(app: &SericApp, id: &str) -> Option<Rect> {
     if let Some(&r) = app.tutorial.frame_targets.get(id) {
         return Some(r);
     }
     let fallback = match id {
         "mode_setup" | "mode_animate" | "mode_mesh" | "mode_weight" => "topbar_modes",
-        "btn_projects" | "btn_curve" | "btn_texture_tool" | "btn_diagnostics" | "btn_diag_fix_all"
+        "btn_projects" | "btn_curve" | "btn_texture_tool" | "btn_diagnostics"
         | "btn_export" | "btn_preferences" => {
             "topbar_utils"
         }
-        "topbar_edit" | "topbar_plugins" => "topbar_file",
+        "btn_open_state_machine" | "btn_open_blend_pad" | "btn_open_retarget" => "topbar_tools",
         "tool_select" | "tool_move" | "tool_rotate" | "tool_scale" | "btn_tpanel_ffd" => {
             "viewport_t_panel"
         }
         "btn_grid" | "btn_wireframe" | "btn_onion_skin" => "viewport_overlays",
-        "btn_scene_dup" | "outliner_scene_header" | "btn_key_draw_order"
-        | "outliner_tab_hierarchy" | "outliner_tab_draw_order" | "btn_new_menu"
-        | "btn_add_bone" | "btn_create_ik" | "manual_ik" | "single_physics"
-        | "btn_add_path_constraint" | "btn_add_bbox" | "btn_add_point" => "outliner_panel",
+        "lesson_key_time" | "lesson_ruler_offscreen" | "timeline_auto_key" => "timeline_bar",
+        "property_particle_stop" | "property_particle_burst" | "property_trail_start" | "property_trail_cut" => "properties_rail",
+        "sm_entry" | "sm_fire_trigger" => "sm_canvas",
+        "outliner_goal_bone" | "outliner_search" => "outliner_panel",
+        "btn_scene_dup" => "outliner_scene_header",
+        "outliner_scene_header" | "btn_key_draw_order" | "outliner_tab_hierarchy"
+        | "outliner_tab_draw_order" | "btn_new_menu" => "outliner_panel",
+        "btn_add_bone" | "btn_create_ik" | "manual_ik" | "single_physics"
+        | "btn_add_path_constraint" | "btn_add_bbox" | "btn_add_point" | "btn_add_particle"
+        | "btn_add_trail" => "btn_new_menu",
         "hud_weight_bone" | "btn_hud_ffd_lattice" | "btn_hud_ffd_pins"
-        | "btn_hud_ffd_vertex" | "btn_hud_key_deform" | "plugin_floating_window" => "viewport_canvas",
+        | "btn_hud_ffd_vertex" | "btn_hud_key_deform" | "btn_hud_particle_key"
+        | "btn_hud_trail_key" => "viewport_canvas",
         "prop_tab_bone" | "prop_tab_slot" | "prop_tab_ik" | "prop_tab_physics"
         | "prop_tab_rig" | "prop_tab_curve" | "btn_key_path" | "slider_path_position"
-        | "plugin_panel_bone" => "properties_rail",
-        "timeline_play" | "btn_add_audio" | "btn_lipsync" | "btn_lipsync_demo_audio"
-        | "btn_lipsync_generate" | "btn_lipsync_play" => "timeline_bar",
+        | "panel_particle_presets" | "btn_particle_keys" | "panel_trail_presets"
+        | "btn_trail_keys" | "btn_add_blend_pad" | "panel_blend_pad"
+        | "btn_blend_pad_capture" | "btn_blend_pad_key" | "plugin_panel_bone" | "physics_parameter" => "properties_rail",
+        "timeline_clip" | "timeline_play" | "btn_add_audio" | "btn_lipsync" => "timeline_bar",
         _ => return None,
     };
     app.tutorial.frame_targets.get(fallback).copied()

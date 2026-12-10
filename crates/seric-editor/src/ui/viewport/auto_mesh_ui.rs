@@ -203,7 +203,7 @@ pub(super) fn show_auto_mesh_panel(app: &mut SericApp, ui: &egui::Ui, rect: Rect
                     egui::RichText::new(format!("{}: {slot_name}", lang.text("目标图像", "Target")))
                         .size(11.5)
                         .strong()
-                        .color(Color32::from_rgb(132, 238, 224)),
+                        .color(theme::ink_color(Color32::from_rgb(132, 238, 224))),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some((vc, tc)) = preview_stats {
