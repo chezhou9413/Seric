@@ -325,7 +325,7 @@ impl SericApp {
             }
         }
         self.refresh_pose();
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let msg = format!(
             "● 已为分组 '{}' 写入关键帧 @ {time:.2}s（{} 骨 / {} 网格）",
             group.name,

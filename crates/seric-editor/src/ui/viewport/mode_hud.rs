@@ -79,7 +79,7 @@ pub(super) fn show_mode_context_hud(app: &mut SericApp, ui: &mut egui::Ui, viewp
 }
 
 // 路径/裁剪/碰撞框/挂点控制点底部快捷条（视口直接拖拽控制点，Alt+左键插点，动画模式录 FFD）
-// 底部居中滑入式 HUD 悬浮条公共外壳（统一 Area、透明度淡入与边框样式）
+//底部工具条保留模式色提示，避免在画布上绘制大面积亮色轮廓。
 fn show_bottom_hud_card(
     parent_ui: &egui::Ui,
     viewport_rect: Rect,
@@ -102,9 +102,9 @@ fn show_bottom_hud_card(
                 ui.multiply_opacity(anim_t);
             }
             egui::Frame::new()
-                .fill(theme::palette().bg_subpanel)
-                .stroke(Stroke::new(1.25_f32, accent))
-                .corner_radius(CornerRadius::same(7))
+                .fill(theme::palette().bg_header)
+                .stroke(Stroke::new(1.0_f32, theme::palette().border_subtle.lerp_to_gamma(accent, 0.2)))
+                .corner_radius(CornerRadius::same(3))
                 .inner_margin(Margin::symmetric(10, pad_y))
                 .show(ui, add_contents);
         });

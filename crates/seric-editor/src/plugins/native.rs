@@ -6,12 +6,12 @@ use std::path::Path;
 use std::process::Command;
 
 //通过宿主返回的一行记录获取结果，插件自己的标准输出可以继续用于日志。
-fn call<T: DeserializeOwned>(path: &Path, operation: &str, input: Vec<u8>) -> Result<T, String> {
+fn call<T: DeserializeOwned>(path: &Path, digest: &str, operation: &str, input: Vec<u8>) -> Result<T, String> {
     let executable = std::env::current_exe()
         .map_err(|e| format!("定位插件宿主失败：{e}"))?
         .with_file_name(format!("seric-plugin-host{}", std::env::consts::EXE_SUFFIX));
     let mut cmd = Command::new(&executable);
-    cmd.arg(operation).arg(path);
+    cmd.arg(operation).arg(path).arg(digest);
     let (status, output, errors) = process::run(cmd, input, ACTION_TIMEOUT)
         .map_err(|e| format!("插件 {}：{e}", path.display()))?;
     if !status.success() {
@@ -34,12 +34,12 @@ fn call<T: DeserializeOwned>(path: &Path, operation: &str, input: Vec<u8>) -> Re
 }
 
 //获取插件信息，在加载阶段同样隔离不兼容的动态库。
-pub(super) fn manifest(path: &Path) -> Result<PluginManifest, String> {
-    call(path, "manifest", Vec::new())
+pub(super) fn manifest(path: &Path, digest: &str) -> Result<PluginManifest, String> {
+    call(path, digest, "manifest", Vec::new())
 }
 
 //工作线程持有请求快照，等候独立宿主完成或超时退出。
-pub(super) fn execute(path: &Path, request: &PluginRequest) -> Result<PluginResponse, String> {
+pub(super) fn execute(path: &Path, digest: &str, request: &PluginRequest) -> Result<PluginResponse, String> {
     let input = serde_json::to_vec(request).map_err(|e| format!("序列化插件请求失败：{e}"))?;
-    call(path, "execute", input)
+    call(path, digest, "execute", input)
 }

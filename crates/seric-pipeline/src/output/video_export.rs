@@ -175,38 +175,50 @@ pub fn export_video(
         .stdin(Stdio::piped())
         .stderr(Stdio::piped());
     crate::atomic_file::replace_file(path, |file| {
-        let mut child = cmd.stdout(Stdio::from(file.try_clone()?)).spawn()?;
-        let mut input = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("缺少编码器输入管道"))?;
-        let errors = child
-            .stderr
-            .take()
-            .ok_or_else(|| io::Error::other("缺少编码器错误管道"))?;
-        std::thread::scope(|scope| {
-            let diagnostics = scope.spawn(move || read_error_tail(errors));
-            let rendered = render_animation_frames(skeleton, &opts, 60, |_, img| {
-                input
-                    .write_all(img.as_raw())
-                    .map_err(|e| format!("写入编码器失败：{e}"))
-            });
-            drop(input);
-            let status = child.wait()?;
-            let tail = diagnostics
-                .join()
-                .map_err(|_| io::Error::other("读取编码器错误时线程中止"))??;
-            if !status.success() {
-                return Err(io::Error::other(format!(
-                    "FFmpeg {status}：{}",
-                    tail.trim()
-                )));
-            }
-            rendered.map(|_| ()).map_err(io::Error::other)
-        })
+        cmd.stdout(Stdio::from(file.try_clone()?));
+        encode_ffmpeg(&mut cmd, skeleton, &opts).map(|_| ())
     })
     .map_err(|e| format!("导出 {} 失败：{e}", path.display()))?;
     Ok(frames)
+}
+
+//视频与动态 WebP 共用管道管理，取消时也能唤醒阻塞的写入线程。
+pub(super) fn encode_ffmpeg(
+    cmd: &mut Command, skeleton: &SkeletonData, opts: &ExportOptions,
+) -> io::Result<usize> {
+    let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut input = child.stdin.take().expect("已配置编码器输入管道");
+    let errors = child.stderr.take().expect("已配置编码器错误管道");
+    std::thread::scope(|scope| {
+        let diagnostics = scope.spawn(move || read_error_tail(errors));
+        let writer = scope.spawn(move || {
+            render_animation_frames(skeleton, opts, 60, |_, img| {
+                input.write_all(img.as_raw()).map_err(|e| format!("写入编码器失败：{e}"))
+            })
+        });
+        let status = if let Some(progress) = &opts.progress {
+            loop {
+                if let Some(status) = child.try_wait()? { break status; }
+                if progress.cancelled() {
+                    if let Err(err) = child.kill() && child.try_wait()?.is_none() { return Err(err); }
+                    break child.wait()?;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        } else {
+            child.wait()?
+        };
+        let tail = diagnostics.join().map_err(|_| io::Error::other("编码器诊断线程中止"))??;
+        let rendered = writer.join().map_err(|_| io::Error::other("渲染线程中止"))?;
+        if opts.progress.as_ref().is_some_and(|p| p.cancelled()) {
+            return Err(io::Error::other("导出已取消"));
+        }
+        if !status.success() {
+            let reason = rendered.err().unwrap_or_default();
+            return Err(io::Error::other(format!("{reason} FFmpeg {status}：{}", tail.trim())));
+        }
+        rendered.map(|(_, count)| count).map_err(io::Error::other)
+    })
 }
 
 //持续读取错误管道以免阻塞编码器，只保留最后一段诊断。

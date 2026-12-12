@@ -477,7 +477,7 @@ impl SericApp {
                     }
 
                     let ch_str = channels.label(self.config.language);
-                    let time = (self.document.instance.time * 100.0).round() / 100.0;
+                    let time = self.document.instance.time;
                     let names_preview = if keyed_names.len() <= 2 {
                         keyed_names.join("、")
                     } else {
@@ -528,7 +528,7 @@ impl SericApp {
             return;
         };
         let setup = self.document.skeleton.bones[bone_idx].setup;
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let curve = self.document.active_curve;
         let anim = &mut self.document.skeleton.animations[anim_idx];
 
@@ -590,22 +590,22 @@ impl SericApp {
             .find(|t| t.bone_index == bone_idx)
         {
             if channels.translate {
-                track.translate.retain(|k| (k.time - now).abs() > 0.025);
-                track.translate_x.retain(|k| (k.time - now).abs() > 0.025);
-                track.translate_y.retain(|k| (k.time - now).abs() > 0.025);
+                remove_current_key(&mut track.translate, now, |k| k.time);
+                remove_current_key(&mut track.translate_x, now, |k| k.time);
+                remove_current_key(&mut track.translate_y, now, |k| k.time);
             }
             if channels.rotate {
-                track.rotate.retain(|k| (k.time - now).abs() > 0.025);
+                remove_current_key(&mut track.rotate, now, |k| k.time);
             }
             if channels.scale {
-                track.scale.retain(|k| (k.time - now).abs() > 0.025);
-                track.scale_x.retain(|k| (k.time - now).abs() > 0.025);
-                track.scale_y.retain(|k| (k.time - now).abs() > 0.025);
+                remove_current_key(&mut track.scale, now, |k| k.time);
+                remove_current_key(&mut track.scale_x, now, |k| k.time);
+                remove_current_key(&mut track.scale_y, now, |k| k.time);
             }
             if channels.shear {
-                track.shear.retain(|k| (k.time - now).abs() > 0.025);
-                track.shear_x.retain(|k| (k.time - now).abs() > 0.025);
-                track.shear_y.retain(|k| (k.time - now).abs() > 0.025);
+                remove_current_key(&mut track.shear, now, |k| k.time);
+                remove_current_key(&mut track.shear_x, now, |k| k.time);
+                remove_current_key(&mut track.shear_y, now, |k| k.time);
             }
         }
     }
@@ -624,26 +624,26 @@ impl SericApp {
             return false;
         };
         if channel.translate
-            && (track.translate.iter().any(|k| (k.time - now).abs() < 0.025)
-                || track.translate_x.iter().any(|k| (k.time - now).abs() < 0.025)
-                || track.translate_y.iter().any(|k| (k.time - now).abs() < 0.025))
+            && (track.translate.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+                || track.translate_x.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+                || track.translate_y.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS))
         {
             return true;
         }
-        if channel.rotate && track.rotate.iter().any(|k| (k.time - now).abs() < 0.025) {
+        if channel.rotate && track.rotate.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS) {
             return true;
         }
         if channel.scale
-            && (track.scale.iter().any(|k| (k.time - now).abs() < 0.025)
-                || track.scale_x.iter().any(|k| (k.time - now).abs() < 0.025)
-                || track.scale_y.iter().any(|k| (k.time - now).abs() < 0.025))
+            && (track.scale.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+                || track.scale_x.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+                || track.scale_y.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS))
         {
             return true;
         }
         if channel.shear
-            && (track.shear.iter().any(|k| (k.time - now).abs() < 0.025)
-                || track.shear_x.iter().any(|k| (k.time - now).abs() < 0.025)
-                || track.shear_y.iter().any(|k| (k.time - now).abs() < 0.025))
+            && (track.shear.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+                || track.shear_x.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+                || track.shear_y.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS))
         {
             return true;
         }
@@ -740,7 +740,7 @@ impl SericApp {
             return;
         };
         self.push_history_snapshot();
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let curve = self.document.active_curve;
         let anim = &mut self.document.skeleton.animations[anim_idx];
         let track = match anim.ik_tracks.iter_mut().find(|t| t.constraint_index == constraint_idx) {
@@ -753,7 +753,7 @@ impl SericApp {
                 anim.ik_tracks.last_mut().unwrap()
             }
         };
-        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
             existing.mix = mix;
             existing.softness = softness;
             existing.bend_positive = bend_positive;
@@ -797,7 +797,7 @@ impl SericApp {
             return;
         };
         self.push_history_snapshot();
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let curve = self.document.active_curve;
         let anim = &mut self.document.skeleton.animations[anim_idx];
         let track = match anim
@@ -814,7 +814,7 @@ impl SericApp {
                 anim.transform_tracks.last_mut().unwrap()
             }
         };
-        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
             existing.rotate_mix = rotate_mix;
             existing.translate_mix = translate_mix;
             existing.scale_mix = scale_mix;
@@ -853,7 +853,7 @@ impl SericApp {
             .iter_mut()
             .find(|t| t.constraint_index == constraint_idx)
         {
-            track.keys.retain(|k| (k.time - now).abs() > 0.025);
+            remove_current_key(&mut track.keys, now, |k| k.time);
         }
         self.refresh_pose();
     }
@@ -871,7 +871,7 @@ impl SericApp {
             return;
         };
         self.push_history_snapshot();
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let curve = self.document.active_curve;
         let anim = &mut self.document.skeleton.animations[anim_idx];
         let track = match anim
@@ -891,7 +891,7 @@ impl SericApp {
             }
         };
         let upsert_f = |keys: &mut Vec<KeyframeF32>, val: f32| {
-            if let Some(k) = keys.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+            if let Some(k) = keys.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
                 k.value = val;
                 k.curve = curve;
             } else {
@@ -901,7 +901,7 @@ impl SericApp {
         };
         upsert_f(&mut track.position, position);
         upsert_f(&mut track.spacing, spacing);
-        if let Some(k) = track.mix.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+        if let Some(k) = track.mix.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
             k.x = mix_rotate;
             k.y = mix_position;
             k.curve = curve;
@@ -945,9 +945,9 @@ impl SericApp {
             .iter_mut()
             .find(|t| t.constraint_index == constraint_idx)
         {
-            track.position.retain(|k| (k.time - now).abs() > 0.025);
-            track.spacing.retain(|k| (k.time - now).abs() > 0.025);
-            track.mix.retain(|k| (k.time - now).abs() > 0.025);
+            remove_current_key(&mut track.position, now, |k| k.time);
+            remove_current_key(&mut track.spacing, now, |k| k.time);
+            remove_current_key(&mut track.mix, now, |k| k.time);
         }
         self.refresh_pose();
     }
@@ -962,7 +962,7 @@ impl SericApp {
             .iter_mut()
             .find(|t| t.constraint_index == constraint_idx)
         {
-            track.keys.retain(|k| (k.time - now).abs() > 0.025);
+            remove_current_key(&mut track.keys, now, |k| k.time);
         }
         self.refresh_pose();
     }
@@ -973,7 +973,7 @@ impl SericApp {
             return;
         };
         self.push_history_snapshot();
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let curve = self.document.active_curve;
         let anim = &mut self.document.skeleton.animations[anim_idx];
         let track = match anim.physics_tracks.iter_mut().find(|t| t.constraint_index == constraint_idx) {
@@ -986,7 +986,7 @@ impl SericApp {
                 anim.physics_tracks.last_mut().unwrap()
             }
         };
-        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
             existing.mix = ov.mix;
             existing.wind = ov.wind;
             existing.gravity = ov.gravity;
@@ -1038,7 +1038,7 @@ impl SericApp {
             .iter_mut()
             .find(|t| t.constraint_index == constraint_idx)
         {
-            track.keys.retain(|k| (k.time - now).abs() > 0.025);
+            remove_current_key(&mut track.keys, now, |k| k.time);
         }
         self.refresh_pose();
     }
@@ -1182,8 +1182,18 @@ impl SericApp {
     }
 }
 
+//同一通道只删除距播放头最近的一项，紧邻的导入子帧保持原样。
+pub(super) fn remove_current_key<T>(keys: &mut Vec<T>, now: f32, time: impl Fn(&T) -> f32) {
+    let nearest = keys.iter().enumerate()
+        .map(|(i, k)| (i, (time(k) - now).abs()))
+        .filter(|&(_, delta)| delta <= super::KEY_EPS)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((index, _)) = nearest { keys.remove(index); }
+}
+
+//写入标量通道。
 fn upsert_f32(keys: &mut Vec<KeyframeF32>, time: f32, value: f32, curve: Curve) {
-    if let Some(existing) = keys.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+    if let Some(existing) = keys.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
         existing.value = value;
         existing.curve = curve;
     } else {
@@ -1193,7 +1203,7 @@ fn upsert_f32(keys: &mut Vec<KeyframeF32>, time: f32, value: f32, curve: Curve) 
 }
 
 fn upsert_vec2(keys: &mut Vec<KeyframeVec2>, time: f32, x: f32, y: f32, curve: Curve) {
-    if let Some(existing) = keys.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+    if let Some(existing) = keys.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
         existing.x = x;
         existing.y = y;
         existing.curve = curve;

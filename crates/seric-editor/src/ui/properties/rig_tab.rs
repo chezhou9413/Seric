@@ -1410,7 +1410,7 @@ fn query_ik_track_state(anim: Option<&seric_core::Animation>, ci: usize, now: f3
     let Some(t) = a.ik_tracks.iter().find(|t| t.constraint_index == ci) else {
         return (false, false);
     };
-    (!t.keys.is_empty(), t.keys.iter().any(|k| (k.time - now).abs() < 0.025))
+    (!t.keys.is_empty(), t.keys.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS))
 }
 
 fn query_transform_track_state(
@@ -1422,7 +1422,7 @@ fn query_transform_track_state(
     let Some(t) = a.transform_tracks.iter().find(|t| t.constraint_index == ci) else {
         return (false, false);
     };
-    (!t.keys.is_empty(), t.keys.iter().any(|k| (k.time - now).abs() < 0.025))
+    (!t.keys.is_empty(), t.keys.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS))
 }
 
 fn query_path_track_state(
@@ -1435,9 +1435,9 @@ fn query_path_track_state(
         return (false, false);
     };
     let has_any = !t.position.is_empty() || !t.spacing.is_empty() || !t.mix.is_empty();
-    let near = t.position.iter().any(|k| (k.time - now).abs() < 0.025)
-        || t.spacing.iter().any(|k| (k.time - now).abs() < 0.025)
-        || t.mix.iter().any(|k| (k.time - now).abs() < 0.025);
+    let near = t.position.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+        || t.spacing.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS)
+        || t.mix.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS);
     (has_any, near)
 }
 
@@ -1450,7 +1450,7 @@ fn query_physics_track_state(
     let Some(t) = a.physics_tracks.iter().find(|t| t.constraint_index == ci) else {
         return (false, false);
     };
-    (!t.keys.is_empty(), t.keys.iter().any(|k| (k.time - now).abs() < 0.025))
+    (!t.keys.is_empty(), t.keys.iter().any(|k| (k.time - now).abs() <= crate::app::KEY_EPS))
 }
 
 // 删除约束后同步清理并重映射全部动画中的约束轨道索引

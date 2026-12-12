@@ -1,49 +1,22 @@
-/* 丝线官网设计令牌：中性炭灰工作台基调 + 暖琥珀主色 + 制图蓝技术辅助色 */
 :root {
-  --canvas: #0f1115;
-  --surface: #161920;
-  --surface-alt: #1d212b;
-  --surface-hover: #252a37;
-  --stage-bg: #11141a;
-
-  --ink: #f2f4f7;
-  --ink-soft: #a3abb8;
-  --ink-dim: #6f7785;
-
-  --accent: #e8a43b;
-  --accent-strong: #f5b956;
-  --accent-ink: #14110b;
-  --accent-wash: rgba(232, 164, 59, 0.14);
-
-  --draft: #4db8e8;
-  --draft-wash: rgba(77, 184, 232, 0.14);
-
-  --ok: #3fcf8e;
-  --line: rgba(255, 255, 255, 0.085);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --line-accent: rgba(232, 164, 59, 0.45);
-  --line-draft: rgba(77, 184, 232, 0.45);
-
-  --font-display: 'Plus Jakarta Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-body: 'Noto Sans SC', 'Plus Jakarta Sans', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
-
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-
-  --container: 1260px;
-  --nav-h: 60px;
-  --mobile-tab-h: 62px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: light;
+  --paper: #fff;
+  --mist: #f2f6fc;
+  --ice: #e7effb;
+  --ink: #122747;
+  --body: #374c69;
+  --muted: #596d88;
+  --line: #dce5f0;
+  --blue: #2155cd;
+  --pressed: #143f9d;
+  --thread: #cb373b;
+  --font: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: "JetBrains Mono", Consolas, monospace;
+  --width: 1240px;
+  --gutter: clamp(22px, 5.6vw, 88px);
+  --radius: 12px;
+  --header: 76px;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+@media (max-width: 940px) {
+  :root { --header: 106px; --gutter: clamp(18px, 4vw, 38px); }
 }

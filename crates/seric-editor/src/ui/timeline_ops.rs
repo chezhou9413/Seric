@@ -80,6 +80,7 @@ pub fn quantize_ms(t: f32) -> i64 {
 // 摄影表剪贴板单条关键帧载荷（带相对基准偏移 rel_time）
 #[derive(Clone)]
 pub enum DopeClipboardEntry {
+    BoneAxis { bone_idx: usize, channel: BoneChannelKind, y: bool, rel_time: f32, key: KeyframeF32 },
     BoneTranslate { bone_idx: usize, rel_time: f32, key: KeyframeVec2 },
     BoneRotate { bone_idx: usize, rel_time: f32, key: KeyframeF32 },
     BoneScale { bone_idx: usize, rel_time: f32, key: KeyframeVec2 },
@@ -156,6 +157,7 @@ pub struct DopesheetState {
     pub preview_range: Option<(f32, f32)>,
     pub selected_keys: Vec<DopeKeyId>,
     pub clipboard: Vec<DopeClipboardEntry>,
+    pub clipboard_revision: u64,
     pub drag: DopeDragMode,
 }
 
@@ -172,6 +174,7 @@ impl Default for DopesheetState {
             preview_range: None,
             selected_keys: Vec::new(),
             clipboard: Vec::new(),
+            clipboard_revision: 0,
             drag: DopeDragMode::None,
         }
     }
@@ -284,21 +287,8 @@ impl DopesheetState {
 }
 
 // 判断给定关键帧集合是否覆盖某条叶子轨道在时间 t 处的关键帧（兼容 Summary 整列与 BoneHeader 折叠选区）
-fn matches_selection(keys: &[DopeKeyId], leaf: DopeKeyTarget, t: f32) -> bool {
-    let q = quantize_ms(t);
-    keys.iter().any(|k| {
-        if k.time_ms != q {
-            return false;
-        }
-        match (k.target, leaf) {
-            (DopeKeyTarget::Summary, _) => true,
-            (
-                DopeKeyTarget::BoneHeader { bone_idx: a },
-                DopeKeyTarget::BoneChannel { bone_idx: b, .. },
-            ) => a == b,
-            (a, b) => a == b,
-        }
-    })
+fn matches_selection(keys: &SelectedTimes, leaf: DopeKeyTarget, t: f32) -> bool {
+    track_selection(keys, leaf)(t)
 }
 
 //按轨道索引选区，批量编辑时每个关键帧只查本通道、所属骨骼和总览行。
@@ -507,6 +497,7 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
     if keys.is_empty() {
         return Vec::new();
     }
+    let selected = index_selected_times(keys);
     let min_t = keys
         .iter()
         .map(|k| k.time_sec())
@@ -515,37 +506,51 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
 
     for tr in &anim.bone_tracks {
         let bi = tr.bone_index;
+        for (channel, axes) in [
+            (BoneChannelKind::Translate, [&tr.translate_x, &tr.translate_y]),
+            (BoneChannelKind::Scale, [&tr.scale_x, &tr.scale_y]),
+            (BoneChannelKind::Shear, [&tr.shear_x, &tr.shear_y]),
+        ] {
+            let matches = track_selection(&selected, DopeKeyTarget::BoneChannel { bone_idx: bi, channel });
+            for (axis, keys) in axes.into_iter().enumerate() {
+                for &key in keys.iter().filter(|k| matches(k.time)) {
+                    out.push(DopeClipboardEntry::BoneAxis {
+                        bone_idx: bi, channel, y: axis == 1, rel_time: key.time - min_t, key,
+                    });
+                }
+            }
+        }
         for k in &tr.translate {
-            if matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate }, k.time) {
                 out.push(DopeClipboardEntry::BoneTranslate { bone_idx: bi, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.rotate {
-            if matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Rotate }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Rotate }, k.time) {
                 out.push(DopeClipboardEntry::BoneRotate { bone_idx: bi, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.scale {
-            if matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale }, k.time) {
                 out.push(DopeClipboardEntry::BoneScale { bone_idx: bi, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.shear {
-            if matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear }, k.time) {
                 out.push(DopeClipboardEntry::BoneShear { bone_idx: bi, rel_time: k.time - min_t, key: *k });
             }
         }
     }
     for tr in &anim.ik_tracks {
         for k in &tr.keys {
-            if matches_selection(keys, DopeKeyTarget::IkTrack { constraint_idx: tr.constraint_index }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::IkTrack { constraint_idx: tr.constraint_index }, k.time) {
                 out.push(DopeClipboardEntry::Ik { constraint_idx: tr.constraint_index, rel_time: k.time - min_t, key: *k });
             }
         }
     }
     for tr in &anim.transform_tracks {
         for k in &tr.keys {
-            if matches_selection(keys, DopeKeyTarget::TransformTrack { constraint_idx: tr.constraint_index }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::TransformTrack { constraint_idx: tr.constraint_index }, k.time) {
                 out.push(DopeClipboardEntry::Transform { constraint_idx: tr.constraint_index, rel_time: k.time - min_t, key: *k });
             }
         }
@@ -553,24 +558,24 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
     for tr in &anim.path_tracks {
         let target = DopeKeyTarget::PathTrack { constraint_idx: tr.constraint_index };
         for k in &tr.position {
-            if matches_selection(keys, target, k.time) {
+            if matches_selection(&selected, target, k.time) {
                 out.push(DopeClipboardEntry::PathPos { constraint_idx: tr.constraint_index, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.spacing {
-            if matches_selection(keys, target, k.time) {
+            if matches_selection(&selected, target, k.time) {
                 out.push(DopeClipboardEntry::PathSpacing { constraint_idx: tr.constraint_index, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.mix {
-            if matches_selection(keys, target, k.time) {
+            if matches_selection(&selected, target, k.time) {
                 out.push(DopeClipboardEntry::PathMix { constraint_idx: tr.constraint_index, rel_time: k.time - min_t, key: *k });
             }
         }
     }
     for tr in &anim.physics_tracks {
         for k in &tr.keys {
-            if matches_selection(keys, DopeKeyTarget::PhysicsTrack { constraint_idx: tr.constraint_index }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::PhysicsTrack { constraint_idx: tr.constraint_index }, k.time) {
                 out.push(DopeClipboardEntry::Physics { constraint_idx: tr.constraint_index, rel_time: k.time - min_t, key: *k });
             }
         }
@@ -578,29 +583,29 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
     for tr in &anim.slot_tracks {
         let si = tr.slot_index;
         for k in &tr.color {
-            if matches_selection(keys, DopeKeyTarget::SlotColor { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::SlotColor { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::SlotColor { slot_idx: si, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.dark_color {
-            if matches_selection(keys, DopeKeyTarget::SlotColor { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::SlotColor { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::SlotDarkColor { slot_idx: si, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.visible {
-            if matches_selection(keys, DopeKeyTarget::SlotVisible { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::SlotVisible { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::SlotVisible { slot_idx: si, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.attachment {
-            if matches_selection(keys, DopeKeyTarget::SlotAttachment { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::SlotAttachment { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::SlotAttachment { slot_idx: si, rel_time: k.time - min_t, key: k.clone() });
             }
         }
     }
     for tr in &anim.deform_tracks {
         for k in &tr.keys {
-            if matches_selection(keys, DopeKeyTarget::DeformTrack { slot_idx: tr.slot_index }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::DeformTrack { slot_idx: tr.slot_index }, k.time) {
                 out.push(DopeClipboardEntry::Deform {
                     slot_idx: tr.slot_index,
                     attachment_name: tr.attachment_name.clone(),
@@ -614,12 +619,12 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
     for tr in &anim.particle_tracks {
         let si = tr.slot_index;
         for k in &tr.rate_scale {
-            if matches_selection(keys, DopeKeyTarget::ParticleRate { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::ParticleRate { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::ParticleRate { slot_idx: si, rel_time: k.time - min_t, key: *k });
             }
         }
         for k in &tr.burst {
-            if matches_selection(keys, DopeKeyTarget::ParticleBurst { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::ParticleBurst { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::ParticleBurst { slot_idx: si, rel_time: k.time - min_t, key: *k });
             }
         }
@@ -627,7 +632,7 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
     for tr in &anim.trail_tracks {
         let si = tr.slot_index;
         for k in &tr.active {
-            if matches_selection(keys, DopeKeyTarget::TrailActive { slot_idx: si }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::TrailActive { slot_idx: si }, k.time) {
                 out.push(DopeClipboardEntry::TrailActive { slot_idx: si, rel_time: k.time - min_t, key: *k });
             }
         }
@@ -635,19 +640,19 @@ pub fn copy_selected_keys(anim: &Animation, keys: &[DopeKeyId]) -> Vec<DopeClipb
     for tr in &anim.blend_pad_tracks {
         let pi = tr.pad_index;
         for k in &tr.xy {
-            if matches_selection(keys, DopeKeyTarget::BlendPadXY { pad_idx: pi }, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::BlendPadXY { pad_idx: pi }, k.time) {
                 out.push(DopeClipboardEntry::BlendPadXY { pad_idx: pi, rel_time: k.time - min_t, key: *k });
             }
         }
     }
     for k in &anim.draw_order {
-        if matches_selection(keys, DopeKeyTarget::DrawOrder, k.time) {
+        if matches_selection(&selected, DopeKeyTarget::DrawOrder, k.time) {
             out.push(DopeClipboardEntry::DrawOrder { rel_time: k.time - min_t, key: k.clone() });
         }
     }
     if keys.iter().any(|k| k.target == DopeKeyTarget::Summary) {
         for k in &anim.events {
-            if matches_selection(keys, DopeKeyTarget::Summary, k.time) {
+            if matches_selection(&selected, DopeKeyTarget::Summary, k.time) {
                 out.push(DopeClipboardEntry::Event { rel_time: k.time - min_t, key: k.clone() });
             }
         }
@@ -660,7 +665,7 @@ where
     G: Fn(&T) -> f32,
 {
     let t = get_t(&item);
-    if let Some(existing) = vec.iter_mut().find(|k| (get_t(k) - t).abs() < 0.008) {
+    if let Some(existing) = vec.iter_mut().find(|k| (get_t(k) - t).abs() <= crate::app::KEY_EPS) {
         *existing = item;
     } else {
         vec.push(item);
@@ -686,12 +691,38 @@ pub fn paste_clipboard_keys(
 
     for entry in entries {
         match entry {
+            DopeClipboardEntry::BoneAxis { bone_idx, channel, y, rel_time, key } => {
+                let t = (paste_at + *rel_time).clamp(0.0, duration);
+                let tr = find_or_push_bone_track(anim, *bone_idx);
+                let axes = match channel {
+                    BoneChannelKind::Translate => {
+                        tr.separate_translate();
+                        [&mut tr.translate_x, &mut tr.translate_y]
+                    }
+                    BoneChannelKind::Scale => {
+                        tr.separate_scale();
+                        [&mut tr.scale_x, &mut tr.scale_y]
+                    }
+                    BoneChannelKind::Shear => {
+                        tr.separate_shear();
+                        [&mut tr.shear_x, &mut tr.shear_y]
+                    }
+                    BoneChannelKind::Rotate => unreachable!("旋转没有分轴"),
+                };
+                upsert_key_by_time(axes[usize::from(*y)], KeyframeF32 { time: t, ..*key }, |x| x.time);
+                record(DopeKeyTarget::BoneChannel { bone_idx: *bone_idx, channel: *channel }, t);
+            }
             DopeClipboardEntry::BoneTranslate { bone_idx, rel_time, key } => {
                 let t = (paste_at + *rel_time).clamp(0.0, duration);
                 let mut k = *key;
                 k.time = t;
                 let tr = find_or_push_bone_track(anim, *bone_idx);
-                upsert_key_by_time(&mut tr.translate, k, |x| x.time);
+                if tr.has_separate_translate() {
+                    upsert_key_by_time(&mut tr.translate_x, KeyframeF32 { time: t, value: k.x, curve: k.curve }, |x| x.time);
+                    upsert_key_by_time(&mut tr.translate_y, KeyframeF32 { time: t, value: k.y, curve: k.curve }, |x| x.time);
+                } else {
+                    upsert_key_by_time(&mut tr.translate, k, |x| x.time);
+                }
                 record(DopeKeyTarget::BoneChannel { bone_idx: *bone_idx, channel: BoneChannelKind::Translate }, t);
             }
             DopeClipboardEntry::BoneRotate { bone_idx, rel_time, key } => {
@@ -707,7 +738,12 @@ pub fn paste_clipboard_keys(
                 let mut k = *key;
                 k.time = t;
                 let tr = find_or_push_bone_track(anim, *bone_idx);
-                upsert_key_by_time(&mut tr.scale, k, |x| x.time);
+                if tr.has_separate_scale() {
+                    upsert_key_by_time(&mut tr.scale_x, KeyframeF32 { time: t, value: k.x, curve: k.curve }, |x| x.time);
+                    upsert_key_by_time(&mut tr.scale_y, KeyframeF32 { time: t, value: k.y, curve: k.curve }, |x| x.time);
+                } else {
+                    upsert_key_by_time(&mut tr.scale, k, |x| x.time);
+                }
                 record(DopeKeyTarget::BoneChannel { bone_idx: *bone_idx, channel: BoneChannelKind::Scale }, t);
             }
             DopeClipboardEntry::BoneShear { bone_idx, rel_time, key } => {
@@ -715,7 +751,12 @@ pub fn paste_clipboard_keys(
                 let mut k = *key;
                 k.time = t;
                 let tr = find_or_push_bone_track(anim, *bone_idx);
-                upsert_key_by_time(&mut tr.shear, k, |x| x.time);
+                if tr.has_separate_shear() {
+                    upsert_key_by_time(&mut tr.shear_x, KeyframeF32 { time: t, value: k.x, curve: k.curve }, |x| x.time);
+                    upsert_key_by_time(&mut tr.shear_y, KeyframeF32 { time: t, value: k.y, curve: k.curve }, |x| x.time);
+                } else {
+                    upsert_key_by_time(&mut tr.shear, k, |x| x.time);
+                }
                 record(DopeKeyTarget::BoneChannel { bone_idx: *bone_idx, channel: BoneChannelKind::Shear }, t);
             }
             DopeClipboardEntry::Ik { constraint_idx, rel_time, key } => {
@@ -939,6 +980,7 @@ pub fn delete_selected_dope_keys(anim: &mut Animation, keys: &[DopeKeyId]) -> us
     if keys.is_empty() {
         return 0;
     }
+    let selected = index_selected_times(keys);
     let mut removed = 0usize;
     let mut purge = |vec_len: usize, new_len: usize| removed += vec_len.saturating_sub(new_len);
 
@@ -946,112 +988,112 @@ pub fn delete_selected_dope_keys(anim: &mut Animation, keys: &[DopeKeyId]) -> us
         let bi = tr.bone_index;
         let tr_t = DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Translate };
         let b = tr.translate.len();
-        tr.translate.retain(|k| !matches_selection(keys, tr_t, k.time));
+        tr.translate.retain(|k| !matches_selection(&selected, tr_t, k.time));
         purge(b, tr.translate.len());
         let b = tr.translate_x.len();
-        tr.translate_x.retain(|k| !matches_selection(keys, tr_t, k.time));
+        tr.translate_x.retain(|k| !matches_selection(&selected, tr_t, k.time));
         purge(b, tr.translate_x.len());
         let b = tr.translate_y.len();
-        tr.translate_y.retain(|k| !matches_selection(keys, tr_t, k.time));
+        tr.translate_y.retain(|k| !matches_selection(&selected, tr_t, k.time));
         purge(b, tr.translate_y.len());
         let b = tr.rotate.len();
-        tr.rotate.retain(|k| !matches_selection(keys, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Rotate }, k.time));
+        tr.rotate.retain(|k| !matches_selection(&selected, DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Rotate }, k.time));
         purge(b, tr.rotate.len());
         let sc_t = DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Scale };
         let b = tr.scale.len();
-        tr.scale.retain(|k| !matches_selection(keys, sc_t, k.time));
+        tr.scale.retain(|k| !matches_selection(&selected, sc_t, k.time));
         purge(b, tr.scale.len());
         let b = tr.scale_x.len();
-        tr.scale_x.retain(|k| !matches_selection(keys, sc_t, k.time));
+        tr.scale_x.retain(|k| !matches_selection(&selected, sc_t, k.time));
         purge(b, tr.scale_x.len());
         let b = tr.scale_y.len();
-        tr.scale_y.retain(|k| !matches_selection(keys, sc_t, k.time));
+        tr.scale_y.retain(|k| !matches_selection(&selected, sc_t, k.time));
         purge(b, tr.scale_y.len());
         let sh_t = DopeKeyTarget::BoneChannel { bone_idx: bi, channel: BoneChannelKind::Shear };
         let b = tr.shear.len();
-        tr.shear.retain(|k| !matches_selection(keys, sh_t, k.time));
+        tr.shear.retain(|k| !matches_selection(&selected, sh_t, k.time));
         purge(b, tr.shear.len());
         let b = tr.shear_x.len();
-        tr.shear_x.retain(|k| !matches_selection(keys, sh_t, k.time));
+        tr.shear_x.retain(|k| !matches_selection(&selected, sh_t, k.time));
         purge(b, tr.shear_x.len());
         let b = tr.shear_y.len();
-        tr.shear_y.retain(|k| !matches_selection(keys, sh_t, k.time));
+        tr.shear_y.retain(|k| !matches_selection(&selected, sh_t, k.time));
         purge(b, tr.shear_y.len());
     }
     for tr in &mut anim.ik_tracks {
         let b = tr.keys.len();
-        tr.keys.retain(|k| !matches_selection(keys, DopeKeyTarget::IkTrack { constraint_idx: tr.constraint_index }, k.time));
+        tr.keys.retain(|k| !matches_selection(&selected, DopeKeyTarget::IkTrack { constraint_idx: tr.constraint_index }, k.time));
         purge(b, tr.keys.len());
     }
     for tr in &mut anim.transform_tracks {
         let b = tr.keys.len();
-        tr.keys.retain(|k| !matches_selection(keys, DopeKeyTarget::TransformTrack { constraint_idx: tr.constraint_index }, k.time));
+        tr.keys.retain(|k| !matches_selection(&selected, DopeKeyTarget::TransformTrack { constraint_idx: tr.constraint_index }, k.time));
         purge(b, tr.keys.len());
     }
     for tr in &mut anim.path_tracks {
         let target = DopeKeyTarget::PathTrack { constraint_idx: tr.constraint_index };
         let b = tr.position.len();
-        tr.position.retain(|k| !matches_selection(keys, target, k.time));
+        tr.position.retain(|k| !matches_selection(&selected, target, k.time));
         purge(b, tr.position.len());
         let b = tr.spacing.len();
-        tr.spacing.retain(|k| !matches_selection(keys, target, k.time));
+        tr.spacing.retain(|k| !matches_selection(&selected, target, k.time));
         purge(b, tr.spacing.len());
         let b = tr.mix.len();
-        tr.mix.retain(|k| !matches_selection(keys, target, k.time));
+        tr.mix.retain(|k| !matches_selection(&selected, target, k.time));
         purge(b, tr.mix.len());
     }
     for tr in &mut anim.physics_tracks {
         let b = tr.keys.len();
-        tr.keys.retain(|k| !matches_selection(keys, DopeKeyTarget::PhysicsTrack { constraint_idx: tr.constraint_index }, k.time));
+        tr.keys.retain(|k| !matches_selection(&selected, DopeKeyTarget::PhysicsTrack { constraint_idx: tr.constraint_index }, k.time));
         purge(b, tr.keys.len());
     }
     for tr in &mut anim.slot_tracks {
         let si = tr.slot_index;
         let b = tr.color.len();
-        tr.color.retain(|k| !matches_selection(keys, DopeKeyTarget::SlotColor { slot_idx: si }, k.time));
+        tr.color.retain(|k| !matches_selection(&selected, DopeKeyTarget::SlotColor { slot_idx: si }, k.time));
         purge(b, tr.color.len());
         let b = tr.dark_color.len();
-        tr.dark_color.retain(|k| !matches_selection(keys, DopeKeyTarget::SlotColor { slot_idx: si }, k.time));
+        tr.dark_color.retain(|k| !matches_selection(&selected, DopeKeyTarget::SlotColor { slot_idx: si }, k.time));
         purge(b, tr.dark_color.len());
         let b = tr.visible.len();
-        tr.visible.retain(|k| !matches_selection(keys, DopeKeyTarget::SlotVisible { slot_idx: si }, k.time));
+        tr.visible.retain(|k| !matches_selection(&selected, DopeKeyTarget::SlotVisible { slot_idx: si }, k.time));
         purge(b, tr.visible.len());
         let b = tr.attachment.len();
-        tr.attachment.retain(|k| !matches_selection(keys, DopeKeyTarget::SlotAttachment { slot_idx: si }, k.time));
+        tr.attachment.retain(|k| !matches_selection(&selected, DopeKeyTarget::SlotAttachment { slot_idx: si }, k.time));
         purge(b, tr.attachment.len());
     }
     for tr in &mut anim.deform_tracks {
         let b = tr.keys.len();
-        tr.keys.retain(|k| !matches_selection(keys, DopeKeyTarget::DeformTrack { slot_idx: tr.slot_index }, k.time));
+        tr.keys.retain(|k| !matches_selection(&selected, DopeKeyTarget::DeformTrack { slot_idx: tr.slot_index }, k.time));
         purge(b, tr.keys.len());
     }
     for tr in &mut anim.particle_tracks {
         let si = tr.slot_index;
         let b = tr.rate_scale.len();
-        tr.rate_scale.retain(|k| !matches_selection(keys, DopeKeyTarget::ParticleRate { slot_idx: si }, k.time));
+        tr.rate_scale.retain(|k| !matches_selection(&selected, DopeKeyTarget::ParticleRate { slot_idx: si }, k.time));
         purge(b, tr.rate_scale.len());
         let b = tr.burst.len();
-        tr.burst.retain(|k| !matches_selection(keys, DopeKeyTarget::ParticleBurst { slot_idx: si }, k.time));
+        tr.burst.retain(|k| !matches_selection(&selected, DopeKeyTarget::ParticleBurst { slot_idx: si }, k.time));
         purge(b, tr.burst.len());
     }
     for tr in &mut anim.trail_tracks {
         let si = tr.slot_index;
         let b = tr.active.len();
-        tr.active.retain(|k| !matches_selection(keys, DopeKeyTarget::TrailActive { slot_idx: si }, k.time));
+        tr.active.retain(|k| !matches_selection(&selected, DopeKeyTarget::TrailActive { slot_idx: si }, k.time));
         purge(b, tr.active.len());
     }
     for tr in &mut anim.blend_pad_tracks {
         let pi = tr.pad_index;
         let b = tr.xy.len();
-        tr.xy.retain(|k| !matches_selection(keys, DopeKeyTarget::BlendPadXY { pad_idx: pi }, k.time));
+        tr.xy.retain(|k| !matches_selection(&selected, DopeKeyTarget::BlendPadXY { pad_idx: pi }, k.time));
         purge(b, tr.xy.len());
     }
     let b = anim.draw_order.len();
-    anim.draw_order.retain(|k| !matches_selection(keys, DopeKeyTarget::DrawOrder, k.time));
+    anim.draw_order.retain(|k| !matches_selection(&selected, DopeKeyTarget::DrawOrder, k.time));
     purge(b, anim.draw_order.len());
     if keys.iter().any(|k| k.target == DopeKeyTarget::Summary) {
         let b = anim.events.len();
-        anim.events.retain(|k| !matches_selection(keys, DopeKeyTarget::Summary, k.time));
+        anim.events.retain(|k| !matches_selection(&selected, DopeKeyTarget::Summary, k.time));
         purge(b, anim.events.len());
     }
     removed

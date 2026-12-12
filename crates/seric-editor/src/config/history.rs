@@ -1,5 +1,6 @@
 //按实际工程规模保存撤销历史，一个连续拖动只记录一次。
 
+use crate::app::scene::{SceneState, SecondarySkeleton};
 use seric_core::{Attachment, SkeletonData};
 use std::collections::VecDeque;
 
@@ -9,13 +10,50 @@ const HISTORY_BYTES: usize = 256 * 1024 * 1024;
 //快照同时记录持有的主要堆内存，撤销操作只移动工程所有权。
 #[derive(Clone)]
 struct Snapshot {
-    data: SkeletonData,
+    change: Change,
     bytes: usize,
 }
 
+//移除角色时直接保留会话，重做只根据角色身份定位。
+#[derive(Clone)]
+enum Change {
+    Skeleton(SkeletonData),
+    Restore(usize, Box<SecondarySkeleton>),
+    Remove(u64),
+}
+
 impl Snapshot {
-    //计入网格、权重和动画控制点等主要变长数据。
+    //交换当前内容和历史内容，角色切换后不能按旧序号删除。
+    fn apply(self, current: &mut SkeletonData, scene: &mut SceneState) -> Option<Self> {
+        match self.change {
+            Change::Skeleton(data) => Some(Self::new(std::mem::replace(current, data))),
+            Change::Restore(index, entry) => {
+                let id = entry.document.id;
+                scene.secondary.insert(index.min(scene.secondary.len()), *entry);
+                Some(Self { change: Change::Remove(id), bytes: size_of::<Self>() })
+            }
+            Change::Remove(id) => {
+                let index = scene.secondary.iter().position(|e| e.document.id == id)?;
+                Some(Self::restore(index, scene.secondary.remove(index)))
+            }
+        }
+    }
+
+    //把角色自身的历史也计入预算。
+    fn restore(index: usize, entry: SecondarySkeleton) -> Self {
+        let hist = &entry.document.history;
+        let bytes = Self::estimate(&entry.document.skeleton)
+            + hist.undo_stack.iter().chain(&hist.redo_stack).map(|s| s.bytes).sum::<usize>();
+        Self { change: Change::Restore(index, Box::new(entry)), bytes }
+    }
+
+    //记录骨架所有权。
     fn new(data: SkeletonData) -> Self {
+        Self { bytes: Self::estimate(&data), change: Change::Skeleton(data) }
+    }
+
+    //计入网格、权重和动画控制点等主要变长数据。
+    fn estimate(data: &SkeletonData) -> usize {
         fn bytes<T>(values: &Vec<T>) -> usize {
             values.capacity() * size_of::<T>()
         }
@@ -115,7 +153,7 @@ impl Snapshot {
                 size += bytes(&k.order);
             }
         }
-        Self { data, bytes: size }
+        size
     }
 }
 
@@ -159,11 +197,26 @@ impl History {
 
     //提交一次离散编辑。
     pub fn record(&mut self, before: SkeletonData) {
+        self.push(Snapshot::new(before));
+    }
+
+    //移除操作与骨架编辑按发生顺序撤销。
+    pub fn record_removal(&mut self, index: usize, entry: SecondarySkeleton) {
+        self.push(Snapshot::restore(index, entry));
+    }
+
+    //提交编辑时清除该角色的重做记录。
+    fn push(&mut self, snapshot: Snapshot) {
         self.drag_before = None;
         self.redo_stack.clear();
-        self.undo_stack.push_back(Snapshot::new(before));
+        self.undo_stack.push_back(snapshot);
         self.revision = self.revision.wrapping_add(1);
         self.trim();
+    }
+
+    //连续输入共用一条撤销记录，每次修改仍会影响保存版本。
+    pub fn continue_edit(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 
     //开始拖动时只复制一次工程。
@@ -183,26 +236,26 @@ impl History {
     }
 
     //恢复上一个状态。
-    pub fn undo(&mut self, current: &mut SkeletonData) -> bool {
+    pub fn undo(&mut self, current: &mut SkeletonData, scene: &mut SceneState) -> bool {
         self.drag_before = None;
         let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
-        self.redo_stack
-            .push_back(Snapshot::new(std::mem::replace(current, prev.data)));
+        let Some(inverse) = prev.apply(current, scene) else { return false; };
+        self.redo_stack.push_back(inverse);
         self.revision = self.revision.wrapping_add(1);
         self.trim();
         true
     }
 
     //恢复撤销前的状态。
-    pub fn redo(&mut self, current: &mut SkeletonData) -> bool {
+    pub fn redo(&mut self, current: &mut SkeletonData, scene: &mut SceneState) -> bool {
         self.drag_before = None;
         let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };
-        self.undo_stack
-            .push_back(Snapshot::new(std::mem::replace(current, next.data)));
+        let Some(inverse) = next.apply(current, scene) else { return false; };
+        self.undo_stack.push_back(inverse);
         self.revision = self.revision.wrapping_add(1);
         self.trim();
         true

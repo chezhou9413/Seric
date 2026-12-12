@@ -25,7 +25,7 @@ pub(super) fn show_curve_tab(app: &mut SericApp, ui: &mut egui::Ui) {
             let dur_resp = theme::axis_drag_value(ui, lang.text("时长", "Duration"), theme::palette().accent_primary, &mut dur, 0.05, " s");
             shared_widgets::record_drag_or_edit_undo(&dur_resp, &mut app.document.history, &app.document.skeleton);
             if dur_resp.changed() {
-                app.document.skeleton.animations[anim_idx].duration = dur.clamp(0.1, 60.0);
+                app.set_animation_duration(anim_idx, dur.clamp(0.1, 60.0), 1.0);
             }
             let mut mix = app.document.mix_duration;
             if theme::axis_drag_value(ui, lang.text("过渡", "Cross-fade"), theme::AXIS_Y, &mut mix, 0.02, " s").changed() {

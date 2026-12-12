@@ -172,8 +172,8 @@ pub(super) fn show_bone_tab(app: &mut SericApp, ui: &mut egui::Ui) {
     });
 
     let pose_title = match app.view.mode {
-        EditorMode::Setup => lang.text("变换（Setup 装配姿态）", "Transform (Setup)"),
-        EditorMode::Animate => lang.text("变换（Animate 分通道插帧）", "Transform (Animate)"),
+        EditorMode::Setup => lang.text("初始变换", "Transform (Setup)"),
+        EditorMode::Animate => lang.text("变换与关键帧", "Transform (Animate)"),
     };
     theme::sub_panel(ui, pose_title, true, |ui| {
         let mut pose = app.editable_pose(idx);

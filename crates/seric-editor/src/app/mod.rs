@@ -3,6 +3,9 @@
 mod anim_ops;
 pub(crate) mod asset_watch;
 pub mod audio_player;
+//只容纳播放头的浮点舍入误差，保留相邻帧与导入的子帧。
+pub(crate) const KEY_EPS: f32 = 0.00001;
+
 pub mod backup;
 pub(crate) mod bone_edit_ops;
 pub(crate) mod builtin_assets;
@@ -17,6 +20,8 @@ mod mesh_deform_ops;
 pub(crate) mod path_ops;
 pub(crate) mod pose_tool;
 mod rig_edit_ops;
+pub(crate) mod save;
+mod save_prompt;
 pub mod scene;
 pub(crate) mod scene_file;
 mod shell;
@@ -32,7 +37,7 @@ mod skeleton_ops;
 pub mod templates;
 mod types;
 pub mod updater;
-mod updater_crypto;
+pub(crate) mod updater_crypto;
 mod visibility;
 mod weight_tools_ops;
 
@@ -74,6 +79,8 @@ pub struct SericApp {
     pub document: DocumentState,
     pub scene: SceneState,
     pub backup: BackupState,
+    save_prompt: Option<save_prompt::SavePrompt>,
+    exit_confirmed: bool,
     pub(crate) asset_watch: asset_watch::AssetWatchState,
     pub reference_image: crate::ui::viewport::reference_ui::ReferenceImageState,
     pub audio: AudioRuntime,
@@ -109,7 +116,7 @@ impl SericApp {
         let mut config = EditorConfig::load();
         config.language = crate::config::i18n::reload_locale_packs(&config.locale);
         let mut plugin_host = PluginHost::default();
-        plugin_host.reload();
+        plugin_host.reload(&config.trusted_native_plugins);
         let mut tutorial = TutorialSystem::default();
         tutorial.reload_catalog(&plugin_host.plugins);
         tutorial.show_onboarding_modal = !config.onboarding_seen || !config.terms_accepted;
@@ -131,8 +138,8 @@ impl SericApp {
         };
         let plugin_count = plugin_host.plugins.len();
         let status = config.language.text(
-            "已加载演示动画：丝线灵偶 · 跃起挥斩",
-            "Loaded demo: Seric Sprite Jump Slash",
+            "已加载「跃起挥斩」案例",
+            "Loaded the Leaping Slash example",
         );
 
         let mut onboarding = crate::pages::onboarding::OnboardingState::default();
@@ -142,6 +149,8 @@ impl SericApp {
             document: DocumentState::new(skeleton, &config),
             scene: SceneState::default(),
             backup: BackupState::default(),
+            save_prompt: None,
+            exit_confirmed: false,
             asset_watch: asset_watch::AssetWatchState::default(),
             reference_image: crate::ui::viewport::reference_ui::ReferenceImageState::new(),
             audio: AudioRuntime::default(),
@@ -171,6 +180,7 @@ impl SericApp {
             new_locale_name: "Español".to_string(),
             status_message: format!("{status}（已载入 {plugin_count} 个插件）"),
         };
+        app.backup.saved_revision = app.project_revision();
         app.select_single_bone(10);
         app.mesh.weight_paint_bone = app.selection.selected_bone;
         app.panels.export_state.sync_from_app(
@@ -190,11 +200,11 @@ impl SericApp {
             if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sericproj"))
                 || (path.is_dir() && path.join("project.seric").is_file())
             {
-                if app.open_project_package_path(ctx, &path) && app.document.instance.current_animation.is_some() {
+                if app.open_package_confirmed(ctx, &path) && app.document.instance.current_animation.is_some() {
                     app.document.playing = true;
                 }
             } else if path.is_file() {
-                app.open_seric_file_path(ctx, &path);
+                app.open_file_confirmed(ctx, &path);
             }
         }
         if app.config.auto_check_updates {
@@ -258,7 +268,7 @@ impl SericApp {
                 self.status_message = error;
             }
         }
-        self.cases = start_page::scan_case_gallery();
+        self.cases = start_page::scan_case_gallery(self.config.language);
     }
 
     // 创建一个仅含根骨骼与空动画的干净空白工程
@@ -307,11 +317,16 @@ impl SericApp {
         self.replace_skeleton(ctx, skel, "已创建空白工程".to_string());
     }
 
-    // 从首页内置模版库一键创建可立即交互与播放的骨架工程
+    //确认切换后再创建模板和设置默认选区。
     pub fn open_template_project(&mut self, ctx: &egui::Context, preset: SandboxPreset) {
+        self.with_save_confirmation(ctx, move |app, ctx| app.load_template(ctx, preset));
+    }
+
+    //按模板选择合适的编辑模式。
+    fn load_template(&mut self, ctx: &egui::Context, preset: SandboxPreset) {
         let skel = templates::build_template_skeleton(preset, self.config.language);
         let name = skel.name.clone();
-        if !self.replace_skeleton(ctx, skel, format!("已从模版创建：{name}")) { return; }
+        self.replace_confirmed(ctx, skel, format!("已从模版创建：{name}"), None);
         if self.document.skeleton.bones.len() > 1 {
             self.select_single_bone(1);
         }
@@ -375,15 +390,8 @@ impl SericApp {
         self.status_message = format!("已热重载语言包目录（共 {count} 套语言包）");
     }
 
-    // 弹出「导出中心」悬浮窗口并同步当前骨架与动画参数
+    //同一工程重新打开面板时保留导出参数。
     pub fn open_export_window(&mut self) {
-        self.panels.export_state.sync_from_app(
-            &self.document.skeleton.name,
-            self.config.default_fps,
-            self.config.export_resolution,
-            self.config.atlas_padding,
-            self.document.instance.current_animation,
-        );
         self.panels.show_export_window = true;
     }
 
@@ -844,6 +852,14 @@ impl SericApp {
         } else {
             &self.config
         };
+        let mut local;
+        let config = if self.backup.using_project_layout && let Some(layout) = &self.backup.workspace {
+            local = config.clone();
+            local.swap_workspace(&mut layout.clone());
+            &local
+        } else {
+            config
+        };
         if let Err(err) = config.save() {
             self.status_message = err;
         }
@@ -856,7 +872,7 @@ impl SericApp {
     }
 
     pub fn reload_plugins(&mut self) {
-        self.plugin_host.reload();
+        self.plugin_host.reload(&self.config.trusted_native_plugins);
         self.tutorial.reload_catalog(&self.plugin_host.plugins);
         let n = self.plugin_host.plugins.len();
         let e = self.plugin_host.errors.len();
@@ -1034,21 +1050,22 @@ impl SericApp {
         self.view.pan = egui::Vec2::new(-mid_x * zoom, mid_y * zoom);
     }
 
-    //切换前按用户设置保存当前编辑，备份失败时保留原工程。
-    pub fn replace_skeleton(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String) -> bool {
-        let backup = self.document.history.revision() > 0
-            && self.config.auto_backup_enabled
-            && self.tutorial.sandbox_backup.is_none();
-        self.replace_with_backup(ctx, data, msg, backup.then_some("before-switch"))
+    //先确认当前工程的保存选择，再接管新骨架。
+    pub fn replace_skeleton(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String) {
+        self.with_save_confirmation(ctx, move |app, ctx| {
+            app.replace_confirmed(ctx, data, msg, None);
+        });
     }
 
-    //普通切换、重置和恢复各自指定所需快照，成功后才替换文档。
-    pub(crate) fn replace_with_backup(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String, tag: Option<&str>) -> bool {
-        if let Some(tag) = tag && let Err(error) = backup::create_backup_now(self, tag) {
-            self.backup.last_backup_note = error.clone();
-            self.status_message = format!("切换前备份失败：{error}");
-            return false;
+    //恢复备份时保留恢复前的快照，普通切换沿用自动备份设置。
+    pub(crate) fn replace_confirmed(&mut self, ctx: &egui::Context, data: SkeletonData, msg: String, required_backup: Option<&str>) {
+        let tag = required_backup.or(self.config.auto_backup_enabled.then_some("before-switch"));
+        if let Some(tag) = tag && self.has_unsaved_changes()
+            && let Err(error) = backup::create_backup_now(self, tag)
+        {
+            self.backup.last_backup_note = format!("切换前备份失败：{error}");
         }
+        if self.backup.using_project_layout { self.toggle_project_workspace(); }
         self.stop_audio_playback();
         self.asset_watch.reset();
         self.panels.retarget = Default::default();
@@ -1062,8 +1079,14 @@ impl SericApp {
         let errs = self.document.textures.sync_from_skeleton(&data.textures);
         self.document.instance = SkeletonInstance::new(&data);
         self.document.skeleton = data;
+        self.document.id = DocumentState::next_id();
         self.document.history.clear();
+        self.document.dopesheet = Default::default();
+        self.document.bone_clipboard = Default::default();
+        self.document.slot_clipboard = Default::default();
+        self.document.copied_pose = None;
         self.backup.reset_for_new_skeleton();
+        self.backup.saved_revision = self.project_revision();
         self.selection.collapsed_bones.clear();
         self.selection.outliner_search.clear();
         self.selection.outliner_scroll_to_selection = false;
@@ -1090,6 +1113,7 @@ impl SericApp {
         self.select_slot_of_bone(0);
         self.refresh_pose();
         self.fit_camera_to_skeleton();
+        self.panels.export_state = Default::default();
         self.panels.export_state.sync_from_app(
             &self.document.skeleton.name,
             self.config.default_fps,
@@ -1106,7 +1130,6 @@ impl SericApp {
         } else {
             format!("{msg}（部分贴图未找到: {}）", errs[0])
         };
-        true
     }
 
     // 系统原生文件对话框返回后清理残留的菜单/控件焦点并归还视口输入，防止 Ctrl+Z 等快捷键被截断
@@ -1182,17 +1205,32 @@ impl SericApp {
         self.status_message = if errors.is_empty() { message } else { format!("{message}（{}）", errors.join("，")) };
     }
 
+    //撤销和重做时，跟随整段动画的条目需要恢复对应结束时间。
+    fn sync_history(&mut self, durations: Vec<f32>, message: &str) {
+        let doc = &mut self.document;
+        for (i, (old, clip)) in durations.into_iter().zip(&doc.skeleton.animations).enumerate() {
+            if old != clip.duration {
+                doc.instance.resize_clip(i, old, clip.duration, 1.0);
+            }
+        }
+        self.panels.retarget = Default::default();
+        let active = doc.instance.current_animation;
+        self.sync_document(active, message.into());
+    }
+
     //撤销本次工程编辑并同步当前动画和贴图。
     pub fn undo(&mut self) {
-        if self.document.history.undo(&mut self.document.skeleton) {
+        let durations = self.document.skeleton.animations.iter().map(|a| a.duration).collect();
+        if self.document.history.undo(&mut self.document.skeleton, &mut self.scene) {
             self.tutorial.push_event("undo");
-            self.sync_document(self.document.instance.current_animation, "已撤销上一步操作".to_string());
+            self.sync_history(durations, "已撤销上一步操作");
         }
     }
 
     pub fn redo(&mut self) {
-        if self.document.history.redo(&mut self.document.skeleton) {
-            self.sync_document(self.document.instance.current_animation, "已重做操作".to_string());
+        let durations = self.document.skeleton.animations.iter().map(|a| a.duration).collect();
+        if self.document.history.redo(&mut self.document.skeleton, &mut self.scene) {
+            self.sync_history(durations, "已重做操作");
         }
     }
 }

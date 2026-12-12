@@ -208,6 +208,7 @@ pub struct SkeletonInstance {
     pub(crate) desc_offsets: Vec<(usize, usize)>,
     pub(crate) desc_indices: Vec<u32>,
     pub(crate) topology_revision: u64,
+    pub(crate) attachment_index: crate::attachments::AttachmentIndex,
     pub(crate) mix_snapshot: MixSnapshot,
     pub(crate) scratch_world_verts: Vec<RenderVertex>,
     pub(crate) scratch_clip_poly: Vec<Vec2>,
@@ -301,6 +302,7 @@ impl SkeletonInstance {
             desc_offsets: Vec::new(),
             desc_indices: Vec::new(),
             topology_revision: 0,
+            attachment_index: Default::default(),
             mix_snapshot: MixSnapshot::default(),
             scratch_world_verts: Vec::with_capacity(64),
             scratch_clip_poly: Vec::with_capacity(32),
@@ -318,7 +320,10 @@ impl SkeletonInstance {
     //深度优先序中每棵子树占一段连续区间。
     fn ensure_descendants_cache(&mut self, data: &SkeletonData) {
         let n = data.bones.len();
-        if self.desc_offsets.len() == n && self.topology_revision == data.topology_revision && data.topology_revision != 0 { return; }
+        if self.desc_offsets.len() == n && self.attachment_index.slots == data.slots.len()
+            && self.attachment_index.skin_count == data.skins.len()
+            && self.topology_revision == data.topology_revision && data.topology_revision != 0 { return; }
+        self.attachment_index = crate::attachments::AttachmentIndex::build(data);
         self.topology_revision = data.topology_revision;
         self.desc_offsets = vec![(0, 0); n];
         self.desc_indices.clear();
@@ -737,6 +742,7 @@ impl SkeletonInstance {
         if !self.is_bone_active(data, slot.bone_index) { return None; }
         resolve_attachment_parts(
             data,
+            &self.attachment_index,
             self.effective_skins(),
             &self.skin_overrides,
             &self.slot_states,
@@ -823,7 +829,7 @@ impl SkeletonInstance {
         }
 
         if track_index == 0 {
-            if self.current_animation != valid {
+            if self.current_animation != valid || self.time > 0.0 {
                 for sim in &mut self.particle_sims {
                     sim.clear();
                 }
@@ -1245,6 +1251,9 @@ impl SkeletonInstance {
 
     // 单趟按需推进全部动态刀光与丝带拖尾（无拖尾骨架零开销快速跳过）
     fn step_world_trails(&mut self, data: &SkeletonData, dt: f32) {
+        if !self.attachment_index.trails && !self.skin_overrides.iter().any(|(_, a)| matches!(a, Attachment::Trail(_))) {
+            return;
+        }
         let eff_skins = if self.active_skins.is_empty() {
             self.active_skin.as_slice()
         } else {
@@ -1262,6 +1271,7 @@ impl SkeletonInstance {
             }
             let Some(Attachment::Trail(trail)) = resolve_attachment_parts(
                 data,
+                &self.attachment_index,
                 eff_skins,
                 &self.skin_overrides,
                 &self.slot_states,
@@ -1299,6 +1309,9 @@ impl SkeletonInstance {
 
     // 单趟按需推进全部处于世界空间模式下的粒子发射器（无粒子骨架快速跳过，零额外遍历）
     fn step_world_particles(&mut self, data: &SkeletonData, dt: f32) {
+        if !self.attachment_index.particles && !self.skin_overrides.iter().any(|(_, a)| matches!(a, Attachment::Particle(_))) {
+            return;
+        }
         let eff_skins = if self.active_skins.is_empty() {
             self.active_skin.as_slice()
         } else {
@@ -1318,6 +1331,7 @@ impl SkeletonInstance {
             }
             let Some(Attachment::Particle(ptl)) = resolve_attachment_parts(
                 data,
+                &self.attachment_index,
                 eff_skins,
                 &self.skin_overrides,
                 &self.slot_states,
@@ -1326,6 +1340,9 @@ impl SkeletonInstance {
                 continue;
             };
             if !ptl.world_space {
+                if let Some(sim) = self.particle_sims.get_mut(slot_idx) {
+                    sim.advance_local_bursts(ptl, dt);
+                }
                 continue;
             }
             let Some(&base_world) = self.world_transforms.get(slot.bone_index) else {
@@ -1353,11 +1370,15 @@ impl SkeletonInstance {
                 .unwrap_or(0);
             if let Some(anim) = anim_opt
                 && let Some(pt) = anim.particle_tracks.iter().find(|t| t.slot_index == slot_idx)
-                && sim.initialized
-                && eff_dt > 0.0
+                && (!sim.initialized || eff_dt > 0.0 || (cur_t == 0.0 && prev_t > 0.0))
             {
                 for kf in &pt.burst {
-                    let hit = if loop_wrapped {
+                    //初始求值与回到起点只触发一次零时刻键，重复刷新不再触发。
+                    let hit = if !sim.initialized {
+                        kf.time >= 0.0 && kf.time <= cur_t && (dt > 0.0 || kf.time == cur_t)
+                    } else if !loop_wrapped && cur_t == 0.0 && prev_t > 0.0 {
+                        kf.time == 0.0
+                    } else if loop_wrapped {
                         kf.time > prev_t || kf.time <= cur_t
                     } else {
                         kf.time > prev_t && kf.time <= cur_t
@@ -1369,8 +1390,7 @@ impl SkeletonInstance {
             }
 
             let ew = ptl.emitter_world(bone_world);
-            let step_dt = if burst_n > 0 && eff_dt <= 0.0 { 1e-4 } else { eff_dt };
-            sim.step(ptl, ew, cur_t, step_dt, rate_scale, burst_n, loop_wrapped, visible);
+            sim.step(ptl, ew, cur_t, eff_dt, rate_scale, burst_n, loop_wrapped, visible);
         }
     }
 }
@@ -1795,6 +1815,7 @@ fn apply_single_anim_opts(
 // 拆分字段只读解析插槽当前激活附件，供渲染阶段零克隆直接借用
 pub(crate) fn resolve_attachment_parts<'a>(
     data: &'a SkeletonData,
+    index: &crate::attachments::AttachmentIndex,
     active_skins: &[usize],
     skin_overrides: &'a [(usize, Attachment)],
     slot_states: &'a [SlotState],
@@ -1804,8 +1825,7 @@ pub(crate) fn resolve_attachment_parts<'a>(
         return Some(att);
     }
     let target = slot_states.get(slot_idx).and_then(|s| s.attachment_override.as_ref());
-    data.attachment_location_for_skins(slot_idx, active_skins, target)
-        .map(|location| location.get(data))
+    index.resolve(data, slot_idx, active_skins, target)
 }
 
 #[allow(clippy::too_many_arguments)]

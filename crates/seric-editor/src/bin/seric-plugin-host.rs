@@ -1,6 +1,8 @@
 //在编辑器进程外调用第三方动态库。
 #[path = "../plugins/native_loader.rs"]
 mod native_loader;
+#[path = "../app/updater_crypto.rs"]
+pub mod updater_crypto;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -19,6 +21,10 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("缺少原生插件操作")?;
     let path = PathBuf::from(args.next().ok_or("缺少动态库路径")?);
+    let digest = args.next().ok_or("缺少已确认的插件指纹")?;
+    if digest != std::ffi::OsStr::new(&updater_crypto::sha256_file(&path)?) {
+        return Err("插件内容已改变，请重新确认来源".into());
+    }
     let (manifest, plugin) = native_loader::load_native_plugin(&path)?;
     if mode == "manifest" {
         return reply(&manifest);

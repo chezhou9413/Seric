@@ -23,6 +23,28 @@ pub struct InstanceControls {
 }
 
 impl SkeletonInstance {
+    //只暂存批量接口能改动的五组参数，任一命令无效时恢复整批。
+    pub fn apply_control_batch(
+        &mut self, data: &SkeletonData,
+        apply: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let bones = self.controls.bones.clone();
+        let constraints = self.controls.constraints.clone();
+        let colors = self.controls.colors.clone();
+        let targets = self.bone_targets.clone();
+        let equipment = self.slot_equipment.clone();
+        if let Err(err) = apply(self) {
+            self.controls.bones = bones;
+            self.controls.constraints = constraints;
+            self.controls.colors = colors;
+            self.bone_targets = targets;
+            self.slot_equipment = equipment;
+            return Err(err);
+        }
+        self.refresh_pose(data);
+        Ok(())
+    }
+
     //局部缩放为比例、斜切为角度，空通道归还动画。
     pub fn set_bone_channels(
         &mut self,

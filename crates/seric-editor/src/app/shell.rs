@@ -14,7 +14,8 @@ use crate::ui::{
 use eframe::egui::{self, Stroke};
 
 impl eframe::App for SericApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    //先处理关闭和写盘结果，保存提示最后绘制。
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // 首帧渲染后由 eframe 先显示窗口，紧接着在 handle_viewport_output 中干净地执行 SW_MAXIMIZE 铺满全屏
         let startup_max_key = egui::Id::new("seric_startup_maximize_sent");
         if !ctx.data(|d| d.get_temp::<bool>(startup_max_key).unwrap_or(false)) {
@@ -24,12 +25,19 @@ impl eframe::App for SericApp {
         }
         ctx.set_zoom_factor(self.config.ui_scale.clamp(0.80, 1.50));
         theme::apply_theme_from_config(ctx, &self.config);
-        self.poll_plugin_action(ctx);
+        if !self.poll_save(false) && let Some(prompt) = self.save_prompt.as_mut() {
+            prompt.error = Some(self.status_message.clone());
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.handle_close_request(ctx);
+        }
+        if self.exit_confirmed { return; }
+        if self.save_prompt.is_none() { self.poll_plugin_action(ctx); }
         export_page::poll_export(self, false);
         if let Some(msg) = self.updater.poll(&self.config.skipped_update_version) {
             self.status_message = msg;
         }
-        if self.pending_export.is_some() || self.updater.is_busy() {
+        if self.backup.pending.is_some() || self.pending_export.is_some() || self.updater.is_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
         self.tutorial.begin_frame();
@@ -39,15 +47,23 @@ impl eframe::App for SericApp {
             self.capturing_shortcut = None;
         }
         let frame_dt = ctx.input(|i| i.stable_dt).min(0.05);
-        super::backup::tick_auto_backup(self, ctx);
-        super::asset_watch::tick_texture_hot_reload(self, ctx);
-        tutorial::tick_tutorial(self, ctx, frame_dt);
-
-        if self.panels.screen == AppScreen::Editor && ctx.output(|o| o.num_completed_passes == 0) {
-            let playback_dt = frame_dt * self.document.dopesheet.playback_speed.clamp(0.1, 4.0);
-            state_machine_window::step_state_machine_playtest(self, ctx, playback_dt);
-            advance_editor_frame(self, ctx, frame_dt);
+        if self.save_prompt.is_none() {
+            super::backup::tick_auto_backup(self, ctx);
+            super::asset_watch::tick_texture_hot_reload(self, ctx);
+            tutorial::tick_tutorial(self, ctx, frame_dt);
+            if self.panels.screen == AppScreen::Editor && ctx.output(|o| o.num_completed_passes == 0) {
+                let playback_dt = frame_dt * self.document.dopesheet.playback_speed.clamp(0.1, 4.0);
+                state_machine_window::step_state_machine_playtest(self, ctx, playback_dt);
+                advance_editor_frame(self, ctx, frame_dt);
+            }
         }
+
+        //视口工具会直接读取原始按键和鼠标，绘制底层时暂存这些输入，避免穿透。
+        let modal_input = self.save_prompt.is_some().then(|| ctx.input_mut(|i| {
+            use std::mem::take;
+            (take(&mut i.events), take(&mut i.keys_down), take(&mut i.pointer),
+                take(&mut i.smooth_scroll_delta), take(&mut i.raw_scroll_delta))
+        }));
 
         topbar::show_topbar(self, ctx);
         topbar::show_statusbar(self, ctx);
@@ -56,17 +72,22 @@ impl eframe::App for SericApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(pal.bg_panel))
                 .show(ctx, |ui| start_page::show_start_page(self, ui));
-            show_popup_windows(self, ctx);
-            self.handle_shortcuts(ctx);
-            return;
+        } else {
+            show_editor_dock_layout(self, ctx, pal);
         }
-
-        show_editor_dock_layout(self, ctx, pal);
         show_popup_windows(self, ctx);
-        self.handle_shortcuts(ctx);
+        if let Some(input) = modal_input {
+            ctx.input_mut(|i| {
+                (i.events, i.keys_down, i.pointer, i.smooth_scroll_delta, i.raw_scroll_delta) = input;
+            });
+        }
+        if self.save_prompt.is_none() && !self.exit_confirmed { self.handle_shortcuts(ctx); }
+        self.show_save_prompt(ctx, frame);
+        if self.exit_confirmed { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.poll_save(true);
         self.stop_audio_playback();
         export_page::poll_export(self, true);
         if let Some(gl) = gl
@@ -118,6 +139,9 @@ fn advance_editor_frame(app: &mut SericApp, ctx: &egui::Context, dt: f32) {
             }
         } else {
             app.document.instance.update(&app.document.skeleton, scaled_dt);
+        }
+        if !app.panels.state_machine_playtest && app.document.instance.playback_finished() {
+            app.document.playing = false;
         }
         app.sync_audio_playback();
         app.tick_secondary_skeletons(scaled_dt);
@@ -451,7 +475,10 @@ fn show_preferences_os_window(
                         .fill(live_pal.bg_panel)
                         .inner_margin(egui::Margin::same(0)),
                 )
-                .show(vp_ctx, |ui| preferences::show_preferences_page(app, ui));
+                .show(vp_ctx, |ui| {
+                    if app.save_prompt.is_some() { ui.disable(); }
+                    preferences::show_preferences_page(app, ui);
+                });
             theme::apply_theme_from_config(vp_ctx, &app.config);
             if vp_ctx.input(|i| i.viewport().close_requested()) {
                 app.panels.show_preferences_window = false;

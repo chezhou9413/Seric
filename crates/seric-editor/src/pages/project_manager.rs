@@ -351,11 +351,7 @@ pub fn show_project_manager(app: &mut SericApp, ui: &mut egui::Ui) {
         });
 
     if let Some((path, is_pkg)) = open_item {
-        if is_pkg {
-            app.open_project_package_path(ui.ctx(), &path);
-        } else {
-            app.open_seric_file_path(ui.ctx(), &path);
-        }
+        app.open_project_path(ui.ctx(), path, is_pkg);
     } else if let Some((path, is_pkg)) = compile_item {
         let json_path = if is_pkg { path.join("project.seric") } else { path.clone() };
         let srb_path = if is_pkg {

@@ -24,6 +24,9 @@
 !/docs/
 !/docs/plugin-dev-guide.md
 !/docs/ai-mcp-guide.md
+!/docs/site-art.md
+!/docs/screenshots/
+!/docs/screenshots/editor-*.webp
 !/docs/releases/
 !/docs/releases/v[0-9]*.md
 
@@ -47,6 +50,10 @@
 !/crates/seric-ffi/include/
 !/crates/seric-ffi/include/seric.h
 !/crates/seric-editor/assets/
+!/crates/seric-editor/assets/characters/
+!/crates/seric-editor/assets/characters/*.png
+!/crates/seric-editor/assets/characters/parts.rs
+!/crates/seric-editor/assets/characters/README.md
 !/crates/seric-editor/assets/templates/
 !/crates/seric-editor/assets/templates/*.png
 !/crates/seric-editor/assets/icons/
@@ -179,13 +186,15 @@
 !/site/assets/
 !/site/assets/brand/
 !/site/assets/brand/*.png
-!/site/assets/screenshots/
-!/site/assets/screenshots/*.webp
+!/site/assets/character/
+!/site/assets/character/*.webp
+!/site/assets/covers/
+!/site/assets/covers/*.webp
 !/site/assets/demos/
 !/site/assets/demos/*/
 !/site/assets/demos/*/*.srb
 !/site/assets/demos/*/textures/
-!/site/assets/demos/*/textures/*.png
+!/site/assets/demos/*/textures/*.webp
 !/site/demo/
 !/site/demo/rhythm/
 !/site/demo/rhythm/*.html

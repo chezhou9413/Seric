@@ -3,7 +3,7 @@ import {view} from './unity-view.mjs';
 const $=id=>document.getElementById(id);
 const menu=document.createElement('div');
 menu.id='menu-mobile';
-menu.innerHTML='<header><h1>闹吃大战骨振兴</h1><button id="settings-mobile">设置</button></header><div class="mobile-choices"><div class="options" aria-label="角色"><button data-mobile-role="0">闹吃</button><button data-mobile-role="1">骨振兴</button></div><div class="options" aria-label="难度"><button data-mobile-level="0">简单</button><button data-mobile-level="1">普通</button><button data-mobile-level="2">困难</button></div><p class="mobile-how">箭头到线时点下方对应键；长条按住到底。</p><button id="start-mobile" disabled>正在加载…</button></div>';
+menu.innerHTML='<header><h1>丝线节奏对决</h1><button id="settings-mobile">设置</button></header><div class="mobile-choices"><div class="options" aria-label="角色"><button data-mobile-role="0">立绘物理与表情</button><button data-mobile-role="1">换装与属性驱动</button></div><div class="options" aria-label="难度"><button data-mobile-level="0">简单</button><button data-mobile-level="1">普通</button><button data-mobile-level="2">困难</button></div><p class="mobile-how">箭头到线时点下方对应键；长条按住到底。</p><button id="start-mobile" disabled>正在加载…</button></div>';
 $('menu').append(menu);
 const play=document.createElement('div');
 play.id='game-mobile';

@@ -8,6 +8,7 @@ use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Shape, Stroke, Vec2};
 use seric_core::Attachment;
+mod animations;
 mod rows;
 use rows::OutlinerHierarchy;
 
@@ -73,230 +74,11 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
             super::create_menu::show_outliner_create_footer(app, ui);
         });
 
-    // 顶部面板标题条（含一键全部显影提示胶囊）
-    egui::Frame::new()
-        .fill(pal.bg_subheader)
-        .stroke(Stroke::new(1.0_f32, pal.border_dark))
-        .inner_margin(Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(egui::RichText::new(lang.text("大纲视图", "Outliner")).size(12.5));
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} / {}",
-                        app.document.skeleton.bones.len(),
-                        app.document.skeleton.slots.len()
-                    ))
-                    .size(11.0)
-                    .color(theme::palette().text_muted),
-                );
-                if app.has_any_hidden() {
-                    let reveal_tip = app.config.keymap.tooltip(
-                        lang.text("全部显影（恢复所有隐藏的骨骼与图像）", "Reveal All Hidden"),
-                        ShortcutAction::UnhideAll,
-                    );
-                    let label = format!(
-                        "{} ({})",
-                        lang.text("显影", "Reveal"),
-                        app.hidden_item_count()
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(label)
-                                    .size(10.5)
-                                    .color(Color32::from_rgb(255, 226, 178)),
-                            )
-                            .fill(Color32::from_rgb(92, 62, 28))
-                            .stroke(Stroke::new(1.0_f32, theme::palette().accent_warm))
-                            .corner_radius(CornerRadius::same(4))
-                            .small(),
-                        )
-                        .on_hover_text(reveal_tip)
-                        .clicked()
-                    {
-                        app.unhide_all();
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if svg_icons::svg_icon_btn(
-                        ui,
-                        SvgIcon::Trash,
-                        13.5,
-                        theme::palette().text_muted,
-                        lang.text("删除当前选中骨骼", "Delete selected bone"),
-                    )
-                    .clicked()
-                    {
-                        app.delete_selected_bone();
-                    }
-                });
-            });
-        });
+    animations::show_animations(app, ui);
 
-    // 置顶动作快捷切换卡片（限制最大高度并折叠滑块姿态，确保下方骨骼与插槽树始终可见）
+    //场景列表与动画标题共用左边距。
     egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_dark))
-        .inner_margin(Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            let mut main_anims = Vec::new();
-            let mut param_anims = Vec::new();
-            for (i, anim) in app.document.skeleton.animations.iter().enumerate() {
-                if anim.name.starts_with("Param/") {
-                    param_anims.push(i);
-                } else {
-                    main_anims.push(i);
-                }
-            }
-            ui.horizontal(|ui| {
-                icons::icon_inline(ui, Icon::Play, 12.0, theme::palette().accent_warm);
-                ui.strong(
-                    egui::RichText::new(format!(
-                        "{} ({})",
-                        lang.text("动画切换", "Animations"),
-                        main_anims.len()
-                    ))
-                    .size(12.0),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::flat_icon_button(
-                        ui,
-                        Icon::Plus,
-                        12.0,
-                        theme::palette().text_primary,
-                        lang.text("新建动画片段", "New Animation"),
-                    )
-                    .clicked()
-                    {
-                        app.add_new_animation();
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            let mut switch_to: Option<usize> = None;
-            let draw_anim_chips = |ui: &mut egui::Ui, indices: &[usize], strip_param: bool, switch_to: &mut Option<usize>| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                    for &i in indices {
-                        let active = app.document.instance.current_animation == Some(i);
-                        let raw_name = &app.document.skeleton.animations[i].name;
-                        let name = if strip_param {
-                            raw_name.strip_prefix("Param/").unwrap_or(raw_name)
-                        } else {
-                            raw_name.as_str()
-                        };
-                        let fill = if active { theme::palette().accent_primary } else { theme::palette().bg_input };
-                        let text_col = if active { theme::text_on_fill(fill) } else { pal.text_primary };
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(name).size(11.5).color(text_col))
-                                    .fill(fill)
-                                    .stroke(Stroke::new(
-                                        1.0_f32,
-                                        if active { theme::palette().accent_primary } else { theme::palette().border_subtle },
-                                    ))
-                                    .corner_radius(CornerRadius::same(4))
-                                    .small(),
-                            )
-                            .on_hover_text(format!("{:.2}s", app.document.skeleton.animations[i].duration))
-                            .clicked()
-                        {
-                            *switch_to = Some(i);
-                        }
-                    }
-                });
-            };
-            egui::ScrollArea::vertical()
-                .id_salt("outliner_main_anims")
-                .max_height(132.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    // 按「目录/名称」斜杠前缀自动分折叠文件夹，未带斜杠的根动画直接平铺
-                    let mut root_anims = Vec::new();
-                    let mut folders: std::collections::BTreeMap<String, Vec<usize>> = std::collections::BTreeMap::new();
-                    for &i in &main_anims {
-                        let raw = &app.document.skeleton.animations[i].name;
-                        if let Some((folder, _)) = raw.split_once('/') {
-                            folders.entry(folder.to_string()).or_default().push(i);
-                        } else {
-                            root_anims.push(i);
-                        }
-                    }
-                    if !root_anims.is_empty() {
-                        draw_anim_chips(ui, &root_anims, false, &mut switch_to);
-                    }
-                    for (folder, items) in folders {
-                        ui.add_space(2.0);
-                        egui::CollapsingHeader::new(
-                            egui::RichText::new(format!("📁 {folder} ({})", items.len()))
-                                .size(11.0)
-                                .color(pal.accent_warm),
-                        )
-                        .id_salt(("outliner_anim_folder", &folder))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                                for &i in &items {
-                                    let active = app.document.instance.current_animation == Some(i);
-                                    let raw = &app.document.skeleton.animations[i].name;
-                                    let leaf = raw.split_once('/').map_or(raw.as_str(), |(_, r)| r);
-                                    let fill = if active { theme::palette().accent_primary } else { theme::palette().bg_input };
-                                    let text_col = if active { theme::text_on_fill(fill) } else { pal.text_primary };
-                                    if ui
-                                        .add(
-                                            egui::Button::new(egui::RichText::new(leaf).size(11.2).color(text_col))
-                                                .fill(fill)
-                                                .stroke(Stroke::new(
-                                                    1.0_f32,
-                                                    if active { theme::palette().accent_primary } else { theme::palette().border_subtle },
-                                                ))
-                                                .corner_radius(CornerRadius::same(4))
-                                                .small(),
-                                        )
-                                        .on_hover_text(format!("{raw} ({:.2}s)", app.document.skeleton.animations[i].duration))
-                                        .clicked()
-                                    {
-                                        switch_to = Some(i);
-                                    }
-                                }
-                            });
-                        });
-                    }
-                });
-            if !param_anims.is_empty() {
-                ui.add_space(2.0);
-                let sub_title = format!(
-                    "{} ({})",
-                    lang.text("滑块姿态", "Slider Poses"),
-                    param_anims.len()
-                );
-                egui::CollapsingHeader::new(
-                    egui::RichText::new(sub_title).size(11.0).color(pal.text_muted),
-                )
-                .id_salt("outliner_param_anims")
-                .default_open(false)
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("outliner_param_anims_scroll")
-                        .max_height(110.0)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            draw_anim_chips(ui, &param_anims, true, &mut switch_to);
-                        });
-                });
-            }
-            if let Some(i) = switch_to {
-                app.switch_animation(i);
-            }
-        });
-
-    // 同工程多骨架场景与绘制顺序分组折叠条（保持大纲紧凑）
-    egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_dark))
-        .inner_margin(Margin::symmetric(8, 4))
+        .inner_margin(Margin::symmetric(7, 0))
         .show(ui, |ui| {
             let scene_title = format!(
                 "{} ({})",
@@ -419,68 +201,47 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
             app.record_tutorial_target("outliner_scene_header", scene_coll.header_response.rect);
         });
 
-    // 大纲双视图切换条：「层级树（支持拖拽改父子与分组）」 / 「绘制顺序（支持拖拽改图层前后）」
-    egui::Frame::new()
-        .fill(pal.bg_subheader)
-        .stroke(Stroke::new(1.0_f32, pal.border_dark))
-        .inner_margin(Margin::symmetric(6, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let half_w = ((ui.available_width() - 4.0) * 0.5).max(76.0);
-                let tabs = [
-                    (
-                        OutlinerTab::Hierarchy,
-                        SvgIcon::PanelTree,
-                        lang.text("层级树", "Hierarchy").to_string(),
-                        lang.text("骨骼与插槽层级树（直接拖动重挂父子与归组）", "Bone/slot hierarchy tree (drag to reparent/group)"),
-                    ),
-                    (
-                        OutlinerTab::DrawOrder,
-                        SvgIcon::Layers,
-                        format!("{} ({})", lang.text("绘制顺序", "Draw Order"), app.document.skeleton.slots.len()),
-                        lang.text("可视化图层绘制顺序（前景→背景，拖动直接改前后遮挡并支持关键帧）", "Visual slot draw order stack (drag to reorder & keyframe)"),
-                    ),
-                ];
-                for (tab, icon, label, tip) in tabs {
-                    let active = app.selection.outliner_tab == tab;
-                    let fill = if active { pal.accent_primary } else { pal.bg_input };
-                    let txt_col = if active { theme::text_on_fill(fill) } else { pal.text_primary };
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(half_w, 22.0), egui::Sense::click());
-                    let tab_tid = match tab {
-                        OutlinerTab::Hierarchy => "outliner_tab_hierarchy",
-                        OutlinerTab::DrawOrder => "outliner_tab_draw_order",
-                    };
-                    app.record_tutorial_target(tab_tid, r);
-                    ui.painter().rect_filled(r, CornerRadius::same(4), fill);
-                    ui.painter().rect_stroke(
-                        r,
-                        CornerRadius::same(4),
-                        Stroke::new(1.0_f32, if active { pal.accent_primary } else { pal.border_subtle }),
-                        egui::StrokeKind::Inside,
-                    );
-                    let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(11.5), txt_col);
-                    let content_w = 13.0 + 4.0 + g.size().x;
-                    let sx = (r.center().x - content_w * 0.5).max(r.left() + 6.0);
-                    svg_icons::paint_svg(
-                        ui.painter(),
-                        Rect::from_center_size(Pos2::new(sx + 6.0, r.center().y), Vec2::splat(12.5)),
-                        icon,
-                        txt_col,
-                    );
-                    ui.painter().galley(
-                        Pos2::new(sx + 16.0, r.center().y - g.size().y * 0.5),
-                        g,
-                        txt_col,
-                    );
-                    if resp.on_hover_text(tip).clicked() {
-                        app.selection.outliner_tab = tab;
-                        app.selection.outliner_drag = None;
-                        app.selection.draw_order_drag_slot = None;
-                    }
+    //将数量标在对应的视图上，右侧保留显影与删除入口。
+    egui::Frame::new().fill(pal.bg_header).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let hidden = app.hidden_item_count();
+            let actions_w = if hidden > 0 { 52.0 } else { 26.0 } * pal.button_scale;
+            let width = ((ui.available_width() - actions_w) * 0.5).max(1.0);
+            let tabs = [
+                (OutlinerTab::Hierarchy, SvgIcon::PanelTree, "outliner_tab_hierarchy",
+                    format!("{} ({})", lang.text("层级树", "Hierarchy"), app.document.skeleton.bones.len()),
+                    lang.text("拖动骨骼或插槽调整父级与分组", "Drag bones or slots to reparent or group")),
+                (OutlinerTab::DrawOrder, SvgIcon::Layers, "outliner_tab_draw_order",
+                    format!("{} ({})", lang.text("绘制顺序", "Draw Order"), app.document.skeleton.slots.len()),
+                    lang.text("拖动图层调整遮挡顺序，支持关键帧", "Drag to reorder layers and set keys")),
+            ];
+            for (tab, icon, target, label, tip) in tabs {
+                let resp = svg_icons::panel_tab(ui, width, icon, &label, app.selection.outliner_tab == tab);
+                app.record_tutorial_target(target, resp.rect);
+                if resp.on_hover_text(format!("{label}\n{tip}")).clicked() {
+                    app.selection.outliner_tab = tab;
+                    app.selection.outliner_drag = None;
+                    app.selection.draw_order_drag_slot = None;
                 }
-            });
+            }
+            ui.add_space(3.0 * pal.button_scale);
+            if hidden > 0 {
+                let tip = app.config.keymap.tooltip(
+                    &format!("{} ({hidden})", lang.text("全部显影", "Reveal All Hidden")),
+                    ShortcutAction::UnhideAll,
+                );
+                if svg_icons::svg_icon_btn(ui, SvgIcon::Eye, 14.0, pal.accent_warm, &tip).clicked() {
+                    app.unhide_all();
+                }
+                ui.add_space(4.0 * pal.button_scale);
+            }
+            if svg_icons::svg_icon_btn(ui, SvgIcon::Trash, 13.5, pal.text_muted,
+                lang.text("删除当前选中骨骼", "Delete selected bone")).clicked() {
+                app.delete_selected_bone();
+            }
         });
+    });
 
     if app.selection.outliner_tab == OutlinerTab::DrawOrder {
         super::outliner_draw_order::show_draw_order_tab(app, ui);
@@ -490,9 +251,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
     let bone_count = app.document.skeleton.bones.len();
     // 搜索过滤与纯矢量折叠/展开/锚定定位栏
     egui::Frame::new()
-        .fill(pal.bg_panel)
-        .stroke(Stroke::new(1.0_f32, pal.border_dark))
-        .inner_margin(Margin::symmetric(6, 4))
+        .inner_margin(Margin::symmetric(6, 2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -572,7 +331,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     {
                         app.selection.outliner_search.clear();
                     }
-                    let w = ui.available_width().max(72.0);
+                    let w = ui.available_width().max(24.0);
                     let search = ui.add_sized(
                         [w, (20.0 * pal.button_scale).round()],
                         egui::TextEdit::singleline(&mut app.selection.outliner_search)
@@ -755,6 +514,9 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
         scroll = scroll.vertical_scroll_offset(y);
     }
 
+    let primary_bg = theme::selection_fill(pal);
+    let secondary_bg = pal.bg_panel.lerp_to_gamma(pal.accent_primary, 0.17);
+
     // 虚拟滚动列表：整块连续画布三通道绘制（背景 → 无断缝连续树线/箭头 → 交互元素），彻底消除行间拼接感
     ui.spacing_mut().item_spacing.y = 0.0;
     scroll.show_rows(ui, ROW_H, rows.len(), |ui, row_range| {
@@ -813,9 +575,9 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         app.record_tutorial_target("outliner_goal_bone", row_rect.intersect(ui.clip_rect()));
                     }
                     if app.selection.selected_bone == bone_idx {
-                        pal.accent_primary
+                        primary_bg
                     } else if app.selection.selected_bones.contains(&bone_idx) {
-                        Color32::from_rgb(56, 84, 122)
+                        secondary_bg
                     } else if is_hovered {
                         pal.bg_input_hover
                     } else if row_num % 2 == 1 {
@@ -826,9 +588,9 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                 }
                 OutlinerRow::Slot { slot_idx, .. } => {
                     if app.selection.selected_slot == Some(slot_idx) {
-                        Color32::from_rgb(48, 86, 126)
+                        primary_bg
                     } else if app.selection.selected_slots.contains(&slot_idx) {
-                        Color32::from_rgb(46, 72, 102)
+                        secondary_bg
                     } else if is_hovered {
                         pal.bg_input_hover
                     } else if row_num % 2 == 1 {
@@ -1194,12 +956,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                     let self_col = (depth as usize).min(MAX_GUIDE_DEPTH - 1);
                     let x_col = tree_col_x(block_rect.left(), self_col);
 
-                    let sel_bg = if is_primary {
-                        pal.accent_primary
-                    } else {
-                        Color32::from_rgb(56, 84, 122)
-                    };
-                    let sel_fg = theme::text_on_fill(sel_bg);
+                    let sel_fg = theme::text_on_fill(if is_primary { primary_bg } else { secondary_bg });
 
                     // 父骨骼展开/折叠矢量箭头（严格居中在主干列正上方，向下直接引出子主干）
                     if has_kids && !filtering {
@@ -1478,12 +1235,7 @@ pub fn show_outliner(app: &mut SericApp, ui: &mut egui::Ui) {
                         ui.id().with(("ol_s_eye", row_num)),
                         egui::Sense::click(),
                     );
-                    let slot_sel_bg = if is_primary_slot {
-                        Color32::from_rgb(48, 86, 126)
-                    } else {
-                        Color32::from_rgb(46, 72, 102)
-                    };
-                    let slot_sel_fg = theme::text_on_fill(slot_sel_bg);
+                    let slot_sel_fg = theme::text_on_fill(if is_primary_slot { primary_bg } else { secondary_bg });
                     if eye_resp.hovered() {
                         painter.rect_filled(
                             eye_rect,

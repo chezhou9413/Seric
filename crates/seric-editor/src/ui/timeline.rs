@@ -213,7 +213,7 @@ pub fn show_timeline(app: &mut SericApp, ui: &mut egui::Ui) {
                     if app.view.mode != EditorMode::Animate || app.mesh.mesh_edit_mode {
                         app.switch_editor_mode(EditorMode::Animate);
                     }
-                    app.document.playing = !app.document.playing;
+                    app.toggle_playback();
                     if app.document.playing {
                         app.clear_pending_manual_edits();
                     }
@@ -1429,9 +1429,9 @@ fn show_dopesheet_tools_bar(app: &mut SericApp, ui: &mut egui::Ui, duration: f32
                     ui.menu_button(lang.text("拆分 / 合并 X/Y 轴轨道", "Separate / Combine X/Y Axes"), |ui| {
                         use crate::ui::timeline_polish::AxisPairKind;
                         for (kind, lbl) in [
-                            (AxisPairKind::Translate, lang.text("位移 Translate X/Y", "Translate X/Y")),
-                            (AxisPairKind::Scale, lang.text("缩放 Scale X/Y", "Scale X/Y")),
-                            (AxisPairKind::Shear, lang.text("斜切 Shear X/Y", "Shear X/Y")),
+                            (AxisPairKind::Translate, lang.text("位移 X/Y", "Translate X/Y")),
+                            (AxisPairKind::Scale, lang.text("缩放 X/Y", "Scale X/Y")),
+                            (AxisPairKind::Shear, lang.text("斜切 X/Y", "Shear X/Y")),
                         ] {
                             let sep = crate::ui::timeline_polish::is_bone_axis_separated(app, app.selection.selected_bone, kind);
                             let tag = if sep { lang.text("已分离 · 点击合并", "Split · Combine") } else { lang.text("已耦合 · 点击拆分", "Coupled · Split") };
@@ -1742,6 +1742,7 @@ fn dopesheet_copy(app: &mut SericApp) {
     };
     let entries = copy_selected_keys(anim, &app.document.dopesheet.selected_keys);
     let count = entries.len();
+    app.document.dopesheet.clipboard_revision = app.document.skeleton.topology_revision;
     app.document.dopesheet.clipboard = entries;
     if count > 0 {
         app.status_message = format!("已复制 {count} 条摄影表关键帧");
@@ -1755,11 +1756,22 @@ fn dopesheet_paste(app: &mut SericApp, duration: f32) {
     if app.document.dopesheet.clipboard.is_empty() {
         return;
     }
-    let clip = app.document.dopesheet.clipboard.clone();
+    if app.document.dopesheet.clipboard_revision != app.document.skeleton.topology_revision {
+        app.document.dopesheet.clipboard.clear();
+        app.status_message = "骨架结构已更改，请重新复制关键帧".into();
+        return;
+    }
     let paste_t = app.document.instance.time;
-    app.push_history_snapshot();
-    if let Some(anim) = app.document.skeleton.animations.get_mut(ai) {
-        let pasted = paste_clipboard_keys(anim, &clip, paste_t, duration);
+    let mut candidate = app.document.skeleton.clone();
+    if let Some(anim) = candidate.animations.get_mut(ai) {
+        let pasted = paste_clipboard_keys(anim, &app.document.dopesheet.clipboard, paste_t, duration);
+        if let Err(err) = seric_core::compile_skeleton(&mut candidate) {
+            app.status_message = format!("粘贴失败：{err}");
+            return;
+        }
+        //粘贴只改变动画，校验产生的临时拓扑版本不带回文档。
+        candidate.topology_revision = app.document.skeleton.topology_revision;
+        app.document.history.record(std::mem::replace(&mut app.document.skeleton, candidate));
         let n = pasted.len();
         app.document.dopesheet.selected_keys = pasted;
         app.refresh_pose();
@@ -2058,7 +2070,7 @@ fn paint_ruler_bar(
         }
     }
 
-    // 蓝色胶囊播放头
+    //播放头数字随主题强调色选择前景色。
     if let Some(badge) = badge_rect {
         let badge_txt = if dope.show_frames {
             format!("{}f", (app.document.instance.time * fps as f32).round() as i32)
@@ -2071,7 +2083,7 @@ fn paint_ruler_bar(
             egui::Align2::CENTER_CENTER,
             badge_txt,
             egui::FontId::proportional(10.5),
-            Color32::WHITE,
+            theme::text_on_fill(pal.accent_primary),
         );
     }
 }
@@ -2222,7 +2234,7 @@ fn paint_dopesheet_body(
                 label_painter.text(
                     Pos2::new(body_rect.left() + 8.0, y_mid),
                     egui::Align2::LEFT_CENTER,
-                    lang.text("◆ 总览 Summary", "◆ Summary"),
+                    lang.text("◆ 总览", "◆ Summary"),
                     egui::FontId::proportional(11.0),
                     pal.text_primary,
                 );
@@ -2388,25 +2400,25 @@ fn build_dopesheet_rows(app: &SericApp) -> Vec<DopeRow> {
         rows.push(DopeRow::BoneChannel {
             bone_idx: b,
             channel: KeyChannels::TRANSLATE,
-            label: lang.text("位置 Translate", "Translate"),
+            label: lang.text("位置", "Translate"),
             dot_col: theme::AXIS_Y,
         });
         rows.push(DopeRow::BoneChannel {
             bone_idx: b,
             channel: KeyChannels::ROTATE,
-            label: lang.text("旋转 Rotate", "Rotate"),
+            label: lang.text("旋转", "Rotate"),
             dot_col: theme::KEY_YELLOW,
         });
         rows.push(DopeRow::BoneChannel {
             bone_idx: b,
             channel: KeyChannels::SCALE,
-            label: lang.text("缩放 Scale", "Scale"),
+            label: lang.text("缩放", "Scale"),
             dot_col: theme::AXIS_ROT,
         });
         rows.push(DopeRow::BoneChannel {
             bone_idx: b,
             channel: KeyChannels::SHEAR,
-            label: lang.text("斜切 Shear", "Shear"),
+            label: lang.text("斜切", "Shear"),
             dot_col: theme::palette().accent_warm,
         });
     }
@@ -2682,7 +2694,7 @@ fn draw_row_keys(
             continue;
         }
         let selected = selected_times.is_some_and(|keys| keys.contains(&quantize_ms(t)));
-        let near = (t - now).abs() < 0.025;
+        let near = (t - now).abs() <= crate::app::KEY_EPS;
         let (radius, fill, border) = if selected {
             (5.3, selected_fill, border_selected)
         } else if near {

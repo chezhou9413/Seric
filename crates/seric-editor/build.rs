@@ -1,5 +1,7 @@
 #[path = "../windows_resources.rs"]
 mod windows_resources;
+#[path = "assets/characters/parts.rs"]
+mod parts;
 
 use std::{env, fs, path::PathBuf};
 
@@ -16,4 +18,5 @@ fn main() {
     packs.push(']');
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo 未提供构建输出目录"));
     fs::write(output.join("official_tutorials.rs"), packs).expect("写入内嵌教程清单失败");
+    parts::pack(&output);
 }

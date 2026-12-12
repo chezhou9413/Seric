@@ -80,6 +80,30 @@ pub fn show_plugin_panel(app: &mut SericApp, ui: &mut egui::Ui) {
             egui::Frame::new()
                 .inner_margin(Margin::same(6))
                 .show(ui, |ui| {
+                    let mut approval = None;
+                    for (path, digest) in &app.plugin_host.awaiting_trust {
+                        ui.label(lang.text("未加载的原生插件", "Disabled native plugin"));
+                        ui.label(path.display().to_string());
+                        ui.monospace(format!("SHA-256 {digest}"));
+                        if ui.button(lang.text("信任此版本并加载", "Trust this version and load")).clicked()
+                            && rfd::MessageDialog::new()
+                                .set_title(lang.text("确认插件来源", "Confirm plugin source"))
+                                .set_description(format!("{}\n{}\nSHA-256 {digest}", lang.text(
+                                    "加载会运行本机代码，仅在确认来源可信时继续。",
+                                    "Loading runs native code. Continue only if you trust this source.",
+                                ), path.display()))
+                                .set_buttons(rfd::MessageButtons::OkCancel)
+                                .show() == rfd::MessageDialogResult::Ok
+                        {
+                            approval = Some((path.clone(), digest.clone()));
+                        }
+                        ui.separator();
+                    }
+                    if let Some((path, digest)) = approval {
+                        app.config.trusted_native_plugins.insert(path, digest);
+                        app.save_config();
+                        app.reload_plugins();
+                    }
                     if !app.plugin_host.errors.is_empty() {
                         theme::sub_panel(ui, lang.text("加载告警", "Load Warnings"), true, |ui| {
                             for err in &app.plugin_host.errors {
@@ -88,7 +112,7 @@ pub fn show_plugin_panel(app: &mut SericApp, ui: &mut egui::Ui) {
                         });
                     }
 
-                    if app.plugin_host.plugins.is_empty() {
+                    if app.plugin_host.plugins.is_empty() && app.plugin_host.awaiting_trust.is_empty() {
                         ui.label(
                             egui::RichText::new(lang.text(
                                 "plugins/ 目录下暂无插件，点击上方 + JS / + Python / + Lua 即可创建。",

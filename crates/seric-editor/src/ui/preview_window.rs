@@ -94,7 +94,7 @@ pub fn show_preview_window(app: &mut SericApp, ui: &mut egui::Ui) {
             if app.view.mode != EditorMode::Animate {
                 app.switch_editor_mode(EditorMode::Animate);
             }
-            app.document.playing = !app.document.playing;
+            app.toggle_playback();
         }
 
         ui.label(egui::RichText::new(lang.text("全局倍速", "Speed")).size(11.0).color(pal.text_muted));

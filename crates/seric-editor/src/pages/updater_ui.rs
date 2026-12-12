@@ -386,16 +386,7 @@ pub fn show_update_window(app: &mut SericApp, ctx: &egui::Context) {
         }
     }
     if apply_staged {
-        match app.updater.apply_staged() {
-            Ok(()) => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            Err(err) => {
-                app.updater.phase = UpdatePhase::Error(err.clone());
-                app.updater.show_modal = true;
-                app.status_message = err;
-            }
-        }
+        app.request_update_exit(ctx);
     }
 }
 

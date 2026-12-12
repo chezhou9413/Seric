@@ -2,6 +2,7 @@
 import { loadDemoActors } from './demo-player.js';
 import { WireframeGlRenderer } from './wireframe-gl.js';
 
+//统一管理演示舞台的播放、取景和拾取。
 export class SericStageController {
   constructor(canvas, overlayCanvas, options = {}) {
     this.canvas = canvas;
@@ -26,7 +27,6 @@ export class SericStageController {
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
-    this.duetOffsetX = 0;
     this.drag = null;
     this.clickPress = null;
 
@@ -53,6 +53,7 @@ export class SericStageController {
       }
 
       this._releaseActors();
+      this.lastTelemetryTick = -Infinity;
       this.actors = players.map((player, index) => ({ player, meta: preset.actors[index], offsetX: 0 }));
       this.preset = preset;
 
@@ -71,6 +72,9 @@ export class SericStageController {
       this.lastTime = performance.now();
       this._ensureLoop();
       return this.actors;
+    } catch (error) {
+      if (token !== this.loadToken) return null;
+      throw error;
     } finally {
       if (token === this.loadToken) this.options.onLoading?.(false);
     }
@@ -92,7 +96,16 @@ export class SericStageController {
     const w = this.canvas.clientWidth || 640;
     const h = this.canvas.clientHeight || 420;
 
-    const boundsList = this.actors.map(({ player }) => this._measureActorBounds(player));
+    //同一段动作只采样一次，窗口缩放时直接复用原画坐标的边界。
+    const boundsList = this.actors.map(entry => {
+      const { player } = entry;
+      const key = player.animIndex + '/' + player.activeSkins.join(',');
+      if (entry.boundsKey !== key) {
+        entry.bounds = this._measureActorBounds(player);
+        entry.boundsKey = key;
+      }
+      return entry.bounds;
+    });
 
     if (this.actors.length === 2) {
       const leftB = boundsList[0];
@@ -125,12 +138,13 @@ export class SericStageController {
     this.renderOnce();
   }
 
+  //覆盖整个动作周期，避免漏掉挥斩或起跳的最高点。
   _measureActorBounds(player) {
     const anim = player.skeleton.animations[player.animIndex];
     const duration = anim?.duration || 0;
     const savedTime = player.time;
     const samples = duration > 0
-      ? [savedTime, Math.min(duration, savedTime + 0.5), Math.min(duration, savedTime + 1.2)]
+      ? Array.from({ length: 13 }, (_, index) => duration * index / 12)
       : [0];
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -151,24 +165,14 @@ export class SericStageController {
     return { minX, maxX, minY, maxY };
   }
 
-  //同步切换全部在场角色到同名动作，duet_reference 默认跳至轮唱精彩段落。
-  playAnimation(indexOrName, mixDuration = 0.2, startTime = null) {
-    if (!this.actors.length) return;
-    for (const { player } of this.actors) {
-      const idx = this._resolveAnimIndex(player, indexOrName);
-      if (idx < 0) continue;
-      if (startTime !== null && startTime > 0) {
-        player.setAnimation(idx, this.loop);
-        player.evaluate(startTime);
-      } else {
-        player.setTrack(0, idx, this.loop, 1, mixDuration);
-        player.animIndex = idx;
-        player.looping = this.loop;
-      }
-    }
-    this.renderOnce();
+  //切换动作后按照整段轨迹重新取景。
+  playAnimation(name) {
+    for (const { player } of this.actors) player.playAnimation(name, this.loop, 0);
+    this.lastTelemetryTick = -Infinity;
+    this.fitToStage(this.preset.fitPadding);
   }
 
+  //变更播放状态时重置帧间隔。
   setPlaying(flag) {
     this.playing = flag;
     this.lastTime = performance.now();
@@ -189,6 +193,7 @@ export class SericStageController {
       const dur = player.skeleton.animations[player.animIndex]?.duration || 0;
       player.evaluate(clamped * dur);
     }
+    this.lastTelemetryTick = -Infinity;
     this.renderOnce();
   }
 
@@ -466,7 +471,7 @@ export class SericStageController {
     }, { passive: false });
   }
 
-  // 切换分页显隐时主动暂停或恢复渲染循环，并在重新显示后自适应新尺寸
+  //切换分页时暂停或恢复渲染循环，重新显示后按新尺寸取景。
   setActive(visible) {
     this.inView = Boolean(visible);
     if (!this.inView) {
@@ -486,8 +491,11 @@ export class SericStageController {
     });
   }
 
+  //取景尺寸随容器改变，在视口外暂停渲染。
   _bindObservers() {
-    this.resizeObserver = new ResizeObserver(() => this.renderOnce());
+    this.resizeObserver = new ResizeObserver(() => {
+      if (this.inView && this.canvas.clientWidth && this.actors.length) this.fitToStage(this.preset.fitPadding);
+    });
     this.resizeObserver.observe(this.canvas);
     this.intersectionObserver = new IntersectionObserver((entries) => {
       this.inView = entries[0]?.isIntersecting ?? true;

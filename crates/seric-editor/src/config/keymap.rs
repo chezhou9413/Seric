@@ -104,6 +104,7 @@ pub enum ShortcutAction {
     NewProject,
     OpenProject,
     SaveProject,
+    SaveAs,
     ExportPackage,
     ExportSrb,
     OpenPreferences,
@@ -171,6 +172,7 @@ impl ShortcutAction {
         Self::NewProject,
         Self::OpenProject,
         Self::SaveProject,
+        Self::SaveAs,
         Self::ExportPackage,
         Self::ExportSrb,
         Self::OpenPreferences,
@@ -239,6 +241,7 @@ impl ShortcutAction {
             | Self::NewProject
             | Self::OpenProject
             | Self::SaveProject
+            | Self::SaveAs
             | Self::ExportPackage
             | Self::ExportSrb
             | Self::OpenPreferences
@@ -328,6 +331,7 @@ impl ShortcutAction {
             Self::OpenPhysicsPanel => lang.text("打开物理编辑面板", "Open Physics Editor Panel"),
             Self::NewProject => lang.text("新建空白骨骼工程", "New Blank Project"),
             Self::OpenProject => lang.text("打开 .seric 工程", "Open .seric Project"),
+            Self::SaveAs => lang.text("工程另存为", "Save Project As"),
             Self::SaveProject => lang.text("保存 .seric 工程", "Save .seric Project"),
             Self::ExportPackage => lang.text("导出完整工程包", "Export Project Package"),
             Self::ExportSrb => lang.text("导出 .srb 二进制", "Export .srb Binary"),
@@ -400,6 +404,7 @@ impl ShortcutAction {
                 Self::OpenPhysicsPanel => Some(k(Key::F4, false, false, false)),
                 Self::NewProject => Some(k(Key::N, true, false, false)),
                 Self::OpenProject => Some(k(Key::O, true, false, false)),
+                Self::SaveAs => Some(k(Key::S, true, true, false)),
                 Self::SaveProject => Some(k(Key::S, true, false, false)),
                 Self::ExportPackage => Some(k(Key::E, true, true, false)),
                 Self::ExportSrb => Some(k(Key::E, true, false, false)),

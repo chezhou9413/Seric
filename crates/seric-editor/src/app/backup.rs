@@ -20,6 +20,11 @@ pub struct BackupEntry {
 #[derive(Default)]
 pub struct BackupState {
     since: Option<Instant>,
+    pub(super) saved_revision: u64,
+    pub(crate) file: Option<(PathBuf, String)>,
+    pub(crate) workspace: Option<crate::config::workspace::WorkspaceLayout>,
+    pub(crate) using_project_layout: bool,
+    pub(super) pending: Option<std::thread::JoinHandle<super::save::SaveResult>>,
     pub last_auto_revision: Option<u64>,
     pub last_backup_note: String,
     pub cached_entries: Vec<BackupEntry>,
@@ -31,6 +36,10 @@ impl BackupState {
     pub fn reset_for_new_skeleton(&mut self) {
         self.since = None;
         self.last_auto_revision = None;
+        self.file = None;
+        self.workspace = None;
+        self.using_project_layout = false;
+        self.saved_revision = 0;
     }
 }
 
@@ -43,8 +52,9 @@ pub fn tick_auto_backup(app: &mut SericApp, ctx: &egui::Context) {
         app.backup.since = None;
         return;
     }
-    let cur_rev = app.document.history.revision();
-    if cur_rev == 0 || app.backup.last_auto_revision == Some(cur_rev) {
+    if app.backup.pending.is_some() { return; }
+    let cur_rev = app.project_revision();
+    if cur_rev == app.backup.saved_revision || app.backup.last_auto_revision == Some(cur_rev) {
         app.backup.since = None;
         return;
     }
@@ -53,14 +63,8 @@ pub fn tick_auto_backup(app: &mut SericApp, ctx: &egui::Context) {
     let elapsed = app.backup.since.get_or_insert_with(Instant::now).elapsed();
     if elapsed >= interval {
         app.backup.since = Some(Instant::now());
-        match create_backup_now(app, "auto") {
-            Ok(_) => app.backup.last_auto_revision = Some(cur_rev),
-            Err(err) => {
-                app.backup.last_backup_note = err.clone();
-                app.status_message = err;
-            }
-        }
-        ctx.request_repaint_after(interval);
+        app.queue_save(None, false);
+        ctx.request_repaint_after(Duration::from_millis(100));
     } else {
         ctx.request_repaint_after(interval - elapsed);
     }
@@ -68,13 +72,24 @@ pub fn tick_auto_backup(app: &mut SericApp, ctx: &egui::Context) {
 
 //先原子写入完整场景，再清理同目录内超出数量上限的专用快照。
 pub fn create_backup_now(app: &mut SericApp, tag: &str) -> Result<PathBuf, String> {
-    let dir = resolve_backup_dir(&app.config.auto_backup_dir);
+    let bundle = app.scene.describe(Clone::clone).prepare_bundle(
+        app.document.skeleton.clone(), Some(&app.config.workspace_layout()), false, false,
+    )?;
+    let (path, note) = write_backup(&app.config, tag, &app.document.skeleton.name, &bundle)?;
+    app.backup.scanned_dir = None;
+    app.backup.last_backup_note = note;
+    Ok(path)
+}
+
+//自动备份在线程中使用提交时刻的角色与媒体清单。
+pub(super) fn write_backup(
+    config: &super::EditorConfig, tag: &str, project_name: &str,
+    bundle: &super::scene_file::ProjectBundle,
+) -> Result<(PathBuf, String), String> {
+    let dir = resolve_backup_dir(&config.auto_backup_dir);
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("创建备份目录 {} 失败：{e}", dir.display()))?;
-    let stem: String = app
-        .document
-        .skeleton
-        .name
+    let stem: String = project_name
         .chars()
         .take(36)
         .map(|c| {
@@ -94,18 +109,21 @@ pub fn create_backup_now(app: &mut SericApp, tag: &str) -> Result<PathBuf, Strin
         std::process::id()
     );
     let path = dir.join(&name);
-    seric_pipeline::write_file_atomic(&path, app.project_json()?)
-        .map_err(|e| format!("写入备份 {} 失败：{e}", path.display()))?;
-    let mut entries = scan_backups(&dir)?;
-    let keep = app.config.auto_backup_max_files.clamp(3, 50);
-    for old in entries.drain(keep.min(entries.len())..) {
+    bundle.write(&path)?;
+    let note = match prune(&dir, config.auto_backup_max_files.clamp(3, 50)) {
+        Ok(()) => format!("已备份：{name}"),
+        Err(err) => format!("已备份：{name}，清理失败：{err}"),
+    };
+    Ok((path, note))
+}
+
+//写入已成功时仅报告清理错误。
+fn prune(dir: &Path, keep: usize) -> Result<(), String> {
+    for old in scan_backups(dir)?.into_iter().skip(keep) {
         std::fs::remove_file(&old.path)
             .map_err(|e| format!("清理旧备份 {} 失败：{e}", old.path.display()))?;
     }
-    app.backup.cached_entries = entries;
-    app.backup.scanned_dir = Some(dir);
-    app.backup.last_backup_note = format!("已备份：{name}");
-    Ok(path)
+    Ok(())
 }
 
 //只列出应用专用的备份文件，按修改时间从近到远排列。
@@ -153,9 +171,13 @@ pub fn scan_backups(dir: &Path) -> Result<Vec<BackupEntry>, String> {
 pub fn restore_backup(app: &mut SericApp, ctx: &egui::Context, path: &Path) {
     match app.read_document(path) {
         Ok((data, scene)) => {
-            if app.replace_with_backup(ctx, data, format!("已从备份恢复：{}", path.display()), Some("before-restore")) {
+            let message = format!("已从备份恢复：{}", path.display());
+            app.with_save_confirmation(ctx, move |app, ctx| {
+                app.replace_confirmed(ctx, data, message, Some("before-restore"));
                 app.scene = scene;
-            }
+                //恢复的快照尚未写入用户工程。
+                app.backup.saved_revision = app.project_revision().wrapping_sub(1);
+            });
         }
         Err(err) => app.status_message = err,
     }

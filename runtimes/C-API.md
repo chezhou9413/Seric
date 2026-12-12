@@ -65,6 +65,7 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 | `setTrackOptions` | `track, options` | options 的 time、start、end、speed（支持负速倒放）、alpha、looping、holdPrevious、eventThreshold、attachmentThreshold、drawOrderThreshold、shortestRotation 可独立传入；speed 为 0 时暂停该轨 |
 | `events` | 无 | 返回最近一次 update 的事件快照，每项含 kind、track、entry、animation、time |
 | `boneTarget` | `bone, position, rotation` | 位置是角色空间像素对 [x,y]，角度为度。省略的通道恢复动画 |
+| `controlBatch` | `commands` | 支持 `boneTarget`、`boneChannels`、`constraintMix`、`slotTint` 和 `slotAttachment`。整批成功后只求解一次，任一命令失败时保留提交前的参数 |
 | `boneChannels` | `bone, scale, shear` | 单骨骼的局部缩放和两轴斜切，均为两个数。斜切以度计 |
 | `constraintMix` | `constraint, mix` | 单条 IK、变换、路径、物理或滑块约束使用 0 至 1 的混合量。null 恢复动画 |
 | `slotTint` | `slot, color` | RGBA 各分量在 0 至 1 之间，与动画和附件颜色相乘。null 恢复 |
@@ -83,7 +84,7 @@ int pick_part(SericInstance *pose, const SericSkeleton *asset, float x, float y)
 | `drawOrder` | `slots` | 运行时覆盖完整插槽绘制顺序（插槽名或索引的完整排列）；`null` 恢复默认/动画顺序 |
 | `slotCustomRegion` | `slot, region` | 向任意插槽动态注入独立尺寸的矩形贴图附件（`textureId, width, height, uv?, x?, y?, rotation?, color?`），不依赖模板占位图；`null` 清除 |
 | `boneAim` | `bone, target?, mix?, minAngle?, maxAngle?, angleOffset?, damping?` | 单骨平滑限位瞄准（兼容镜像与骨骼自带旋转限位）；`target` 为 `null` 时清除 |
-| `particleBurst` | `slot, count` | 向指定粒子插槽预约一次立即爆发 |
+| `particleBurst` | `slot, count` | 支持可见的局部与世界空间发射器，非粒子或隐藏插槽返回错误 |
 | `slotParticleRate` | `slot, rateScale` | 覆盖指定插槽的粒子发射倍率（与动画相乘）；`null` 恢复 |
 | `slotTrailActive` | `slot, active` | 覆盖指定插槽的拖尾开关；`null` 恢复动画/默认 |
 | `clearVfx` | `particles?, trails?` | 清空世界空间粒子池和/或拖尾历史采样（默认两者全清） |

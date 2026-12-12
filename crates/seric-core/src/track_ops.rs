@@ -189,7 +189,7 @@ impl Animation {
             removed += prune_vec2_keys(&mut pt.mix, tol);
         }
         for dt in &mut self.deform_tracks {
-            removed += prune_adjacent_same(&mut dt.keys, |a, b| {
+            removed += prune_plateau(&mut dt.keys, |a, b| {
                 a.curve == b.curve
                     && a.offsets.len() == b.offsets.len()
                     && a.offsets
@@ -277,9 +277,25 @@ fn prune_color_keys(keys: &mut Vec<crate::model::KeyframeColor>, eps: f32) -> us
             && (a.b - b.b).abs() <= eps
             && (a.a - b.a).abs() <= eps
     };
-    prune_adjacent_same(keys, |a, b| a.curve == Curve::Linear && color_close(a.color, b.color))
+    prune_plateau(keys, |a, b| a.curve == Curve::Linear && color_close(a.color, b.color))
 }
 
+//连续轨道只移除平台内部的点，保留起点和结束时刻。
+fn prune_plateau<T>(keys: &mut Vec<T>, same: impl Fn(&T, &T) -> bool) -> usize {
+    if keys.len() < 3 { return 0; }
+    let before = keys.len();
+    let mut write = 1;
+    for i in 1..before - 1 {
+        if same(&keys[write - 1], &keys[i]) && same(&keys[i], &keys[i + 1]) { continue; }
+        keys.swap(write, i);
+        write += 1;
+    }
+    keys.swap(write, before - 1);
+    keys.truncate(write + 1);
+    before - keys.len()
+}
+
+//阶梯轨道相同值无需保留重复键。
 fn prune_adjacent_same<T>(keys: &mut Vec<T>, same: impl Fn(&T, &T) -> bool) -> usize {
     if keys.len() <= 1 {
         return 0;

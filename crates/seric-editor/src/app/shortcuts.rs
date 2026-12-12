@@ -428,7 +428,7 @@ impl SericApp {
                 if self.work_mode() != WorkMode::Animate {
                     self.set_work_mode(WorkMode::Animate);
                 }
-                self.document.playing = !self.document.playing;
+                self.toggle_playback();
                 if self.document.playing {
                     self.clear_pending_manual_edits();
                 }
@@ -437,7 +437,13 @@ impl SericApp {
                 let step = 1.0 / self.config.default_fps.max(1) as f32;
                 let dur = self.current_duration().max(step);
                 let delta = if action == ShortcutAction::StepNextFrame { step } else { -step };
-                let next_t = (self.document.instance.time + delta).clamp(0.0, dur);
+                let now = self.document.instance.time;
+                let frame = (now / step).round();
+                let next_t = if (frame * step - now).abs() <= crate::app::KEY_EPS {
+                    (frame + delta.signum()) * step
+                } else {
+                    now + delta
+                }.clamp(0.0, dur);
                 self.seek_to_time(next_t);
             }
             ShortcutAction::JumpStart => {
@@ -610,6 +616,7 @@ impl SericApp {
             ShortcutAction::NewProject => self.create_blank_project(ctx),
             ShortcutAction::OpenProject => self.open_seric_dialog(ctx),
             ShortcutAction::SaveProject => self.save_seric_dialog(),
+            ShortcutAction::SaveAs => self.save_as_dialog(),
             ShortcutAction::ExportPackage => self.export_project_package_dialog(),
             ShortcutAction::ExportSrb => self.export_srb_dialog(),
             ShortcutAction::OpenPreferences => {

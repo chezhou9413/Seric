@@ -1,119 +1,52 @@
-//官网展示用的双人原生导出角色包配置（闹吃与古振兴）。
+//网页和节奏游戏共用编辑器内置模板，地址相对模块解析。
+function template(id, defaultAnim, bones, clips, zh, en, skins) {
+  const source = id + '.srb';
+  return {
+    id, defaultAnim, skins,
+    url: new URL('../assets/demos/' + id + '/' + source, import.meta.url).href,
+    cover: new URL('../assets/covers/' + id + '.webp', import.meta.url).href,
+    zh: { name: zh[0], summary: zh[1], tag: bones + ' 根骨骼 · ' + clips + ' 段动作', source },
+    en: { name: en[0], summary: en[1], tag: bones + ' bones · ' + clips + ' clips', source },
+  };
+}
+
 export const DEMO_ACTORS = {
-  fedora: {
-    id: 'fedora',
-    url: new URL('../assets/demos/fedora/Fedora.srb', import.meta.url).href,
-    srbSize: '90.6 KB',
-    atlasSize: '2048×2048',
-    defaultAnim: 'sing_phrase',
-    zh: {
-      name: '闹吃',
-      shortName: '闹吃',
-      tag: '17 骨骼 · 4 套动作与口型切换',
-      summary: '正面半身节奏对战角色「闹吃」，含 17 根层级骨骼、3 组同步口型（face_rest / face_a / face_o）与 4 套完整节奏动作。',
-    },
-    en: {
-      name: 'Naochi',
-      shortName: 'Naochi',
-      tag: '17 Bones · 4 Synced Actions',
-      summary: 'Front-facing rhythm performer rig Naochi with 17 bones, 3 lip-sync face shapes (rest / a / o), and 4 choreographed actions.',
-    },
-  },
-  goatee: {
-    id: 'goatee',
-    url: new URL('../assets/demos/goatee/Goatee.srb', import.meta.url).href,
-    srbSize: '117.8 KB',
-    atlasSize: '2048×2048',
-    defaultAnim: 'sing_phrase',
-    zh: {
-      name: '古振兴',
-      shortName: '古振兴',
-      tag: '17 骨骼 · 4 套动作与手势切换',
-      summary: '轮唱对手角色「古振兴」，17 根骨骼搭配拳掌部件切换与同步口型关键帧，与闹吃共用同一套 143 秒双人节拍时间轴。',
-    },
-    en: {
-      name: 'Gu Zhenxing',
-      shortName: 'Gu Zhenxing',
-      tag: '17 Bones · Hand & Lip-Sync',
-      summary: 'Duet counterpart Gu Zhenxing with 17 bones, fist/palm attachment switching, lip-sync frames, and shared 143-second duet timing.',
-    },
-  },
+  portrait: template('portrait', 'WaveHello', 21, 3,
+    ['立绘物理与表情', '切换点头和招手，观察发梢、衣袖与游鱼的跟随节奏。'],
+    ['Portrait physics', 'Switch between nodding and waving. Watch the hair, sleeves and koi follow through.']),
+  leap: template('leap', '跃起挥斩', 26, 4,
+    ['跃起挥斩', '放慢起跳和落地的动作，查看手腕与刀光的轨迹。'],
+    ['Leaping slash', 'Slow down the jump and landing to follow the wrist and light trail.'],
+    ['Blue blade', 'Crimson blade']),
+  outfit: template('outfit', 'CastSpell', 18, 2,
+    ['换装与属性驱动', '在施法途中切换服装，比较同一段动作下配饰的位置变化。'],
+    ['Costume changes', 'Switch costumes mid-cast to see how the accessories move with the same rig.'],
+    ['Crowned hat', 'Crimson dress']),
+  stride: template('stride', 'Run', 23, 3,
+    ['双足行走与奔跑', '在走路和跑步之间切换，拖动时间轴看落脚点和摆臂幅度。'],
+    ['Walk and run', 'Compare foot placement and arm swing by scrubbing through both gait cycles.']),
+  koi: template('koi', 'Gust', 4, 2,
+    ['鲤鱼旗蒙皮', '打开网格线框，观察风从鱼头传到鱼尾时顶点的位移。'],
+    ['Koi mesh', 'Turn on the wireframe to see a gust travel from the head to the tail.']),
 };
 
-//三个展示视图均由上述两个角色驱动：双人同台同步 + 两位角色各自独演。
-export const STAGE_PRESETS = [
-  {
-    id: 'duet',
-    actors: [DEMO_ACTORS.fedora, DEMO_ACTORS.goatee],
-    defaultAnim: 'duet_reference',
-    startTime: 9.1,
-    fitPadding: 0.84,
-    srbSize: '90.6 + 117.8 KB',
-    zh: {
-      name: '双人同台轮唱',
-      shortName: '双人同台',
-      tag: '双 .srb 实时同帧同步 · 143s',
-      summary: '闹吃与古振兴在同一画布由两个 SericWebPlayer 实例同帧驱动，共享底边舞台根与 duet_reference 全长时间轴，实时演绎轮唱交接。',
-      source: '原生角色包 · 闹吃 + 古振兴',
-    },
-    en: {
-      name: 'Duet Stage Sync',
-      shortName: 'Duet Sync',
-      tag: '2 Live .srb Instances · 143s',
-      summary: 'Naochi and Gu Zhenxing run side-by-side on one shared stage via two synchronized SericWebPlayer instances aligned at baseline height.',
-      source: 'Native Packages · Naochi + Gu Zhenxing',
-    },
-  },
-  {
-    id: 'fedora',
-    actors: [DEMO_ACTORS.fedora],
-    defaultAnim: 'sing_phrase',
-    startTime: 0,
-    fitPadding: 0.80,
-    srbSize: '90.6 KB',
-    zh: {
-      name: '闹吃',
-      shortName: '闹吃',
-      tag: '17 骨骼 · 单角色检视',
-      summary: DEMO_ACTORS.fedora.zh.summary,
-      source: '原生角色包 · 闹吃 (90.6 KB)',
-    },
-    en: {
-      name: 'Naochi',
-      shortName: 'Naochi',
-      tag: '17 Bones · Solo Inspect',
-      summary: DEMO_ACTORS.fedora.en.summary,
-      source: 'Native Package · Naochi (90.6 KB)',
-    },
-  },
-  {
-    id: 'goatee',
-    actors: [DEMO_ACTORS.goatee],
-    defaultAnim: 'sing_phrase',
-    startTime: 0,
-    fitPadding: 0.80,
-    srbSize: '117.8 KB',
-    zh: {
-      name: '古振兴',
-      shortName: '古振兴',
-      tag: '17 骨骼 · 单角色检视',
-      summary: DEMO_ACTORS.goatee.zh.summary,
-      source: '原生角色包 · 古振兴 (117.8 KB)',
-    },
-    en: {
-      name: 'Gu Zhenxing',
-      shortName: 'Gu Zhenxing',
-      tag: '17 Bones · Solo Inspect',
-      summary: DEMO_ACTORS.goatee.en.summary,
-      source: 'Native Package · Gu Zhenxing (117.8 KB)',
-    },
-  },
-];
+export const STAGE_PRESETS = Object.values(DEMO_ACTORS).map(actor => ({
+  ...actor, actors: [actor], fitPadding: 0.91,
+}));
 
-//动作原名对应的双语友好标签。
 export const ANIM_LABELS = {
-  idle: { zh: 'idle · 循环待机', en: 'idle · Loop' },
-  accent: { zh: 'accent · 重拍动作', en: 'accent · Beat Accent' },
-  sing_phrase: { zh: 'sing_phrase · 完整唱句', en: 'sing_phrase · Sing Phrase' },
-  duet_reference: { zh: 'duet_reference · 双人全曲 (143s)', en: 'duet_reference · Full Duet (143s)' },
+  Sway: { zh: '轻摆', en: 'Sway' },
+  HappyNod: { zh: '点头', en: 'Nod' },
+  WaveHello: { zh: '招手', en: 'Wave hello' },
+  Showcase: { zh: '展示', en: 'Showcase' },
+  CastSpell: { zh: '施法', en: 'Cast spell' },
+  跃起挥斩: { zh: '跃起挥斩', en: 'Slash' },
+  待机呼吸: { zh: '待机呼吸', en: 'Idle' },
+  流光旋舞: { zh: '流光旋舞', en: 'Spin' },
+  疾风奔跑: { zh: '疾风奔跑', en: 'Sprint' },
+  Idle: { zh: '站立', en: 'Idle' },
+  Walk: { zh: '行走', en: 'Walk' },
+  Run: { zh: '奔跑', en: 'Run' },
+  Wave: { zh: '微风', en: 'Breeze' },
+  Gust: { zh: '阵风', en: 'Gust' },
 };

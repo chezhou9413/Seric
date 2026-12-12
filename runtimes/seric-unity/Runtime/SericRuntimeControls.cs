@@ -105,6 +105,45 @@ namespace Seric.Unity
             }
         }
 
+        //回调返回后一次求解并提交网格，回调内不改变正在显示的姿态。
+        public void ApplyControls(Action<PoseBatch> edit)
+        {
+            if (edit == null) throw new ArgumentNullException(nameof(edit));
+            var batch = new PoseBatch();
+            edit(batch);
+            if (batch.Commands.Count > 0)
+                ApplyCommand(new JObject { ["op"] = "controlBatch", ["commands"] = batch.Commands });
+        }
+
+        //一组随当前帧同时生效的姿态参数。
+        public sealed class PoseBatch
+        {
+            internal readonly JArray Commands = new JArray();
+
+            //指定局部缩放和斜切。
+            public void SetBoneChannels(string bone, Vector2? scale = null, Vector2? shear = null) =>
+                Commands.Add(new JObject { ["op"]="boneChannels", ["bone"]=bone,
+                    ["scale"]=Pair(scale), ["shear"]=Pair(shear) });
+
+            //指定角色空间的位置和朝向。
+            public void SetBoneTarget(string bone, Vector2? position, float? rotation) =>
+                Commands.Add(new JObject { ["op"]="boneTarget", ["bone"]=bone,
+                    ["position"]=Pair(position), ["rotation"]=rotation });
+
+            //指定约束混合量。
+            public void SetConstraintMix(string constraint, float? mix) =>
+                Commands.Add(new JObject { ["op"]="constraintMix", ["constraint"]=constraint, ["mix"]=mix });
+
+            //设置插槽乘色。
+            public void SetSlotTint(string slot, Color? color) =>
+                Commands.Add(new JObject { ["op"]="slotTint", ["slot"]=slot,
+                    ["color"]=color is Color c ? new JArray(c.r,c.g,c.b,c.a) : null });
+
+            //选择插槽附件。
+            public void SetSlotAttachment(string slot, string attachment) =>
+                Commands.Add(new JObject { ["op"]="slotAttachment", ["slot"]=slot, ["attachment"]=attachment });
+        }
+
         //手工覆盖局部缩放和斜切，空值恢复对应动画通道。
         public void SetBoneChannels(string bone, Vector2? scale = null, Vector2? shear = null) =>
             ApplyCommand(new JObject { ["op"]="boneChannels", ["bone"]=bone,

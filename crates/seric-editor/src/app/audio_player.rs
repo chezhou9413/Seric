@@ -201,12 +201,15 @@ impl SericApp {
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         self.document.instance.current_animation.hash(&mut hash);
+        let speed = self.document.dopesheet.playback_speed.clamp(0.1, 4.0);
+        speed.to_bits().hash(&mut hash);
         for t in tracks.iter().filter(|t| !t.muted && t.volume > 0.0) {
             (&t.path, t.start_time.to_bits(), t.volume.to_bits()).hash(&mut hash);
         }
         let key = hash.finish();
-        let time = self.document.instance.time;
-        let duration = self.current_duration();
+        //设备游标以实际播放秒数计，采样时再映射到动画时间。
+        let time = self.document.instance.time / speed;
+        let duration = self.current_duration() / speed;
         let restart = self.audio.playback_key != Some(key)
             || time < self.audio.last_time
             || self
@@ -246,6 +249,7 @@ impl SericApp {
                     &self.audio.waveforms,
                     start,
                     rate,
+                    speed,
                     output,
                 )
             });
@@ -270,6 +274,7 @@ fn mix_samples(
     audio: &HashMap<String, DecodedAudio>,
     start: u64,
     rate: u32,
+    speed: f32,
     output: &mut [i16],
 ) {
     let mut mix = [0.0f32; 2048];
@@ -278,8 +283,8 @@ fn mix_samples(
         let Some(wav) = audio.get(&track.path) else {
             continue;
         };
-        let ratio = f64::from(wav.sample_rate) / f64::from(rate);
-        let base = (start as f64 / f64::from(rate) - f64::from(track.start_time))
+        let ratio = f64::from(wav.sample_rate) * f64::from(speed) / f64::from(rate);
+        let base = (start as f64 * f64::from(speed) / f64::from(rate) - f64::from(track.start_time))
             * f64::from(wav.sample_rate);
         for (j, sum) in mix.iter_mut().enumerate() {
             let position = base + j as f64 * ratio;
@@ -328,7 +333,7 @@ mod tests {
             },
         ];
         let mut out = [0; 6];
-        mix_samples(&tracks, &audio, 0, 4, &mut out);
+        mix_samples(&tracks, &audio, 0, 4, 1.0, &mut out);
         assert_eq!(out, [8192, 8192, 16384, 16384, 8192, 8192]);
     }
 }

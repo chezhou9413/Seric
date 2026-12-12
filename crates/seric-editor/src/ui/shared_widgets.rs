@@ -26,6 +26,7 @@ pub fn record_drag_or_edit_undo(
     if resp.drag_started() {
         history.begin_drag(before);
     }
+    if resp.dragged() && resp.changed() { history.continue_edit(); }
     if is_direct_edit(resp) {
         history.record(before.clone());
     }
@@ -42,6 +43,7 @@ pub fn record_text_edit_undo(
 ) {
     if resp.changed() {
         history.begin_drag(before);
+        history.continue_edit();
     }
     if resp.lost_focus() {
         history.end_drag(true);
@@ -52,6 +54,7 @@ pub fn record_text_edit_undo(
 #[derive(Default, Clone, Copy)]
 pub struct UndoCapture {
     pub drag_started: bool,
+    pub drag_changed: bool,
     pub drag_stopped: bool,
     pub direct_edit: bool,
     pub text_changed: bool,
@@ -62,6 +65,7 @@ pub struct UndoCapture {
 impl UndoCapture {
     pub fn observe_drag(&mut self, resp: &egui::Response) -> bool {
         self.drag_started |= resp.drag_started();
+        self.drag_changed |= resp.dragged() && resp.changed();
         self.drag_stopped |= resp.drag_stopped();
         if is_direct_edit(resp) {
             self.direct_edit = true;
@@ -104,6 +108,9 @@ impl UndoCapture {
     pub fn apply(self, ui: &egui::Ui, history: &mut History, before: &SkeletonData) {
         if self.drag_started || self.text_changed || self.color_dragging {
             history.begin_drag(before);
+        }
+        if self.drag_changed || self.text_changed || self.color_dragging {
+            history.continue_edit();
         }
         if self.direct_edit {
             history.record(before.clone());

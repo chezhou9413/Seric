@@ -459,14 +459,24 @@ impl SkeletonInstance {
         self.clear_trails();
     }
 
-    // 预约在下次物理/粒子推进时于指定插槽爆发 count 颗粒子
-    pub fn trigger_particle_burst(&mut self, slot: usize, count: u32) -> Result<(), &'static str> {
-        if slot >= self.slot_states.len() {
-            return Err("插槽编号越界");
+    //只向当前可见的粒子附件提交请求，局部发射器直接记录出生样本。
+    pub fn trigger_particle_burst(&mut self, data: &SkeletonData, slot: usize, count: u32) -> Result<(), &'static str> {
+        let state = self.slot_states.get(slot).ok_or("插槽编号越界")?;
+        let target = data.slots.get(slot).ok_or("插槽编号越界")?;
+        if !state.visible || self.controls.ext.is_bone_hidden(target.bone_index) {
+            return Err("当前粒子插槽不可见");
         }
-        if count > 0 {
+        let Some(Attachment::Particle(emitter)) = self.resolve_attachment(data, slot) else {
+            return Err("当前插槽没有活动的粒子发射器");
+        };
+        if count == 0 { return Ok(()); }
+        if emitter.world_space {
             let entry = self.controls.ext.pending_particle_bursts.entry(slot).or_insert(0);
             *entry = entry.saturating_add(count);
+        } else {
+            let emitter = emitter.clone();
+            self.particle_sims.resize_with(data.slots.len(), Default::default);
+            self.particle_sims[slot].burst_local(&emitter, count);
         }
         Ok(())
     }

@@ -41,7 +41,10 @@ pub fn compile_skeleton(data: &mut SkeletonData) -> Result<(), String> {
                 ));
             }
             track.translate.sort_by(|a, b| a.time.total_cmp(&b.time));
-            track.rotate.sort_by(|a, b| a.time.total_cmp(&b.time));
+            for keys in [&mut track.rotate, &mut track.translate_x, &mut track.translate_y,
+                &mut track.scale_x, &mut track.scale_y, &mut track.shear_x, &mut track.shear_y] {
+                keys.sort_by(|a, b| a.time.total_cmp(&b.time));
+            }
             track.scale.sort_by(|a, b| a.time.total_cmp(&b.time));
             track.shear.sort_by(|a, b| a.time.total_cmp(&b.time));
         }
@@ -146,6 +149,22 @@ pub fn remove_bone(data: &mut SkeletonData, bone_idx: usize) -> Result<(), Strin
             Some(idx)
         }
     };
+    for sample in data.blend_pads.iter_mut().flat_map(|pad| &mut pad.samples) {
+        sample.bone_deltas.retain_mut(|delta| {
+            let Some(index) = remap_bone(delta.bone_index) else { return false };
+            delta.bone_index = index;
+            true
+        });
+        let remap_slot = |i: usize| slot_remap.get(i).copied().flatten();
+        sample.slot_deforms.retain_mut(|delta| {
+            let Some(index) = remap_slot(delta.slot_index) else { return false };
+            delta.slot_index = index;
+            true
+        });
+        if let Some(order) = &mut sample.draw_order {
+            *order = order.iter().copied().filter_map(remap_slot).collect();
+        }
+    }
     for skin in &mut data.skins {
         skin.entries.retain_mut(|entry| {
             if let Some(i) = slot_remap.get(entry.slot_index).copied().flatten() {
@@ -455,6 +474,16 @@ pub fn reorder_slot(
         };
     }
 
+    for sample in data.blend_pads.iter_mut().flat_map(|pad| &mut pad.samples) {
+        for delta in &mut sample.slot_deforms {
+            if let Some(&index) = old_to_new.get(delta.slot_index) { delta.slot_index = index; }
+        }
+        if let Some(order) = &mut sample.draw_order {
+            for slot in order {
+                if let Some(&index) = old_to_new.get(*slot) { *slot = index; }
+            }
+        }
+    }
     for skin in &mut data.skins {
         for entry in &mut skin.entries {
             if let Some(&ni) = old_to_new.get(entry.slot_index) {

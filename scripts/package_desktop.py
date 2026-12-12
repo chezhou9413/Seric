@@ -104,7 +104,7 @@ def stage(args, base, system, arch, version, metadata):
     for name in ("README.md", "README.en.md"):
         readme = ROOT / name
         copy(readme, base / name)
-        images.update(re.findall(r'<img\s+src="(site/assets/[^"]+)"', readme.read_text(encoding="utf-8")))
+        images.update(re.findall(r'<img\s+src="((?:site/assets|docs/screenshots)/[^"]+)"', readme.read_text(encoding="utf-8")))
     for image in sorted(images):
         copy(ROOT / image, base / image)
     copy(ROOT / "LICENSE.txt", base / "LICENSE.txt")

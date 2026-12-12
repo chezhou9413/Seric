@@ -291,6 +291,7 @@ fn render_node(
     }
 }
 
+//为分栏操作保留右侧位置，左侧标签按实测文字宽度分配。
 #[allow(clippy::too_many_arguments)]
 fn render_pane_header(
     app: &mut SericApp,
@@ -331,31 +332,35 @@ fn render_pane_header(
     hdr_ui.set_clip_rect(left_rect);
     hdr_ui.spacing_mut().item_spacing.x = 3.0;
     hdr_ui.spacing_mut().button_padding = Vec2::new(4.0, 1.0);
+    hdr_ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    hdr_ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
 
-    // 左侧：全部页签（支持单击切换、拖拽合并/拆分停靠、右键切换编辑器类型）
+    //给添加按钮留位，停靠在一起的页签宽度不足时收为图标。
+    let tab_limit = ((left_rect.width() - 23.0) / tabs.len() as f32 - hdr_ui.spacing().item_spacing.x).max(1.0);
     for (idx, &kind) in tabs.iter().enumerate() {
         let is_act = idx == active;
-        let fill = if is_act { pal.bg_panel } else { Color32::TRANSPARENT };
         let fg = if is_act { pal.text_primary } else { pal.text_muted };
         let label = kind.label(lang);
-        let btn_w = (label.chars().count() as f32 * 12.0 + 26.0).clamp(54.0, 124.0);
-        let (tab_rect, resp) = hdr_ui.allocate_exact_size(Vec2::new(btn_w, rect.height() - 4.0), Sense::click_and_drag());
-        hdr_ui.painter().rect_filled(tab_rect, CornerRadius::same(4), fill);
-        if is_act {
-            hdr_ui.painter().line_segment(
-                [Pos2::new(tab_rect.left() + 4.0, tab_rect.top() + 1.0), Pos2::new(tab_rect.right() - 4.0, tab_rect.top() + 1.0)],
-                Stroke::new(2.0_f32, area_accent(kind, pal)),
-            );
+        let font = egui::FontId::proportional((pal.font_size - 1.0).clamp(10.0, 14.0));
+        let caption = theme::fitted_text(&hdr_ui, label, font, fg, tab_limit - 26.0, 1);
+        let width = (caption.size().x + 26.0).clamp(40.0, 150.0).min(tab_limit);
+        let size = Vec2::new(width, (rect.height() - 2.0).max(1.0));
+        let (tab_rect, resp) = hdr_ui.allocate_exact_size(size, Sense::click_and_drag());
+        let painter = hdr_ui.painter().with_clip_rect(tab_rect);
+        if is_act && tabs.len() > 1 {
+            painter.rect_filled(tab_rect, 0.0, pal.bg_panel);
+            let line = Rect::from_min_size(tab_rect.left_bottom() - Vec2::new(0.0, 2.0), Vec2::new(width, 2.0));
+            painter.rect_filled(line, 0.0, area_accent(kind, pal));
+        } else if resp.hovered() || resp.has_focus() {
+            painter.rect_filled(tab_rect, 2.0, pal.bg_input_hover);
         }
-        let icon_r = Rect::from_center_size(Pos2::new(tab_rect.left() + 10.0, tab_rect.center().y), Vec2::splat(11.5));
-        svg_icons::paint_svg(hdr_ui.painter(), icon_r, area_icon(kind), if is_act { area_accent(kind, pal) } else { pal.text_muted });
-        hdr_ui.painter().text(
-            Pos2::new(tab_rect.left() + 19.0, tab_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(10.8),
-            fg,
-        );
+        let show_label = width >= 44.0;
+        let center = if show_label { tab_rect.left_center() + Vec2::new(9.0, 0.0) } else { tab_rect.center() };
+        let icon = Rect::from_center_size(center, Vec2::splat(width.min(12.0)));
+        svg_icons::paint_svg(&painter, icon, area_icon(kind), fg);
+        if show_label {
+            painter.galley(tab_rect.left_center() + Vec2::new(19.0, -caption.size().y * 0.5), caption, fg);
+        }
         if resp.clicked() {
             actions.push(DockAction::SwitchTab(pane_id, idx));
         }
@@ -366,10 +371,13 @@ fn render_pane_header(
                 kind,
             });
         }
-        resp.on_hover_text(lang.text(
-            "拖拽此页签到任意区域中央可合并，拖到四边可拆分停靠；右键可切换区域类型",
-            "Drag tab onto any area center to merge or edge to split; right-click to switch type",
-        ))
+        resp.on_hover_ui(|ui| {
+            ui.strong(label);
+            ui.label(lang.text(
+                "拖到区域中央合并，拖到边缘拆分，右键切换面板类型",
+                "Drag to the center to merge or to an edge to split. Right-click to switch panels.",
+            ));
+        })
         .context_menu(|ui| {
             ui.label(egui::RichText::new(lang.text("切换当前区域类型", "Switch Editor Type")).size(10.5).color(pal.text_muted));
             for k in EditorAreaKind::ALL {
@@ -419,6 +427,8 @@ fn render_pane_header(
     act_ui.set_clip_rect(right_rect);
     act_ui.spacing_mut().item_spacing.x = 2.0;
     act_ui.spacing_mut().button_padding = Vec2::new(4.0, 1.0);
+    act_ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    act_ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
     if act_ui
         .add_enabled(can_close, egui::Button::new(egui::RichText::new("×").size(11.0)).small())
         .on_hover_text(lang.text("关闭当前页签并合并空间回相邻区域", "Close tab / join area"))

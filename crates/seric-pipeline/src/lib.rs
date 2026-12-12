@@ -32,7 +32,7 @@ pub use formats::spine::{
 pub use output::apng_webp::{export_animated_webp, export_apng, export_spritesheet};
 pub use output::atlas_packer::{AtlasReport, pack_skeleton_atlas};
 pub use output::html_export::export_interactive_html_with_options;
-pub use output::rasterizer::{ExportOptions, export_gif, export_png_sequence, export_single_frame};
+pub use output::rasterizer::{ExportOptions, ExportProgress, export_gif, export_png_sequence, export_single_frame};
 pub use output::texture_packer::{
     PackedPageInfo, PackedRegionInfo, TexturePackReport, TexturePackSettings,
     pack_folder_to_atlas, pack_image_list_to_atlas,

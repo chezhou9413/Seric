@@ -73,6 +73,7 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
         active_skins,
         active_bones_mask,
         skin_overrides,
+        attachment_index,
         wardrobe,
         controls,
         slot_material_ids,
@@ -165,7 +166,7 @@ fn emit_render(data: &SkeletonData, instance: &mut SkeletonInstance, ranges: &mu
             && active_bones_mask.get(slot.bone_index).copied().unwrap_or(true)
             && !controls.ext.is_bone_hidden(slot.bone_index)
             && let Some(att) =
-                resolve_attachment_parts(data, eff_skins, skin_overrides, slot_states, slot_idx)
+                resolve_attachment_parts(data, attachment_index, eff_skins, skin_overrides, slot_states, slot_idx)
         {
             let remap = wardrobe.region(slot_idx, att.name());
             match att {

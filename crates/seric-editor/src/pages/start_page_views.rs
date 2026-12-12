@@ -1,7 +1,7 @@
 // 首页右侧内容视图：多列项目网格、单行紧凑列表、最近打开速览条、最近工程页与模版画廊
 
 use super::start_page::{
-    CaseItem, StartPageTab, case_matches_filter, case_tag_color, grid_column_count,
+    CaseItem, CaseSource, StartPageTab, case_matches_filter, case_tag_color, grid_column_count,
 };
 use super::templates::{self, ProjectTemplate};
 use crate::app::SericApp;
@@ -11,7 +11,8 @@ use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use crate::app::builtin_assets;
-use crate::app::templates::build_demo_full;
+use crate::app::templates::build_template_skeleton;
+use crate::app::WorkMode;
 use std::path::Path;
 
 // 渲染「项目与案例」分区：未筛选时顶部附单行最近速览条，下方按网格或紧凑列表展示
@@ -120,6 +121,7 @@ fn show_recent_quick_strip(
     }
 }
 
+//用工程名和目录区分同名的最近项目。
 fn recent_quick_chip(
     ui: &mut egui::Ui,
     idx: usize,
@@ -129,8 +131,7 @@ fn recent_quick_chip(
     let hint = short_parent_hint(&item.path);
     let frame = egui::Frame::new()
         .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(3))
         .inner_margin(Margin::symmetric(10, 7))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -169,8 +170,8 @@ fn recent_quick_chip(
     if resp.hovered() {
         ui.painter().rect_stroke(
             frame.response.rect,
-            CornerRadius::same(6),
-            Stroke::new(1.2_f32, pal.accent_primary),
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, pal.accent_primary),
             egui::StrokeKind::Inside,
         );
     }
@@ -188,12 +189,26 @@ fn case_grid_card(
     let tag_bg = case_tag_color(&case.license);
     let frame = egui::Frame::new()
         .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(3))
         .inner_margin(Margin::symmetric(11, 9))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(78.0);
+            if let CaseSource::Demo { template, .. } = &case.source {
+                ui.horizontal(|ui| {
+                    thumbnail(ui, template, 62.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(RichText::new(&case.title).strong().size(13.0).color(pal.text_primary)).truncate());
+                        ui.add(egui::Label::new(RichText::new(format!(
+                            "{}  ·  {} {}", lang.text(template.tag_zh, template.tag_en),
+                            case.animations, lang.text("段动画", "clips")
+                        )).size(11.0).color(pal.text_muted)).truncate());
+                    });
+                });
+                ui.add(egui::Label::new(RichText::new(&case.summary).size(10.6).color(pal.text_muted)).truncate());
+                return;
+            }
             let avail = ui.available_width();
             let badge_w = (case.license.chars().count() as f32 * 10.5 + 16.0).clamp(38.0, 82.0);
             let title_w = (avail - badge_w - 6.0).max(80.0);
@@ -215,13 +230,12 @@ fn case_grid_card(
                     },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::Frame::new()
-                        .fill(tag_bg)
-                        .corner_radius(CornerRadius::same(3))
-                        .inner_margin(Margin::symmetric(5, 1))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(&case.license).size(9.8).color(Color32::WHITE));
-                        });
+                    let text = theme::fitted_text(ui, &case.license, egui::FontId::proportional(10.5),
+                        pal.text_muted, badge_w - 12.0, 1);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(badge_w, 18.0), egui::Sense::hover());
+                    let left = rect.right() - text.size().x;
+                    ui.painter().circle_filled(egui::pos2(left - 7.0, rect.center().y), 3.0, tag_bg);
+                    ui.painter().galley(egui::pos2(left, rect.center().y - text.size().y * 0.5), text, pal.text_muted);
                 });
             });
 
@@ -229,18 +243,18 @@ fn case_grid_card(
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
-                        "{} {}  ·  {} {}  ·  {} {}  ·  {} {}",
-                        lang.text("骨骼", "B"),
+                        "{} {}    {} {}    {} {}    {} {}",
+                        lang.text("骨骼", "Bones"),
                         case.bones,
-                        lang.text("插槽", "S"),
+                        lang.text("插槽", "Slots"),
                         case.slots,
-                        lang.text("动画", "A"),
+                        lang.text("动画", "Animations"),
                         case.animations,
-                        lang.text("贴图", "T"),
+                        lang.text("贴图", "Textures"),
                         case.textures
                     ))
-                    .size(10.6)
-                    .color(pal.accent_warm),
+                    .size(11.0)
+                    .color(pal.text_muted),
                 )
                 .truncate(),
             );
@@ -255,9 +269,11 @@ fn case_grid_card(
             );
         });
 
-    let tip = match &case.path {
-        Some(p) => format!("{}\n{}\n{}", case.title, case.summary, p.display()),
-        None => format!("{}\n{}", case.title, case.summary),
+    let tip = match &case.source {
+        CaseSource::Local(p) => format!("{}\n{}\n{}", case.title, case.summary, p.display()),
+        CaseSource::Demo { .. } => format!("{}\n{}\n{} {}  ·  {} {}  ·  {} {}",
+            case.title, case.summary, case.bones, lang.text("根骨骼", "bones"),
+            case.slots, lang.text("个插槽", "slots"), case.textures, lang.text("张贴图", "textures")),
     };
     let resp = ui
         .interact(
@@ -270,8 +286,8 @@ fn case_grid_card(
     if resp.hovered() {
         ui.painter().rect_stroke(
             frame.response.rect,
-            CornerRadius::same(7),
-            Stroke::new(1.3_f32, pal.accent_primary),
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, pal.accent_primary),
             egui::StrokeKind::Inside,
         );
     }
@@ -289,13 +305,12 @@ fn case_compact_row(
     let tag_bg = case_tag_color(&case.license);
     let frame = egui::Frame::new()
         .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(5))
+        .corner_radius(CornerRadius::same(3))
         .inner_margin(Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let avail = ui.available_width();
-            let stats_w = if avail >= 640.0 { 240.0 } else { 140.0 };
+            let stats_w = (avail * 0.45).clamp(110.0, 260.0);
             let left_w = (avail - stats_w - 8.0).max(120.0);
 
             ui.horizontal(|ui| {
@@ -304,14 +319,11 @@ fn case_compact_row(
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         let (tag_rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 18.0), egui::Sense::hover());
-                        ui.painter().rect_filled(tag_rect, CornerRadius::same(3), tag_bg);
-                        ui.painter().text(
-                            tag_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            &case.license,
-                            egui::FontId::proportional(9.8),
-                            Color32::WHITE,
-                        );
+                        ui.painter().circle_filled(tag_rect.left_center() + Vec2::new(3.0, 0.0), 3.0, tag_bg);
+                        let tag = theme::fitted_text(ui, &case.license, egui::FontId::proportional(10.5),
+                            pal.text_muted, tag_rect.width() - 12.0, 1);
+                        let pos = tag_rect.left_center() + Vec2::new(12.0, -tag.size().y * 0.5);
+                        ui.painter().galley(pos, tag, pal.text_muted);
                         ui.add_space(6.0);
                         ui.add(
                             egui::Label::new(
@@ -325,27 +337,13 @@ fn case_compact_row(
                     },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(lang.text("打开 ›", "Open ›"))
-                            .size(11.0)
-                            .color(pal.accent_primary),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "{}{} · {}{} · {}{} · {}{}",
-                            lang.text("骨", "B"),
-                            case.bones,
-                            lang.text("槽", "S"),
-                            case.slots,
-                            lang.text("动", "A"),
-                            case.animations,
-                            lang.text("图", "T"),
-                            case.textures
-                        ))
-                        .size(10.6)
-                        .color(pal.text_muted),
-                    );
+                    let stats = format!("{} {}   {} {}   {} {}   {} {}",
+                        lang.text("骨骼", "Bones"), case.bones,
+                        lang.text("插槽", "Slots"), case.slots,
+                        lang.text("动画", "Animations"), case.animations,
+                        lang.text("贴图", "Textures"), case.textures);
+                    ui.add(egui::Label::new(RichText::new(&stats).size(11.0).color(pal.text_muted)).truncate())
+                        .on_hover_text(stats);
                 });
             });
         });
@@ -361,8 +359,8 @@ fn case_compact_row(
     if resp.hovered() {
         ui.painter().rect_stroke(
             frame.response.rect,
-            CornerRadius::same(5),
-            Stroke::new(1.2_f32, pal.accent_primary),
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, pal.accent_primary),
             egui::StrokeKind::Inside,
         );
     }
@@ -466,8 +464,7 @@ fn recent_item_card(
     let mut hovered_body = false;
     let frame = egui::Frame::new()
         .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(3))
         .inner_margin(Margin::symmetric(10, if compact { 6 } else { 9 }))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -563,8 +560,8 @@ fn recent_item_card(
     if hovered_body || frame.response.hovered() {
         ui.painter().rect_stroke(
             frame.response.rect,
-            CornerRadius::same(6),
-            Stroke::new(1.1_f32, pal.accent_primary),
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, pal.accent_primary),
             egui::StrokeKind::Inside,
         );
     }
@@ -615,62 +612,44 @@ pub(super) fn show_templates_tab(
     }
 }
 
+//演示和模板共用缩略图缓存，横向鱼旗按原比例显示。
+fn thumbnail(ui: &mut egui::Ui, tpl: &ProjectTemplate, side: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    if let Some(tex) = builtin_assets::preview_texture_handle(ui.ctx(), tpl.preview) {
+        let size = tex.size_vec2();
+        let scale = side / size.x.max(size.y);
+        ui.painter().image(
+            tex.id(),
+            egui::Rect::from_center_size(rect.center(), size * scale),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        let [r, g, b] = tpl.accent_rgb;
+        svg_icons::paint_svg(ui.painter(), rect.shrink(9.0), tpl.icon, Color32::from_rgb(r, g, b));
+    }
+}
+
+//显示模板用途和新建入口。
 fn template_card(
     ui: &mut egui::Ui,
     tpl: &ProjectTemplate,
     lang: Language,
     pal: theme::LivePalette,
 ) -> bool {
-    let accent = Color32::from_rgb(tpl.accent_rgb[0], tpl.accent_rgb[1], tpl.accent_rgb[2]);
     let mut clicked = false;
     let frame_resp = egui::Frame::new()
         .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(3))
         .inner_margin(Margin::symmetric(12, 11))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(132.0);
             ui.horizontal(|ui| {
-                let thumb_sz = Vec2::splat(40.0);
-                let (ir, _) = ui.allocate_exact_size(thumb_sz, egui::Sense::hover());
-                ui.painter().rect_filled(
-                    ir,
-                    CornerRadius::same(7),
-                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 26),
-                );
-                if let Some(tex) = builtin_assets::preview_texture_handle(ui.ctx(), tpl.preview) {
-                    let sz = tex.size_vec2();
-                    let inner = ir.shrink(3.0);
-                    let sc = (inner.width() / sz.x.max(1.0)).min(inner.height() / sz.y.max(1.0));
-                    let draw_r = egui::Rect::from_center_size(inner.center(), sz * sc);
-                    ui.painter().image(
-                        tex.id(),
-                        draw_r,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                } else {
-                    svg_icons::paint_svg(ui.painter(), ir.shrink(9.0), tpl.icon, accent);
-                }
-                ui.painter().rect_stroke(
-                    ir,
-                    CornerRadius::same(7),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 72)),
-                    egui::StrokeKind::Inside,
-                );
+                thumbnail(ui, tpl, 50.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(lang.text(tpl.tag_zh, tpl.tag_en))
-                                    .size(10.0)
-                                    .color(accent),
-                            );
-                        });
+                    ui.label(RichText::new(lang.text(tpl.tag_zh, tpl.tag_en))
+                        .size(pal.font_size - 1.0).color(pal.text_muted));
                 });
             });
             ui.add_space(7.0);
@@ -697,12 +676,12 @@ fn template_card(
                 .add_sized(
                     [ui.available_width(), 24.0],
                     egui::Button::new(
-                        RichText::new(lang.text("使用此模版", "Use Template"))
+                        RichText::new(lang.text("使用此模板", "Use Template"))
                             .size(11.5)
                             .color(pal.text_primary),
                     )
                     .fill(pal.bg_elevated)
-                    .corner_radius(CornerRadius::same(5)),
+                    .corner_radius(CornerRadius::same(3)),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
@@ -713,8 +692,8 @@ fn template_card(
     if frame_resp.response.hovered() {
         ui.painter().rect_stroke(
             frame_resp.response.rect,
-            CornerRadius::same(7),
-            Stroke::new(1.2_f32, accent),
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, pal.accent_primary),
             egui::StrokeKind::Inside,
         );
     }
@@ -745,29 +724,36 @@ fn show_empty_filter_state(
     });
 }
 
-//只取用户点选的工程路径，列表绘制直接借用目录条目。
+//案例直接循环播放代表动作，教程和新建入口保留原有的初始姿势。
 fn open_case_item(app: &mut SericApp, ctx: &egui::Context, idx: usize) {
-    let opened = match app.cases[idx].path.clone().as_deref() {
-        Some(p) if p.is_file() => app.open_seric_file_path(ctx, p),
-        Some(dir) => app.open_project_package_path(ctx, dir),
-        None => {
-            let demo = build_demo_full();
-            app.replace_skeleton(
-                ctx,
-                demo,
-                "已打开官方演示：丝线灵偶 · 跃起挥斩".to_string(),
-            )
+    let source = app.cases[idx].source.clone();
+    app.with_save_confirmation(ctx, move |app, ctx| open_case_confirmed(app, ctx, source));
+}
+
+//确认后保留最初选择的案例和开场动作。
+fn open_case_confirmed(app: &mut SericApp, ctx: &egui::Context, source: CaseSource) {
+    let opened = match source {
+        CaseSource::Local(path) if path.is_file() => app.open_file_confirmed(ctx, &path),
+        CaseSource::Local(path) => app.open_package_confirmed(ctx, &path),
+        CaseSource::Demo { template, clip } => {
+            let demo = build_template_skeleton(template.preset, app.config.language);
+            let msg = format!("已打开演示工程 {}", demo.name);
+            app.replace_confirmed(ctx, demo, msg, None);
+            let status = std::mem::take(&mut app.status_message);
+            app.set_work_mode(WorkMode::Animate);
+            app.document.instance.set_animation(&app.document.skeleton, Some(clip), true);
+            app.refresh_pose();
+            app.fit_camera_to_skeleton();
+            app.status_message = status;
+            true
         }
     };
     if opened { app.document.playing = true; }
 }
 
+//最近记录保留文件和工程包的区别。
 fn open_recent_path(app: &mut SericApp, ctx: &egui::Context, path: &str, is_pkg: bool) {
-    if is_pkg {
-        app.open_project_package_path(ctx, Path::new(path));
-    } else {
-        app.open_seric_file_path(ctx, Path::new(path));
-    }
+    app.open_project_path(ctx, Path::new(path).to_owned(), is_pkg);
 }
 
 fn short_parent_hint(path: &str) -> String {

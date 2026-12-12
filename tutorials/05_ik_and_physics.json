@@ -10,10 +10,10 @@
       "difficulty": "intermediate",
       "order": 50,
       "icon": "physics",
-      "title": "第 5A 课 · 从固定端到自由端制作丝带",
-      "summary": "用一张连续的丝带网格，亲手添加中段和梢端弹簧，调节每一节骨骼的反应。",
+      "title": "第 5A 课 · 让鲤鱼旗从旗口摆到旗尾",
+      "summary": "用一张连续的鲤鱼旗网格，亲手添加中段和梢端弹簧，调节每一节骨骼的反应。",
       "sandbox": "ribbon_rigging",
-      "complete_cheer": "丝带的两节弹簧分别控制中段和自由端。",
+      "complete_cheer": "鲤鱼旗的两节弹簧分别控制旗身和旗尾。",
       "steps": [
         {
           "id": "anchor",
@@ -29,7 +29,7 @@
         {
           "id": "panel",
           "title": "打开物理参数",
-          "instruction": "按 {OpenPhysicsPanel}，或点右侧属性栏最左缘竖排图标里的「物理」页签。固定端 seg_1 由动画带动，先只给 seg_2 添加弹簧。",
+          "instruction": "按 {OpenPhysicsPanel}，或点右侧属性栏顶部的「物理」页签。固定端 seg_1 由动画带动，先只给 seg_2 添加弹簧。",
           "hint": "影响范围由约束卡片的「受影响骨骼」决定。子骨继承父骨的运动，只有单独添加约束的骨骼才有自己的弹簧。",
           "highlight_target": "prop_tab_physics",
           "goal": {
@@ -50,7 +50,7 @@
         },
         {
           "id": "stiff",
-          "title": "让中段支撑住布条",
+          "title": "让中段支撑住旗身",
           "instruction": "在 seg_2 的卡片把「回弹强度」调到 60～70。可拖滑杆，也可以点数值直接输入 65。",
           "hint": "强度决定回到动画姿态的快慢。同样质量下，数值越高，受推后回正越快。",
           "highlight_target": "properties_rail",
@@ -103,7 +103,7 @@
         },
         {
           "id": "inertia",
-          "title": "让丝带跟得慢一点",
+          "title": "让旗尾跟得慢一点",
           "instruction": "将 seg_3 的「惯性」调到 1.1～1.3。播放时观察固定端换向的瞬间。",
           "hint": "惯性控制父骨运动给弹簧的激励。数值越大，突然移动或转身时拖尾越明显。",
           "highlight_target": "properties_rail",
@@ -160,7 +160,7 @@
         {
           "id": "channels",
           "title": "限制物理影响的变换",
-          "instruction": "展开「影响通道」。保留旋转，先把位移 X 和 Y 调为 0，观察布条是否还贴着衣领。再少量加入位移比较。",
+          "instruction": "展开「影响通道」。保留旋转，先把位移 X 和 Y 调为 0，观察旗身是否还连着旗口。再少量加入位移比较。",
           "hint": "旋转控制摆角，位移控制可滑动的距离。缩放 X 会沿骨长伸缩，斜切 X 会改变形状。窄丝带可先让这两项为 0。",
           "highlight_target": "properties_rail",
           "goal": {
@@ -193,7 +193,7 @@
         },
         {
           "id": "review",
-          "title": "从单条丝带做到披风",
+          "title": "从鲤鱼旗到披风",
           "instruction": "暂停后移开风力再播放，检查根部固定、中段能支撑、末端会回摆。宽披风可沿左、中、右安排多条骨链，在相邻链之间刷平滑权重。",
           "hint": "这种做法驱动骨骼和蒙皮。单层布料之间的穿插需要检查动作和轮廓，这个练习不含布面自碰撞。",
           "goal": {
@@ -227,7 +227,7 @@
         {
           "id": "ikpanel",
           "title": "打开 IK 绑定",
-          "instruction": "按 {OpenIkPanel}，或点右侧属性栏左缘竖排图标里的「IK」页签，确认当前选中骨骼为 shin_L。",
+          "instruction": "按 {OpenIkPanel}，或点右侧属性栏顶部的「IK」页签，确认当前选中骨骼为 shin_L。",
           "hint": "单骨瞄准只旋转一节；膝盖、手肘需要相连的父子两节。",
           "highlight_target": "prop_tab_ik",
           "goal": {

@@ -11,7 +11,7 @@ const $=id=>document.getElementById(id);
 const keys=['KeyA','KeyS','KeyW','KeyD'];
 const pads=[...document.querySelectorAll('[data-lane]')];
 const roads=[$('lane0').getContext('2d'),$('lane1').getContext('2d')];
-const actorCanvases=[$('fedora'),$('goatee')];
+const actorCanvases=[$('portrait'),$('outfit')];
 const roadShape=[null,null];
 const roadObserver=new ResizeObserver(entries=>{for(const entry of entries){
   const {width,height}=entry.contentRect;
@@ -38,13 +38,17 @@ function select(){
   if(chart){const n=part();$('status').textContent=n.length+' 个音符 · 原声 '+Math.round(chart.durationSamples/chart.rate)+' 秒 · 两位丝线角色已就绪';}
 }
 function part(){return chart.charts.find(x=>x.performer===state.role&&x.difficulty===state.level).notes;}
-function setPose(index,name){
+//两个模板各有自己的待机与演出动作。
+const clips=[['Sway','WaveHello'],['Showcase','CastSpell']];
+let lastPoseTime=0;
+function setPose(index,perform){
+  const name=clips[index][Number(perform)];
   if(actorPose[index]===name)return;
-  if(!actors[index].playAnimation(name,name==='idle',0))throw Error('丝线动作缺失：'+name);
+  if(!actors[index].playAnimation(name,true,.15))throw Error('丝线动作缺失：'+name);
   actorPose[index]=name;actorCanvases[index].dataset.pose=name;
 }
 function menu(){
-  stopSource();resetInput();playerPose.reset();setPose(0,'idle');setPose(1,'idle');menuStart=performance.now();setMode('menu');select();$('start').disabled=false;$('start').textContent='开始演出   ▶';
+  stopSource();resetInput();playerPose.reset();setPose(0,false);setPose(1,false);menuStart=performance.now();setMode('menu');select();$('start').disabled=false;$('start').textContent='开始演出   ▶';
 }
 function stopSource(){if(source){try{source.stop();}catch{}source.disconnect();source=null;}}
 function resetInput(){pads.forEach((p,i)=>{inputSources[i].clear();p.classList.remove('on');});}
@@ -153,7 +157,7 @@ async function play(){
     gain.gain.value=+$('volume').value;state.rate=chart.rate;
     judge=new Judge(part(),chart.rate,feedback,lane=>resumeGrace!==-Infinity&&!inputSources[lane].size);
     rival=chart.charts.find(x=>x.performer===1-state.role&&x.difficulty===state.level).notes;rivalIndex=0;rivalFlash.fill(0);view.start(state.role,state.level);menuPort.start(state.role,state.level);
-    state.singer=-2;state.cursor=0;state.hitUntil=0;resumeGrace=-Infinity;flash.fill(0);resetInput();playerPose.reset();setPose(state.role,'idle');setPose(1-state.role,'duet_reference');
+    state.singer=-2;state.cursor=0;state.hitUntil=0;resumeGrace=-Infinity;flash.fill(0);resetInput();playerPose.reset();setPose(state.role,false);setPose(1-state.role,true);
     $('progress').value=0;setMode('play');audioFrom(-chart.beatSeconds*3);
   }catch(error){setMode('menu');$('start').disabled=false;$('start').textContent='重试';$('status').classList.add('error');$('status').textContent=error.message;console.error(error);}
 }
@@ -229,15 +233,19 @@ function frame(now){
   lastActorMode=state.mode;
   const realHold=state.mode==='play'&&judge.held.some((note,lane)=>note>=0&&inputSources[lane].size>0);
   const rapping=state.mode==='play'&&playerPose.active(seconds,realHold);
-  const factor=menuPort.active()?.5:1;
+  const mobile=menuPort.active(),factor=mobile?.75:1;
+  const step=state.mode==='paused'?0:clamp((now-lastPoseTime)/1000,0,.08);
+  lastPoseTime=now;
   for(let i=0;i<actors.length;i++){
     const a=actors[i],c=actorCanvases[i];
     if(c.width!==1280*factor){c.width=1280*factor;c.height=720*factor;}
     const perform=playing&&(i!==state.role||rapping);
-    setPose(i,perform?'duet_reference':'idle');
-    a.evaluate(perform?Math.max(0,seconds):((now-menuStart)/1000)%1.6);
+    setPose(i,perform);
+    a.update(step);
     const impact=playing&&i===state.role?Math.max(0,(state.hitUntil-now-280)/160):0;
-    const x=i===0?378.40687:901.20522,y=i===0?614.29652:613.4329,scale=i===0?.8517242:.8651988;
+    //两个全身模板均以画面中心为原点，演出时留出两侧音轨。
+    const x=mobile?(i===0?300:960):(i===0?403:862);
+    const y=mobile?368:playing?337:312,scale=mobile?1.88:playing?1.35:1.10;
     a.render(c,(x+(i===0?1:-1)*impact*9)*factor,(y-impact*6.5)*factor,scale*factor);
   }
 }
@@ -293,11 +301,10 @@ setMode('loading');
     rawAssets=Promise.all(['Duel','Hit','Accent','Drop'].map(async x=>(await fetchOk('assets/Music/'+x+'.wav')).arrayBuffer()));
     [chart,actors]=await Promise.all([
       fetchOk('assets/Charts/DuelChart.json').then(r=>r.json()),
-      loadDemoActors([DEMO_ACTORS.fedora,DEMO_ACTORS.goatee])
+      loadDemoActors([DEMO_ACTORS.portrait,DEMO_ACTORS.outfit])
     ]);
     await rawAssets;
     if(chart.charts.length!==6||!actors.every(a=>a.skeleton.textures.length>0))throw Error('原版谱面或丝线图集不完整');
     menu();requestAnimationFrame(frame);
   }catch(error){$('status').classList.add('error');$('status').textContent='加载失败：'+error.message;console.error(error);}
 })();
-

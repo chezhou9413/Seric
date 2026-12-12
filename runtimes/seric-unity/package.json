@@ -1,6 +1,6 @@
 {
   "name": "com.seric.runtime",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "displayName": "丝线 · Seric 2D Runtime",
   "description": "导入 SRB 角色预制体、骨骼层级与图集，通过 MeshRenderer 播放 Seric 骨骼动画。",
   "dependencies": {

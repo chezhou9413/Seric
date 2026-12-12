@@ -222,14 +222,37 @@ pub fn svg_inline(ui: &mut egui::Ui, icon: SvgIcon, size: f32, color: Color32) {
     paint_svg(ui.painter(), rect, icon, color);
 }
 
-// 线性混合两种 RGBA 颜色（供按钮微动效平滑过渡）
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8 };
-    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
+//工具按钮共享悬停、键盘焦点和选中反馈。切换工具时立即显示新状态。
+fn tool_background(ui: &egui::Ui, resp: &Response, active: bool, accent: Color32) -> Option<Color32> {
+    let pal = theme::palette();
+    let rect = resp.rect;
+    let mut foreground = None;
+    if active {
+        let fill = if pal.mono_white_buttons {
+            pal.active_btn_fill
+        } else if accent == pal.accent_primary {
+            theme::selection_fill(pal)
+        } else {
+            accent
+        };
+        ui.painter().rect_filled(rect, 3.0, fill);
+        foreground = Some(if pal.mono_white_buttons { pal.active_btn_fg } else { theme::text_on_fill(fill) });
+    }
+    let hover = if pal.animations {
+        ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.08)
+    } else {
+        f32::from(resp.hovered())
+    };
+    if hover > 0.0 {
+        ui.painter().rect_filled(rect, 3.0, pal.hover_sheen.gamma_multiply(hover));
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect, 3.0, Stroke::new(1.0_f32, pal.accent_primary), StrokeKind::Inside);
+    }
+    foreground
 }
 
-// 紧凑透明底 SVG 图标按钮（随全局按钮比例缩放，悬停带柔和玻璃白光微动效）
+//绘制只带图标的工具按钮。
 pub fn svg_icon_btn(
     ui: &mut egui::Ui,
     icon: SvgIcon,
@@ -248,27 +271,9 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon_size: f32, tint: Color32, tool
     let isz = icon_size * bs;
     let btn_size = Vec2::splat((isz + 7.5 * bs).max(21.0 * bs));
     let (rect, resp) = ui.allocate_exact_size(btn_size, Sense::click());
-    let hov = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.13)
-    } else if resp.hovered() {
-        1.0
-    } else {
-        0.0
-    };
-    if hov > 0.01 {
-        let bg = lerp_color(Color32::TRANSPARENT, pal.hover_sheen, hov);
-        ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
-        let rim = if pal.is_light {
-            Color32::from_rgba_unmultiplied(40, 50, 70, (48.0 * hov) as u8)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, (64.0 * hov) as u8)
-        };
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, rim), StrokeKind::Inside);
-    }
+    tool_background(ui, &resp, false, pal.accent_primary);
     let ir = Rect::from_center_size(rect.center(), Vec2::splat(isz));
-    let target_col = if pal.is_light { Color32::from_rgb(18, 22, 28) } else { Color32::WHITE };
-    let col = lerp_color(tint, target_col, hov);
-    paint(ui.painter(), ir, col);
+    paint(ui.painter(), ir, if resp.hovered() { pal.text_primary } else { tint });
     if tooltip.is_empty() {
         resp
     } else {
@@ -276,7 +281,7 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon_size: f32, tint: Color32, tool
     }
 }
 
-// 带平滑微动效与亮白艺术高光的 SVG 开关图标按钮
+//绘制可保持选中状态的图标按钮。
 #[allow(clippy::too_many_arguments)]
 pub fn svg_toggle_btn(
     ui: &mut egui::Ui,
@@ -293,43 +298,8 @@ pub fn svg_toggle_btn(
     let scaled_btn = btn_size * bs;
     let scaled_icon = icon_size * bs;
     let (rect, resp) = ui.allocate_exact_size(scaled_btn, Sense::click());
-    let hov = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.13)
-    } else if resp.hovered() {
-        1.0
-    } else {
-        0.0
-    };
-    let act = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("act"), active, 0.15)
-    } else if active {
-        1.0
-    } else {
-        0.0
-    };
-
-    let (eff_active_bg, eff_active_fg) = if pal.mono_white_buttons {
-        (pal.active_btn_fill, pal.active_btn_fg)
-    } else {
-        (active_bg, theme::text_on_fill(active_bg))
-    };
-    let idle_bg = lerp_color(Color32::TRANSPARENT, pal.hover_sheen, hov);
-    let bg = lerp_color(idle_bg, eff_active_bg, act);
-    if bg.a() > 0 {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
-    }
-    let rim_alpha = (act * 96.0 + hov * 52.0).min(130.0) as u8;
-    if rim_alpha > 4 {
-        let rim = if pal.is_light && !active {
-            Color32::from_rgba_unmultiplied(30, 40, 60, rim_alpha / 2)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, rim_alpha)
-        };
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, rim), StrokeKind::Inside);
-    }
+    let col = tool_background(ui, &resp, active, active_bg).unwrap_or(tint);
     let ir = Rect::from_center_size(rect.center(), Vec2::splat(scaled_icon));
-    let hov_fg = if pal.is_light { Color32::from_rgb(20, 24, 30) } else { Color32::WHITE };
-    let col = lerp_color(lerp_color(tint, hov_fg, hov), eff_active_fg, act);
     paint_svg(ui.painter(), ir, icon, col);
     if tooltip.is_empty() {
         resp
@@ -338,7 +308,7 @@ pub fn svg_toggle_btn(
     }
 }
 
-// 紧凑胶囊按钮（左 SVG 图标 + 简短标签，带平滑高光过渡与亮白极简艺术风格支持）
+//图标和文字共用选中底色，空闲时融入工具栏。
 #[allow(clippy::too_many_arguments)]
 pub fn svg_chip_btn(
     ui: &mut egui::Ui,
@@ -352,56 +322,22 @@ pub fn svg_chip_btn(
     let pal = theme::palette();
     let bs = pal.button_scale;
     let font = egui::FontId::proportional((pal.font_size - 1.2).max(9.5));
-    let (eff_active_bg, eff_active_fg) = if pal.mono_white_buttons {
-        (pal.active_btn_fill, pal.active_btn_fg)
-    } else {
-        (active_bg, theme::text_on_fill(active_bg))
-    };
-    let fg_col = if active { eff_active_fg } else { pal.text_primary };
     let pad_x = 6.5 * bs;
     let icon_sz = 12.5 * bs;
     let gap = 4.0 * bs;
     let room = ui.max_rect().width().max(1.0);
-    let text_galley = theme::fitted_text(ui, label, font, fg_col, room - 2.0 * pad_x - icon_sz - gap, 1);
+    let text_galley = theme::fitted_text(ui, label, font, Color32::PLACEHOLDER, room - 2.0 * pad_x - icon_sz - gap, 1);
     let w = (2.0 * pad_x + icon_sz + gap + text_galley.size().x).min(room);
     let h = (21.5 * bs).max(text_galley.size().y + 6.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
 
-    let hov = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.13)
-    } else if resp.hovered() {
-        1.0
-    } else {
-        0.0
-    };
-    let act = if pal.animations {
-        ui.ctx().animate_bool_with_time(resp.id.with("act"), active, 0.15)
-    } else if active {
-        1.0
-    } else {
-        0.0
-    };
-    let base_bg = lerp_color(pal.bg_input, pal.bg_input_hover, hov);
-    let bg = lerp_color(base_bg, eff_active_bg, act);
-    ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
-    let rim = if active {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 86)
-    } else if hov > 0.05 {
-        if pal.is_light {
-            Color32::from_rgba_unmultiplied(40, 50, 70, (60.0 * hov) as u8)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, (72.0 * hov) as u8)
-        }
-    } else {
-        pal.border_subtle
-    };
-    ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, rim), StrokeKind::Inside);
-
+    let selected_fg = tool_background(ui, &resp, active, active_bg);
+    let fg_col = selected_fg.unwrap_or(pal.text_primary);
     let ir = Rect::from_center_size(
         Pos2::new(rect.left() + pad_x + icon_sz * 0.5, rect.center().y),
         Vec2::splat(icon_sz),
     );
-    paint_svg(ui.painter(), ir, icon, lerp_color(icon_col, eff_active_fg, act));
+    paint_svg(ui.painter(), ir, icon, selected_fg.unwrap_or(icon_col));
     let text_pos = Pos2::new(
         rect.left() + pad_x + icon_sz + gap,
         rect.center().y - text_galley.size().y * 0.5,
@@ -411,10 +347,46 @@ pub fn svg_chip_btn(
     if !tooltip.is_empty() { resp.on_hover_text(tooltip) }
     else if truncated { resp.on_hover_text(label) }
     else { resp }
-
 }
 
-// 统一矢量下拉菜单项（左 SVG 图标 + 文本 + 右对齐快捷键提示 + 平滑悬停光晕）
+//大纲和属性页签共用一条基线。宽栏显示图文，窄栏优先保留名称，极窄时只留图标。
+pub fn panel_tab(ui: &mut egui::Ui, width: f32, icon: SvgIcon, label: &str, active: bool) -> Response {
+    let pal = theme::palette();
+    let font = egui::FontId::proportional((pal.font_size - 0.5).max(10.0));
+    let height = (27.0 * pal.button_scale).max(font.size + 12.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let painter = ui.painter().with_clip_rect(rect);
+    let hot = resp.hovered() || resp.has_focus();
+    let color = if active || hot { pal.text_primary } else { pal.text_muted };
+    if active {
+        painter.rect_filled(rect, 0.0, pal.bg_panel);
+        let line = Rect::from_min_size(rect.left_bottom() - Vec2::new(0.0, 2.0), Vec2::new(width, 2.0));
+        painter.rect_filled(line, 0.0, pal.accent_primary);
+    } else if hot {
+        painter.rect_filled(rect, 0.0, pal.bg_input_hover);
+    }
+
+    let size = (13.0 * pal.button_scale).min(width);
+    let gap = size + 4.0;
+    let caption = painter.layout_no_wrap(label.to_owned(), font.clone(), color);
+    let text_w = caption.size().x;
+    let show_text = text_w + 6.0 <= width && width >= font.size * 2.5;
+    let show_icon = !show_text || width >= gap + (font.size * 3.5).max(text_w) + 8.0;
+    let mut center = rect.center();
+    if show_icon {
+        let x = if show_text { center.x - (text_w + 4.0) * 0.5 } else { center.x };
+        paint_svg(&painter, Rect::from_center_size(Pos2::new(x, center.y), Vec2::splat(size)), icon, color);
+        center.x += gap * 0.5;
+    }
+    if show_text {
+        painter.galley(center - caption.size() * 0.5, caption, color);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), active, label));
+    resp
+}
+
+//下拉菜单项左对齐命令名，右对齐快捷键。
+
 pub fn svg_menu_item(
     ui: &mut egui::Ui,
     icon: SvgIcon,
@@ -445,14 +417,14 @@ pub fn svg_menu_item(
     };
     if hov > 0.01 {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(4), lerp_color(Color32::TRANSPARENT, pal.bg_input_hover, hov));
+            .rect_filled(rect, CornerRadius::same(4), pal.bg_input_hover.gamma_multiply(hov));
     }
     let ir = Rect::from_center_size(
         Pos2::new(rect.left() + 13.5, rect.center().y),
         Vec2::splat(13.5 * bs.clamp(0.85, 1.25)),
     );
     let hov_ic = if pal.is_light { pal.accent_primary } else { Color32::WHITE };
-    paint_svg(ui.painter(), ir, icon, lerp_color(icon_col, hov_ic, hov * 0.65));
+    paint_svg(ui.painter(), ir, icon, icon_col.lerp_to_gamma(hov_ic, hov * 0.65));
     let text_pos = Pos2::new(rect.left() + 27.0, rect.center().y - lbl_galley.size().y * 0.5);
     let resp = if lbl_galley.elided { resp.on_hover_text(label) } else { resp };
     ui.painter().with_clip_rect(rect).galley(text_pos, lbl_galley, pal.text_primary);
@@ -489,7 +461,7 @@ pub fn svg_menu_checkbox(
     };
     if hov > 0.01 {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(4), lerp_color(Color32::TRANSPARENT, pal.bg_input_hover, hov));
+            .rect_filled(rect, CornerRadius::same(4), pal.bg_input_hover.gamma_multiply(hov));
     }
     let ir = Rect::from_center_size(
         Pos2::new(rect.left() + 13.5, rect.center().y),

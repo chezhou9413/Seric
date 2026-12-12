@@ -501,10 +501,12 @@ pub struct WorldParticle {
     pub seed: u32,
 }
 
-// 单个插槽的世界空间粒子运行池（仅 world_space 发射器使用）
+//单插槽的世界粒子池和运行时触发的局部粒子。
 #[derive(Debug, Clone, Default)]
 pub struct ParticleSlotSim {
     pub particles: Vec<WorldParticle>,
+    //局部粒子只需要种子、年龄与寿命，渲染时跟随当前骨骼。
+    local_bursts: Vec<(u32, f32, f32)>,
     pub emit_accum: f32,
     pub dist_accum: f32,
     pub last_emitter_pos: Vec2,
@@ -519,11 +521,38 @@ impl ParticleSlotSim {
     // 复位粒子池并清空残余状态
     pub fn clear(&mut self) {
         self.particles.clear();
+        self.local_bursts.clear();
+        self.last_time = 0.0;
         self.emit_accum = 0.0;
         self.dist_accum = 0.0;
         self.has_last_pos = false;
         self.next_id = 0;
         self.initialized = false;
+    }
+
+    //外部触发的局部爆发随实际步长老化，渲染或刷新姿态不消耗时间。
+    pub(crate) fn advance_local_bursts(&mut self, emitter: &ParticleAttachment, dt: f32) {
+        if self.initialized || self.last_seed != emitter.seed {
+            self.clear();
+            self.last_seed = emitter.seed;
+        }
+        if dt > 0.0 {
+            self.local_bursts.retain_mut(|(_, age, life)| {
+                *age += dt;
+                *age < *life
+            });
+        }
+    }
+
+    //与普通发射共享粒子上限。
+    pub(crate) fn burst_local(&mut self, emitter: &ParticleAttachment, count: u32) {
+        self.advance_local_bursts(emitter, 0.0);
+        let cap = emitter.max_particles.clamp(1, MAX_PARTICLES_LIMIT) as usize;
+        for _ in 0..(count as usize).min(cap.saturating_sub(self.local_bursts.len())) {
+            let seed = hash_u32(emitter.seed ^ self.next_id ^ 0x6A09_E667);
+            self.next_id = self.next_id.wrapping_add(1);
+            self.local_bursts.push((seed, 0.0, sample_spawn(emitter, seed).life));
+        }
     }
 
     // 以固定上限子步推进世界空间粒子，保证播放、倒拖、循环爆发与离线导出均稳定可控
@@ -1131,6 +1160,10 @@ pub fn emit_particle_geometry(
         );
         emitted += 1;
     };
+
+    if let Some(sim) = world_sim {
+        for &(seed, age, _) in &sim.local_bursts { emit_analytical(seed, age); }
+    }
 
     // 1. 持续发射流（开启预热且动画有明确时长时按循环周期整数对齐，保证首尾无缝衔接）
     let base_rate = emitter.emit_rate.clamp(0.0, MAX_SAFE_EMIT_RATE);

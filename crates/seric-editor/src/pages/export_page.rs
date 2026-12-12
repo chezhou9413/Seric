@@ -4,7 +4,7 @@ use crate::app::SericApp;
 use crate::pages::texture_packer_ui::TextureToolTab;
 use crate::ui::svg_icons::{self, SvgIcon};
 use crate::ui::theme;
-use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Vec2};
 use seric_pipeline::{ExportOptions, VideoFormat, is_ffmpeg_available};
 #[path = "export_job.rs"]
 mod export_job;
@@ -57,7 +57,7 @@ impl ExportTarget {
             ),
             Self::SrbBinary => (
                 SvgIcon::Binary,
-                lang.text("跨引擎二进制 (.srb)", "Runtime Binary (.srb)"),
+                lang.text("运行时文件 (.srb)", "Runtime Binary (.srb)"),
                 lang.text("带完整性校验的运行时资产", "Runtime asset with integrity checking"),
             ),
             Self::ProjectPackage => (
@@ -72,27 +72,27 @@ impl ExportTarget {
             ),
             Self::TextureAtlas => (
                 SvgIcon::AtlasPack,
-                lang.text("自动图集打包 (Atlas)", "Pack Texture Atlas"),
+                lang.text("纹理图集", "Pack Texture Atlas"),
                 lang.text("合图扩边并自动重写骨架全部 UV", "Merge loose PNGs into single atlas"),
             ),
             Self::AnimatedGif => (
                 SvgIcon::Film,
-                lang.text("循环动图 (.gif)", "Animated GIF"),
+                lang.text("GIF 动图", "Animated GIF"),
                 lang.text("支持真透明、自定义分辨率/帧率/画质与倍速", "Transparent / solid GIF with full control"),
             ),
             Self::AnimatedApng => (
                 SvgIcon::Film,
-                lang.text("高清透明动图 (.apng)", "Animated PNG (.apng)"),
+                lang.text("APNG 动图", "Animated PNG (.apng)"),
                 lang.text("纯内置 8-bit 全彩半透明无损动图，无黑边杂点", "Pure built-in full-alpha lossless APNG"),
             ),
             Self::AnimatedWebp => (
                 SvgIcon::Film,
-                lang.text("动态 WebP (.webp)", "Animated WebP (.webp)"),
+                lang.text("WebP 动图", "Animated WebP (.webp)"),
                 lang.text("高压缩比透明动图（需系统 FFmpeg libwebp）", "High-compression alpha WebP via FFmpeg"),
             ),
             Self::SpriteSheet => (
                 SvgIcon::AtlasPack,
-                lang.text("单张雪碧图 (SpriteSheet)", "SpriteSheet (PNG + JSON)"),
+                lang.text("精灵图 (PNG + JSON)", "SpriteSheet (PNG + JSON)"),
                 lang.text("按指定列数合并为单张整图及帧坐标清单", "Packed animation grid PNG + frame JSON"),
             ),
             Self::PngSequence => (
@@ -102,17 +102,17 @@ impl ExportTarget {
             ),
             Self::SingleFramePng => (
                 SvgIcon::ImageAdd,
-                lang.text("单帧高清 PNG 截图", "Single Frame PNG"),
+                lang.text("PNG 单帧", "Single Frame PNG"),
                 lang.text("抓取指定时间点高清静帧（支持 2x 超采样）", "High-res snapshot at timestamp"),
             ),
             Self::Video => (
                 SvgIcon::Film,
-                lang.text("视频文件 (.mp4/.webm/.avi)", "Video Export (.mp4/.webm/.avi)"),
+                lang.text("视频 (MP4 / WebM / AVI)", "Video Export (.mp4/.webm/.avi)"),
                 lang.text("支持无依赖 AVI 或 FFmpeg H.264/透明 WebM", "Native AVI or FFmpeg MP4/Alpha WebM"),
             ),
             Self::Html5Player => (
                 SvgIcon::Globe,
-                lang.text("交互式 HTML5 网页预览", "Interactive HTML5 Preview"),
+                lang.text("HTML5 交互预览", "Interactive HTML5 Preview"),
                 lang.text("单文件自包含网页，支持切动作/换皮肤/缩放", "Standalone HTML5 player with animations & skins"),
             ),
         }
@@ -275,6 +275,7 @@ impl ExportState {
             (None, None)
         };
         ExportOptions {
+            progress: None,
             anim_index: self.anim_index,
             fps: self.fps,
             width: self.width,
@@ -309,188 +310,141 @@ pub fn show_export_page(app: &mut SericApp, ui: &mut egui::Ui) {
         app.panels.export_state.anim_index = 0;
     }
 
-    // 顶部精简当前骨架摘要栏
+    //窄窗口用下拉框切换格式，给分辨率和时间范围保留完整行宽。
+    let wide = ui.available_width() >= 720.0;
     egui::TopBottomPanel::top("seric_export_top_bar")
         .resizable(false)
         .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(pal.bg_subheader)
-                .stroke(Stroke::new(1.0_f32, pal.border_dark))
-                .inner_margin(Margin::symmetric(12, 6)),
-        )
+        .frame(egui::Frame::new().fill(pal.bg_header).inner_margin(Margin::symmetric(12, 6)))
         .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                svg_icons::svg_inline(ui, SvgIcon::Export, 14.0, theme::palette().accent_warm);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{}  |  {} {}  ·  {} {}  ·  {} {}",
-                        app.document.skeleton.name,
-                        app.document.skeleton.bones.len(),
-                        lang.text("骨骼", "bones"),
-                        app.document.skeleton.animations.len(),
-                        lang.text("动画", "anims"),
-                        app.document.skeleton.textures.len(),
-                        lang.text("贴图", "textures"),
-                    ))
-                    .size(11.5)
-                    .color(pal.text_muted),
-                );
+                if wide {
+                    svg_icons::svg_inline(ui, SvgIcon::Export, 14.0, pal.text_muted);
+                } else {
+                    let selected = app.panels.export_state.target.meta(lang).1;
+                    egui::ComboBox::from_id_salt("export_format")
+                        .width(ui.available_width().min(250.0))
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            ui.set_min_width(224.0);
+                            show_export_targets(app, ui);
+                        });
+                }
+                let skel = &app.document.skeleton;
+                let summary = format!("{}     {} {}    {} {}    {} {}", skel.name,
+                    lang.text("骨骼", "Bones"), skel.bones.len(),
+                    lang.text("动画", "Animations"), skel.animations.len(),
+                    lang.text("贴图", "Textures"), skel.textures.len());
+                let text = egui::RichText::new(&summary).size(pal.font_size - 0.5).color(pal.text_muted);
+                ui.add(egui::Label::new(text).truncate()).on_hover_text(summary);
             });
         });
 
-    // 左侧格式导航栏
-    egui::SidePanel::left("seric_export_nav_panel")
-        .resizable(false)
-        .exact_width((ui.available_width() * 0.32).min(256.0))
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(pal.bg_header)
-                .stroke(Stroke::new(1.0_f32, pal.border_dark))
-                .inner_margin(Margin::same(10)),
-        )
-        .show_inside(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("export_targets_scroll")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(lang.text("引擎运行时与工程格式", "Engine & Project"))
-                            .size(11.5)
-                            .strong()
-                            .color(pal.text_muted),
-                    );
-                    ui.add_space(4.0);
-                    for &t in ExportTarget::ENGINE_TARGETS {
-                        draw_target_card(app, ui, t);
-                    }
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new(lang.text("动图与离线媒体渲染", "Media & Rendering"))
-                            .size(11.5)
-                            .strong()
-                            .color(pal.text_muted),
-                    );
-                    ui.add_space(4.0);
-                    for &t in ExportTarget::MEDIA_TARGETS {
-                        draw_target_card(app, ui, t);
-                    }
-                });
-        });
+    if wide {
+        egui::SidePanel::left("seric_export_nav_panel")
+            .resizable(false)
+            .exact_width((ui.available_width() * 0.27).min(238.0))
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(pal.bg_header).inner_margin(Margin::symmetric(6, 9)))
+            .show_inside(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("export_targets_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| show_export_targets(app, ui));
+            });
+    }
 
-    // 右侧参数配置 + 产物清单 + 执行按钮区
+    egui::TopBottomPanel::bottom("seric_export_actions")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(pal.bg_subheader).inner_margin(Margin::symmetric(12, 8)))
+        .show_inside(ui, |ui| show_export_actions(app, ui));
+
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(pal.bg_panel))
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
-                .id_salt("export_config_scroll")
+                .id_salt(("export_config_scroll", app.panels.export_state.target as u8))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(Margin::same(14))
-                        .show(ui, |ui| {
-                            show_export_config_body(app, ui);
-                        });
+                    egui::Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
+                        show_export_config_body(app, ui);
+                    });
                 });
         });
 }
 
-fn draw_target_card(app: &mut SericApp, ui: &mut egui::Ui, target: ExportTarget) {
+//两种导航布局共享格式分组和选中逻辑。
+fn show_export_targets(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let pal = theme::palette();
-    let (icon, title, sub) = target.meta(lang);
-    let active = app.panels.export_state.target == target;
-    let width = ui.available_width().max(1.0);
-    let text_width = width - 46.0;
-    let title_text = theme::fitted_text(ui, title, egui::FontId::proportional(pal.font_size), pal.text_primary, text_width, usize::MAX);
-    let description = theme::fitted_text(ui, sub, egui::FontId::proportional((pal.font_size - 2.0).max(9.5)), pal.text_muted, text_width, usize::MAX);
-    let body_h = title_text.size().y + 3.0 + description.size().y;
-    let card_h = (body_h + 12.0).max(48.0 * pal.button_scale);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, card_h), Sense::click());
-    let fill = if active {
-        pal.bg_subpanel
-    } else if resp.hovered() {
-        pal.bg_input_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    if active {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(6),
-            Stroke::new(1.0_f32, pal.border_subtle),
-            egui::StrokeKind::Inside,
-        );
-        let bar = Rect::from_min_max(
-            Pos2::new(rect.left(), rect.top() + 7.0),
-            Pos2::new(rect.left() + 3.0, rect.bottom() - 7.0),
-        );
-        ui.painter().rect_filled(bar, CornerRadius::same(1), pal.accent_warm);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for (label, items) in [
+        (lang.text("工程与引擎", "Engine & Project"), ExportTarget::ENGINE_TARGETS),
+        (lang.text("图像与媒体", "Media & Rendering"), ExportTarget::MEDIA_TARGETS),
+    ] {
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(label).size(pal.font_size - 1.0).color(pal.text_muted));
+        });
+        for &target in items {
+            let (icon, title, desc) = target.meta(lang);
+            let active = app.panels.export_state.target == target;
+            let height = (27.0 * pal.button_scale).max(pal.font_size + 12.0);
+            let size = Vec2::new(ui.available_width(), height);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            let painter = ui.painter().with_clip_rect(rect);
+            let mut color = pal.text_primary;
+            if active {
+                let fill = theme::selection_fill(pal);
+                painter.rect_filled(rect, 3.0, fill);
+                color = theme::text_on_fill(fill);
+            } else if resp.hovered() || resp.has_focus() {
+                painter.rect_filled(rect, 3.0, pal.bg_input_hover);
+            }
+            let icon_rect = Rect::from_center_size(rect.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(14.0));
+            svg_icons::paint_svg(&painter, icon_rect, icon, if active { color } else { pal.text_muted });
+            let text = theme::fitted_text(ui, title, egui::FontId::proportional(pal.font_size), color, rect.width() - 36.0, 1);
+            painter.galley(Pos2::new(rect.left() + 29.0, rect.center().y - text.size().y * 0.5), text, color);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), active, title));
+            if resp.on_hover_text(format!("{title}\n{desc}")).clicked() {
+                app.panels.export_state.target = target;
+                app.panels.export_state.last_result = None;
+            }
+        }
+        ui.add_space(8.0);
     }
-    let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(16.0));
-    svg_icons::paint_svg(
-        ui.painter(),
-        icon_rect,
-        icon,
-        if active { pal.accent_warm } else { pal.text_muted },
-    );
-    let painter = ui.painter().with_clip_rect(rect);
-    let top = rect.center().y - body_h * 0.5;
-    let desc_y = top + title_text.size().y + 3.0;
-    painter.galley(Pos2::new(rect.left() + 38.0, top), title_text, pal.text_primary);
-    painter.galley(Pos2::new(rect.left() + 38.0, desc_y), description, pal.text_muted);
-    if resp.clicked() {
-        app.panels.export_state.target = target;
-        app.panels.export_state.last_result = None;
-    }
-    ui.add_space(4.0);
 }
 
+//格式说明只在当前参数上方展开。
 fn show_export_config_body(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let pal = theme::palette();
     let target = app.panels.export_state.target;
-    let (icon, title, desc) = target.meta(lang);
+    let (_, title, desc) = target.meta(lang);
+    ui.label(egui::RichText::new(title).size(pal.font_size + 3.0).strong());
+    ui.label(egui::RichText::new(desc).size(pal.font_size - 0.5).color(pal.text_muted));
+    ui.add_space(4.0);
 
-    ui.horizontal(|ui| {
-        svg_icons::svg_inline(ui, icon, 20.0, pal.accent_warm);
-        ui.label(egui::RichText::new(title).size(16.5).strong().color(pal.text_primary));
-    });
-    ui.label(egui::RichText::new(desc).size(11.5).color(pal.text_muted));
-    ui.add_space(8.0);
-
-    // 卡片 1：输出目录与文件命名
     theme::sub_panel(ui, lang.text("输出位置与命名", "Output Destination"), true, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(lang.text("输出目录:", "Output Dir:"));
-            let w = (ui.available_width() - 96.0).max(160.0);
-            ui.add_sized([w, 22.0], egui::TextEdit::singleline(&mut app.panels.export_state.output_dir));
-            if svg_icons::svg_chip_btn(
-                ui,
-                SvgIcon::FolderOpen,
-                theme::palette().accent_warm,
-                lang.text("浏览", "Browse"),
-                false,
-                theme::palette().accent_primary,
-                lang.text("选择导出目标文件夹", "Choose output directory"),
-            )
-            .clicked()
+        let h = theme::form_row_height();
+        theme::form_row_with_label_w(ui, lang.text("输出目录", "Directory"), 88.0, |ui, w| {
+            let button = 24.0 * pal.button_scale + ui.spacing().item_spacing.x;
+            ui.add_sized([(w - button).max(40.0), h], egui::TextEdit::singleline(&mut app.panels.export_state.output_dir));
+            if svg_icons::svg_icon_btn(ui, SvgIcon::FolderOpen, 15.0, pal.text_primary,
+                lang.text("选择导出目标文件夹", "Choose output directory")).clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 app.panels.export_state.output_dir = dir.display().to_string();
             }
         });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(lang.text("文件名称:", "Base Name:"));
-            ui.add_sized([220.0, 22.0], egui::TextEdit::singleline(&mut app.panels.export_state.file_stem));
+        theme::form_row_with_label_w(ui, lang.text("文件名称", "Base name"), 88.0, |ui, w| {
+            ui.add_sized([w, h], egui::TextEdit::singleline(&mut app.panels.export_state.file_stem));
         });
     });
 
-    // 卡片 2：当前格式专属高级参数
-    theme::sub_panel(ui, lang.text("高级导出参数", "Advanced Export Parameters"), true, |ui| {
+    //按格式显示相应参数。
+    theme::sub_panel(ui, lang.text("导出参数", "Advanced Export Parameters"), true, |ui| {
         match target {
             ExportTarget::SrbBinary | ExportTarget::EngineCharacter => show_srb_params(app, ui),
             ExportTarget::ProjectPackage => show_package_params(app, ui),
@@ -511,10 +465,9 @@ fn show_export_config_body(app: &mut SericApp, ui: &mut egui::Ui) {
         }
     });
 
-    // 卡片 3：本次导出产物预览清单
-    let preview_paths = build_preview_manifest(app);
-    theme::sub_panel(ui, lang.text("预计输出文件清单", "Output Manifest Preview"), true, |ui| {
-        for p in &preview_paths {
+    //展开清单时才计算文件路径。
+    theme::sub_panel(ui, lang.text("输出文件清单", "Output Manifest Preview"), true, |ui| {
+        for p in build_preview_manifest(app) {
             ui.label(
                 egui::RichText::new(format!("• {p}"))
                     .monospace()
@@ -523,12 +476,24 @@ fn show_export_config_body(app: &mut SericApp, ui: &mut egui::Ui) {
             );
         }
     });
+}
 
-    // 底部主操作栏
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
+//将导出、进度、取消和最近结果固定在参数滚动区外。
+fn show_export_actions(app: &mut SericApp, ui: &mut egui::Ui) {
+    let lang = app.config.language;
+    let pal = theme::palette();
+    if let Some(result) = &app.panels.export_state.last_result {
+        let (color, message) = match result {
+            Ok(message) => (pal.text_primary, message),
+            Err(message) => (theme::ink_color(theme::AUTO_KEY_RED), message),
+        };
+        ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate())
+            .on_hover_text(message);
+    }
+    let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 30.0), layout, |ui| {
         let btn_fill = if pal.mono_white_buttons { pal.active_btn_fill } else { pal.accent_primary };
-        let btn_fg = if pal.mono_white_buttons { pal.active_btn_fg } else { Color32::WHITE };
+        let btn_fg = theme::text_on_fill(btn_fill);
         if ui
             .add_enabled(app.pending_export.is_none(),
                 egui::Button::new(
@@ -538,15 +503,21 @@ fn show_export_config_body(app: &mut SericApp, ui: &mut egui::Ui) {
                         .color(btn_fg),
                 )
                 .fill(btn_fill)
-                .corner_radius(CornerRadius::same(6))
-                .min_size(Vec2::new(136.0, 34.0)),
+                .corner_radius(CornerRadius::same(3))
+                .min_size(Vec2::new(116.0, 30.0)),
             )
             .clicked()
         {
             export_job::start_export(app, ui.ctx());
         }
 
-        if let Some(dir) = &app.panels.export_state.last_output_dir
+        if let Some(progress) = app.pending_export.as_ref().and_then(|task| task.progress.as_ref()) {
+            let (done, total) = progress.frames();
+            ui.label(format!("{done} / {total}"));
+            if ui.button(lang.text("取消导出", "Cancel Export")).clicked() { progress.cancel(); }
+        }
+        if app.pending_export.is_none()
+            && let Some(dir) = &app.panels.export_state.last_output_dir
             && svg_icons::svg_chip_btn(
                 ui,
                 SvgIcon::FolderOpen,
@@ -561,32 +532,9 @@ fn show_export_config_body(app: &mut SericApp, ui: &mut egui::Ui) {
                 app.status_message = format!("打开输出目录失败：{e}");
             }
     });
-
-    if let Some(res) = &app.panels.export_state.last_result {
-        ui.add_space(8.0);
-        let (fill, stroke, text) = match res {
-            Ok(msg) => (
-                pal.bg_elevated,
-                Color32::from_rgb(76, 178, 122),
-                msg.as_str(),
-            ),
-            Err(err) => (
-                pal.bg_subpanel,
-                theme::AUTO_KEY_RED,
-                err.as_str(),
-            ),
-        };
-        egui::Frame::new()
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, stroke))
-            .corner_radius(CornerRadius::same(5))
-            .inner_margin(Margin::symmetric(10, 7))
-            .show(ui, |ui| {
-                ui.label(egui::RichText::new(text).color(pal.text_primary));
-            });
-    }
 }
 
+//配置运行时文件和引擎角色包的内容。
 fn show_srb_params(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     ui.checkbox(
@@ -603,6 +551,12 @@ fn show_srb_params(app: &mut SericApp, ui: &mut egui::Ui) {
     );
     if app.panels.export_state.srb_only_selected_anim && !app.document.skeleton.animations.is_empty() {
         show_animation_picker(app, ui, "srb_anim_pick");
+        if let Some(sm) = &app.document.skeleton.state_machine {
+            let names = sm.states.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ");
+            ui.colored_label(theme::palette().accent_warm, format!("{} {names}", lang.text(
+                "单动画导出会移除状态机和全部过渡。涉及节点", "Single-clip export removes the state machine and all transitions. Nodes",
+            )));
+        }
     }
     ui.add_space(4.0);
     ui.small(lang.text(
@@ -750,6 +704,7 @@ fn show_atlas_params(app: &mut SericApp, ui: &mut egui::Ui) {
 }
 
 fn show_animation_picker(app: &mut SericApp, ui: &mut egui::Ui, id: &str) {
+    let previous = app.panels.export_state.anim_index;
     let lang = app.config.language;
     let cur_name = app
         .document.skeleton
@@ -771,6 +726,12 @@ fn show_animation_picker(app: &mut SericApp, ui: &mut egui::Ui, id: &str) {
                 }
             });
     });
+    if previous != app.panels.export_state.anim_index {
+        app.panels.export_state.use_time_range = false;
+        app.panels.export_state.start_time = 0.0;
+        app.panels.export_state.end_time = app.document.skeleton.animations[app.panels.export_state.anim_index].duration;
+        app.panels.export_state.sample_time = 0.0;
+    }
 }
 
 fn show_media_params(app: &mut SericApp, ui: &mut egui::Ui, target: ExportTarget) {
@@ -895,7 +856,7 @@ fn show_media_params(app: &mut SericApp, ui: &mut egui::Ui, target: ExportTarget
             );
             if app.panels.export_state.use_time_range {
                 app.panels.export_state.start_time = app.panels.export_state.start_time.clamp(0.0, anim_dur);
-                app.panels.export_state.end_time = app.panels.export_state.end_time.clamp(app.panels.export_state.start_time + 0.01, anim_dur.max(0.02));
+                app.panels.export_state.end_time = app.panels.export_state.end_time.clamp(app.panels.export_state.start_time + 0.01, anim_dur.max(app.panels.export_state.start_time + 0.01));
                 ui.add_sized([62.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.start_time).range(0.0..=anim_dur).speed(0.02).suffix("s"));
                 ui.label("→");
                 ui.add_sized([62.0, 20.0], egui::DragValue::new(&mut app.panels.export_state.end_time).range(0.01..=anim_dur.max(0.02)).speed(0.02).suffix("s"));

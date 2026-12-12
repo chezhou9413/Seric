@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 const c={ink:'#101726',slab:'#212c3e',milk:'#fcf4de',soft:'#aebfc8',mint:'#7deecc',gold:'#ffcc6d',coral:'#ff8991'};
-export const roles=['闹吃','骨振兴'], levels=['简单','普通','困难'];
+export const roles=['立绘物理与表情','换装与属性驱动'], levels=['简单','普通','困难'];
 const hints=['单键落拍','单键与长按','切分与双押'];
 let settingsParent='menu', playingRole=0, counting=false;
 function box(p,x,y,w,h,opt={}){
@@ -91,7 +91,7 @@ function resultCard(role,level,j){
 function menuBoard(){
   const p=$('menu');
   plate(p,0,0,1280,102,c.ink);mark(p,40,31);
-  text(p,'闹吃大战骨振兴',90,6,690,85,53,c.milk);
+  text(p,'丝线节奏对决',90,6,690,85,53,c.milk);
   text(p,'四键音游   /   02:23',806,28,262,45,21,c.soft,'right');
   click(p,'设置',1100,29,139,44,c.slab,c.milk,19,'menu-settings',settings);
   plate(p,638,102,4,417,c.ink);
@@ -102,8 +102,8 @@ function menuBoard(){
     const name=plate(p,x+22,389,257,93,c.ink);
     name.style.pointerEvents='none';
     plate(name,0,0,5,93,accent);
-    text(name,i===0?'冷域矿野':'玩具街区',18,7,215,25,15,accent);
-    text(name,r,16,27,232,58,39,c.milk);
+    text(name,i===0?'招手 · 轻摆':'展示 · 施法',18,7,215,25,15,accent);
+    text(name,r,16,27,232,58,28,c.milk);
     const badge=text(p,'',x+451,119,165,35,16,c.soft,'center','badge'+i);badge.style.pointerEvents='none';
     plate(p,x,511,640,7,c.slab,'base'+i).style.pointerEvents='none';
   });
@@ -124,7 +124,7 @@ function menuBoard(){
 function playBoard(){
   const p=$('playpage');
   plate(p,0,0,1280,80,c.ink);mark(p,22,21);
-  text(p,'闹吃大战骨振兴',62,8,352,60,32,c.milk);
+  text(p,'丝线节奏对决',62,8,352,60,32,c.milk);
   text(p,'前奏',365,16,550,47,21,c.gold,'center','singer');
   click(p,'暂停 Ⅱ',1122,20,132,40,c.slab,c.milk,17,'pause',()=>source.pause());
   plate(p,638,80,4,502,c.ink);
@@ -206,4 +206,3 @@ function feedback(grade,sub){
 }
 mount();
 export const view={source,roles,levels,settingsValues,select,start,hud,mode,feedback,toggleSettings,showAdvanced};
-

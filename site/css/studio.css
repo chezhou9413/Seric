@@ -1,320 +1,103 @@
-/* 在线演示页样式：节奏对决入口横幅 + WebAssembly 演练场工作台 */
-.rhythm-banner {
-  margin-bottom: 20px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
-  background:
-    linear-gradient(96deg, rgba(15, 17, 21, 0.94) 0%, rgba(15, 17, 21, 0.82) 55%, rgba(15, 17, 21, 0.42) 100%),
-    url('../demo/rhythm/assets/Art/ToyTown.png') right center / cover no-repeat;
-  padding: 20px 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  flex-wrap: wrap;
-}
-
-.rhythm-banner-copy h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.rhythm-banner-copy p {
-  margin: 6px 0 0;
-  font-size: 0.86rem;
-  color: var(--ink-soft);
-  max-width: 56ch;
-}
-
-.rhythm-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.rhythm-device-note {
-  font-size: 0.78rem;
-  color: var(--ink-soft);
-}
-
-/* 演练场主体 */
-.lab-shell {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.lab-actors {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: #12151c;
-  border-bottom: 1px solid var(--line);
-}
-
+/* 预览工具共享时间轴与右侧检视面板。 */
+.lab-shell { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.lab-actors { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); }
 .actor-btn {
-  text-align: left;
-  padding: 13px 16px;
-  border: 0;
-  border-right: 1px solid var(--line);
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  transition: background 0.15s;
-}
-
-.actor-btn:last-child {
-  border-right: 0;
-}
-
-.actor-btn:hover {
-  background: rgba(255, 255, 255, 0.025);
-}
-
-.actor-btn[aria-selected="true"] {
-  background: var(--surface-alt);
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-.actor-btn-name {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.actor-btn-tag {
-  font-size: 0.76rem;
-  color: var(--ink-dim);
-}
-
-.lab-workspace {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) 340px;
-  min-height: 500px;
+  gap: 3px;
+  padding: 18px 20px;
+  background: #fff;
+  white-space: nowrap;
+  text-align: left;
 }
-
-.lab-stage-col {
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--line);
-  background:
-    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    var(--stage-bg);
-  background-size: 28px 28px;
-}
-
+.actor-btn + .actor-btn { border-left: 1px solid var(--line); }
+.actor-btn:focus-visible { outline-offset: -3px; }
+.actor-btn[aria-selected=true] { color: var(--blue); background: var(--mist); box-shadow: inset 0 -3px var(--blue); }
+.actor-btn-name { font-size: 16px; font-weight: 600; }
+.actor-btn-tag { font-weight: 400; font-size: 13px; color: var(--muted); }
+.lab-workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(305px, 28vw, 360px); }
+.lab-stage-col { display: flex; flex-direction: column; min-width: 0; }
 .lab-canvas-wrap {
   position: relative;
+  isolation: isolate;
   flex: 1;
-  min-height: 410px;
-  cursor: grab;
+  min-height: clamp(400px, 54vh, 675px);
+  background-color: #eaf0f7;
+  background-image: radial-gradient(#bdcde0 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: center;
 }
-
-.lab-canvas-wrap:active {
-  cursor: grabbing;
-}
-
-.lab-canvas-wrap canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.lab-loading {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(15, 17, 21, 0.76);
-  color: var(--ink-soft);
-  font-size: 0.88rem;
-  pointer-events: none;
-}
-
-.lab-loading[hidden] {
-  display: none;
-}
-
-.lab-timeline {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  background: #12151c;
-  border-top: 1px solid var(--line);
-}
-
-.lab-timeline input[type="range"] {
-  flex: 1;
-  min-width: 80px;
-  accent-color: var(--accent);
-}
-
-.lab-time-readout {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-
-.lab-inspector {
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-}
-
-.insp-group {
-  padding: 15px 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.insp-group:last-child {
-  border-bottom: 0;
-}
-
-.insp-summary {
-  margin: 0;
-  font-size: 0.85rem;
-  line-height: 1.6;
-  color: var(--ink-soft);
-}
-
-.insp-head {
-  display: flex;
-  align-items: center;
+.lab-canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+.lab-canvas-wrap canvas:active { cursor: grabbing; }
+.viewport-overlay { pointer-events: none; }
+.lab-loading { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; background: var(--mist); color: var(--body); overflow-wrap: anywhere; }
+.lab-timeline, .stage-telemetry, .telemetry-group { display: flex; align-items: center; gap: 16px; }
+.lab-timeline { padding: 12px 16px; border-top: 1px solid var(--line); }
+#lab-play { min-width: 78px; }
+#lab-scrub { flex: 1; width: 100%; min-height: 32px; }
+.lab-time-readout, #lab-speed-out { font: 500 13px var(--mono); white-space: nowrap; }
+.stage-telemetry {
   justify-content: space-between;
-  margin-bottom: 10px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.insp-meta {
-  margin-top: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--ink-dim);
-}
-
-.anim-chips,
-.toggle-grid {
-  display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  padding: 12px 18px;
+  min-height: 45px;
+  line-height: 1.5;
 }
-
+.telemetry-group { flex-wrap: wrap; gap: 6px 17px; }
+.telemetry-group strong { font: 600 12px var(--mono); color: var(--ink); }
+.lab-inspector { display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+.insp-group { padding: 20px 23px; }
+.insp-group + .insp-group { border-top: 1px solid var(--line); }
+.insp-head { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; margin-bottom: 12px; }
+.insp-summary, .pick-box { font-size: 14px; line-height: 1.8; font-weight: 400; }
+.insp-meta { font: 400 12px/1.6 var(--mono); color: var(--muted); }
+#lab-source { margin-top: 7px; }
+.anim-chips, .toggle-grid, .slider-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip-btn {
-  padding: 6px 10px;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--line-strong);
-  background: var(--surface-alt);
-  color: var(--ink-soft);
-  font-size: 0.79rem;
+  font-size: 14px;
   font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.chip-btn:hover {
-  color: var(--ink);
-  border-color: rgba(255, 255, 255, 0.28);
-}
-
-.chip-btn[aria-pressed="true"] {
-  border-color: var(--line-accent);
-  background: var(--accent-wash);
-  color: var(--ink);
-}
-
-.chip-btn.is-draft[aria-pressed="true"] {
-  border-color: var(--line-draft);
-  background: var(--draft-wash);
-}
-
-.slider-row {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.8rem;
-  color: var(--ink-soft);
-}
-
-.slider-row input {
-  flex: 1;
-  accent-color: var(--accent);
-}
-
-.slider-row output {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  color: var(--ink);
-  min-width: 40px;
-  text-align: right;
-}
-
-.pick-box {
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
+  background: white;
+  color: var(--body);
+  padding: 7px 13px;
   border: 1px solid var(--line);
-  background: #12151c;
-  font-size: 0.8rem;
-  line-height: 1.55;
-  color: var(--ink-soft);
+  border-radius: 6px;
 }
-
-.pick-box strong {
-  color: var(--draft);
+.chip-btn:hover { color: var(--blue); border-color: #90aee3; }
+.chip-btn[aria-pressed=true] { color: var(--pressed); background: var(--ice); border-color: #abc6ef; }
+.slider-row { align-items: center; margin-top: 16px; font-size: 14px; }
+#lab-speed { flex: 1; }
+.pick-box { color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  .actor-btn { padding: 14px; }
+  .actor-btn-name { font-size: 14px; }
+  .actor-btn-tag { font-size: 12px; }
+  .stage-telemetry { gap: 6px; }
 }
-
-@media (max-width: 980px) {
-  .lab-workspace {
-    grid-template-columns: 1fr;
-  }
-
-  .lab-stage-col {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .lab-canvas-wrap {
-    min-height: 340px;
-  }
+@media (max-width: 940px) {
+  .lab-workspace { grid-template-columns: minmax(0, 1fr); }
+  .lab-actors { overflow-x: auto; grid-template-columns: repeat(5, minmax(max-content, 1fr)); scrollbar-width: thin; }
+  .lab-inspector { border-top: 1px solid var(--line); border-left: 0; display: grid; grid-template-columns: repeat(2, 1fr); }
+  .insp-group { min-width: 0; border-bottom: 1px solid var(--line); }
+  .insp-group + .insp-group { border-top: 0; }
+  .lab-canvas-wrap { min-height: clamp(320px, 50svh, 520px); }
+  .lab-stage-col { min-height: 0; }
 }
-
-@media (max-width: 640px) {
-  .lab-actors {
-    grid-template-columns: 1fr;
-  }
-
-  .actor-btn {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    padding: 10px 14px;
-  }
-
-  .actor-btn:last-child {
-    border-bottom: 0;
-  }
-
-  .lab-canvas-wrap {
-    min-height: 290px;
-  }
-
-  .lab-timeline {
-    flex-wrap: wrap;
-  }
-
-  .rhythm-banner {
-    padding: 16px;
-  }
+@media (max-width: 595px) {
+  .lab-inspector { display: flex; }
+  .lab-actors { scroll-snap-type: x proximity; }
+  .actor-btn { scroll-snap-align: start; padding: 12px 15px; }
+  .insp-group { padding: 15px; }
+  .insp-group:last-child { border-bottom: 0; }
+  .insp-head { margin-bottom: 8px; }
+  .lab-timeline { padding: 7px 10px; gap: 8px; display: grid; grid-template-columns: auto 1fr auto; }
+  #lab-scrub { grid-column: 1/-1; grid-row: 1; }
+  .lab-time-readout { text-align: center; }
+  #lab-play { min-width: 68px; }
+  .stage-telemetry { padding: 9px 12px; gap: 5px; }
+  .telemetry-group { gap: 4px 12px; }
+  .telemetry-group, .telemetry-group strong { font-size: 11px; }
+  .lab-canvas-wrap { min-height: min(103vw, 47svh); }
 }

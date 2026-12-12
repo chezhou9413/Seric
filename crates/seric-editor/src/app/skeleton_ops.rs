@@ -332,7 +332,7 @@ impl SericApp {
                 }
             };
             let val = rate_scale.clamp(0.0, 10.0);
-            if let Some(existing) = track.rate_scale.iter_mut().find(|k| (k.time - t).abs() < 1e-3) {
+            if let Some(existing) = track.rate_scale.iter_mut().find(|k| (k.time - t).abs() <= crate::app::KEY_EPS) {
                 existing.value = val;
             } else {
                 track.rate_scale.push(seric_core::KeyframeF32 { time: t, value: val, curve });
@@ -368,7 +368,7 @@ impl SericApp {
                     anim.particle_tracks.last_mut().unwrap()
                 }
             };
-            if let Some(existing) = track.burst.iter_mut().find(|k| (k.time - t).abs() < 1e-3) {
+            if let Some(existing) = track.burst.iter_mut().find(|k| (k.time - t).abs() <= crate::app::KEY_EPS) {
                 existing.value = count as f32;
             } else {
                 track.burst.push(seric_core::KeyframeF32 {
@@ -461,7 +461,7 @@ impl SericApp {
                     anim.trail_tracks.last_mut().unwrap()
                 }
             };
-            if let Some(existing) = track.active.iter_mut().find(|k| (k.time - t).abs() < 1e-3) {
+            if let Some(existing) = track.active.iter_mut().find(|k| (k.time - t).abs() <= crate::app::KEY_EPS) {
                 existing.value = val;
             } else {
                 track.active.push(seric_core::KeyframeF32 {
@@ -648,7 +648,7 @@ impl SericApp {
             self.status_message = "当前没有激活的动画，无法记录绘制顺序关键帧".to_string();
             return;
         };
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         let order = if self.document.instance.draw_order.len() == self.document.skeleton.slots.len() {
             self.document.instance.draw_order.clone()
         } else {
@@ -656,7 +656,7 @@ impl SericApp {
         };
         self.push_history_snapshot();
         let anim = &mut self.document.skeleton.animations[anim_idx];
-        if let Some(existing) = anim.draw_order.iter_mut().find(|k| (k.time - time).abs() < 0.015) {
+        if let Some(existing) = anim.draw_order.iter_mut().find(|k| (k.time - time).abs() <= crate::app::KEY_EPS) {
             existing.order = order;
         } else {
             anim.draw_order.push(DrawOrderKeyframe { time, order });

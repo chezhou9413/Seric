@@ -9,6 +9,26 @@ pub(crate) fn validate_geometry(data: &SkeletonData) -> Result<(), String> {
     if bones == 0 {
         return Err("工程至少需要一根骨骼".into());
     }
+    for sample in data.blend_pads.iter().flat_map(|pad| &pad.samples) {
+        if sample.bone_deltas.iter().any(|d| d.bone_index >= bones) {
+            return Err("混合盘姿态引用了无效骨骼".into());
+        }
+        if let Some(order) = &sample.draw_order {
+            let mut seen = vec![false; slots];
+            if order.len() != slots || order.iter().any(|&i| i >= slots || std::mem::replace(&mut seen[i], true)) {
+                return Err("混合盘姿态的绘制顺序必须包含每个插槽且仅出现一次".into());
+            }
+        }
+        for delta in &sample.slot_deforms {
+            let Some(slot) = data.slots.get(delta.slot_index) else { return Err("混合盘变形引用了无效插槽".into()); };
+            let valid = slot.attachment.iter().chain(&slot.extra_attachments)
+                .chain(data.skins.iter().flat_map(|s| &s.entries).filter(|e| e.slot_index == delta.slot_index).map(|e| &e.attachment))
+                .any(|a| matches!(a, Attachment::Mesh(m) if m.vertices.len() == delta.offsets.len()));
+            if !valid {
+                return Err(format!("混合盘变形与插槽「{}」的网格顶点数量不匹配", slot.name));
+            }
+        }
+    }
     for page in &data.textures {
         if let Some(edges) = &page.pick_alpha_edges {
             let size = page.width.checked_mul(page.height).unwrap_or(0);

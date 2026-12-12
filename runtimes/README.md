@@ -56,4 +56,18 @@ Unity 的 GameObject、Godot 的 Node2D、UE5 的 Actor 和 Cocos Creator 的角
 | Web | SericWebPlayer.queueAnimation、setTrackOptions、onPlaybackEvent、packAtlas | WebGL 自动绑定新图集，sampleTrack 可由游戏或音频时钟驱动 |
 | Cocos Creator | SericSkeleton.runtime 提供轨道和姿态接口，组件的 packAtlas 上传并绑定图集 | 节点派发 seric-playback，Animation 属性轨可驱动开启 externalClock 的 sampleSeconds |
 
+### 同帧更新多个参数
+
+Unity 的 `SericSkeletonRenderer` 和 .NET 的 `SericPlayer` 均提供 `ApplyControls`。回调结束后提交一次原生命令，统一求解并刷新网格。回调内读取的是上次提交的姿态。需要在两次设置之间读取结果时，仍可直接调用单项方法。
+
+```csharp
+player.ApplyControls(batch =>
+{
+    batch.SetConstraintMix("手部IK", 0.8f);
+    batch.SetSlotAttachment("表情", "微笑");
+});
+```
+
+批量调用还支持 `SetSlotTint`、`SetBoneChannels` 和 `SetBoneTarget`。部署时请同时更新托管封装和实现 `controlBatch` 的原生库。
+
 所有宿主共享同一份事件参数、相对片段末尾的接播延迟和附件 UV 规则。C 请求字段和二进制缓冲约定见 [C API](C-API.md)，Unity 组件配置与音游示例见[角色操作](seric-unity/Documentation~/角色操作.md)。

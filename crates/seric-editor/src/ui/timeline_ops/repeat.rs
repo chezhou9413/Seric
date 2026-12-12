@@ -93,9 +93,15 @@ pub(crate) fn repeat_selected_to_end(
             channel,
         };
         repeat!(tr.translate, channel(BoneChannelKind::Translate));
+        repeat!(tr.translate_x, channel(BoneChannelKind::Translate));
+        repeat!(tr.translate_y, channel(BoneChannelKind::Translate));
         repeat!(tr.rotate, channel(BoneChannelKind::Rotate));
         repeat!(tr.scale, channel(BoneChannelKind::Scale));
+        repeat!(tr.scale_x, channel(BoneChannelKind::Scale));
+        repeat!(tr.scale_y, channel(BoneChannelKind::Scale));
         repeat!(tr.shear, channel(BoneChannelKind::Shear));
+        repeat!(tr.shear_x, channel(BoneChannelKind::Shear));
+        repeat!(tr.shear_y, channel(BoneChannelKind::Shear));
     }
     for tr in &mut anim.ik_tracks {
         repeat!(

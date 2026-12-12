@@ -1,135 +1,208 @@
-// 首屏实时 WebAssembly 舞台控制：默认展示闹吃与古振兴双人同台对唱，支持单人切换与分页休眠恢复
-import { STAGE_PRESETS } from './demos-catalog.js';
-import { SericStageController } from './runtime-stage.js';
+import { loadPortrait, paintPortrait, view } from './portrait.js';
+import { initDialogue } from './dialogue.js';
 
-export function initHeroStage(getLocalePack, getLang) {
+//把网页坐标投回立绘原稿，眼神、触摸与星光使用同一坐标系。
+function localPoint(event, rect) {
+  return {
+    x: (event.clientX - rect.left) * view.w / rect.width - view.x,
+    y: (event.clientY - rect.top) * view.h / rect.height - view.y,
+  };
+}
+
+//避开背景空白区域，区分头发、发饰、两边脸颊和衣领。
+function region({ x, y }) {
+  if (x > 694 && x < 1010 && y > 70 && y < 460) return 'knot';
+  if (((x - 492) / 308) ** 2 + ((y - 285) / 294) ** 2 < 1) {
+    if (y < 337 || x < 336 || x > 691) return 'pat';
+    return x < 515 ? 'left' : 'right';
+  }
+  if (x > 756 && x < 1110 && y > 396 && y < 867) return 'pat';
+  if (x > 155 && x < 884 && y > 650) return 'coat';
+  return '';
+}
+
+//控制眨眼、视线、跟随动作和局部点击，离开首屏时停止绘制。
+export function initHeroStage(getLang) {
   const canvas = document.getElementById('hero-canvas');
-  const overlay = document.getElementById('hero-overlay');
-  const tabsEl = document.getElementById('hero-actor-tabs');
-  const hintEl = document.getElementById('hero-hint');
-  const telEl = document.getElementById('hero-telemetry');
-  const btnBones = document.getElementById('hero-btn-bones');
-  const btnWire = document.getElementById('hero-btn-wire');
-  const btnRefit = document.getElementById('hero-btn-refit');
+  const ctx = canvas.getContext('2d');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  let art, rect, frame = 0, visible = false, inView = false, loading = false;
+  let targetX = 0, targetY = 0, gazeX = 0, gazeY = 0, lookX = 0, lookY = 0;
+  let hair = 0, hairSpeed = 0;
+  let last = 0, blinkAt = 2.1, seconds = 0, drag, petUntil = 0;
+  let reaction = { mood: '', start: -10, duration: 0 };
+  const dialogue = initDialogue(getLang, (mood, touch, duration) => {
+    reaction = { mood, touch, duration, start: seconds };
+    schedule();
+  }, signal);
 
-  let activeId = STAGE_PRESETS[0].id;
-  let lastPick = null;
-  let lastTel = null;
-  let loaded = false;
-
-  const renderHint = () => {
-    const t = getLocalePack().hero;
-    const lang = getLang();
-    if (lastPick?.name) {
-      const who = lastPick.actor[lang].shortName;
-      const layers = lastPick.hits.length > 1
-        ? ` · ${lastPick.hits.length} ${t.stageHintLayers}`
-        : '';
-      hintEl.textContent = `${t.stageHintPicked}${who} / ${lastPick.name}${layers}`;
-    } else {
-      hintEl.textContent = t.stageHintDefault;
+  //仅在布局或滚动变化时更新坐标，限制高分屏的实际像素数。
+  function measure() {
+    rect = canvas.getBoundingClientRect();
+    if (!rect.width) return;
+    const w = Math.min(view.w, Math.round(rect.width * devicePixelRatio));
+    if (canvas.width !== w) {
+      canvas.width = w;
+      canvas.height = Math.round(w * view.h / view.w);
     }
-  };
+    schedule();
+  }
 
-  const renderTelemetry = () => {
-    if (!lastTel) return;
-    const t = getLocalePack().hero;
-    telEl.innerHTML = `
-      <div class="telemetry-group">
-        <span>${t.telBones} <strong>${lastTel.bones}</strong></span>
-        <span>${t.telTris} <strong>${lastTel.triangles}</strong></span>
-        <span>${t.telDraws} <strong>${lastTel.draws}</strong></span>
-        <span>${t.telSolve} <strong>${lastTel.solveMs.toFixed(2)} ms</strong></span>
-        <span>${t.telSrb} <strong>${lastTel.srbSize}</strong></span>
-      </div>
-      <div class="telemetry-group">
-        <span><strong>${lastTel.fps} FPS</strong> · WebGL 2</span>
-      </div>
-    `;
-  };
-
-  const stage = new SericStageController(canvas, overlay, {
-    showBones: false,
-    showWireframe: false,
-    onLoaded: () => {
-      lastPick = null;
-      renderHint();
-    },
-    onPick: (picked) => {
-      lastPick = picked;
-      renderHint();
-    },
-    onTelemetry: (tel) => {
-      lastTel = tel;
-      renderTelemetry();
-    },
-  });
-
-  const renderTabs = () => {
-    const lang = getLang();
-    tabsEl.innerHTML = '';
-    for (const preset of STAGE_PRESETS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'stage-pill';
-      btn.setAttribute('aria-pressed', String(preset.id === activeId));
-      btn.textContent = preset[lang].shortName;
-      btn.addEventListener('click', () => {
-        if (preset.id === activeId) return;
-        activeId = preset.id;
-        renderTabs();
-        stage.loadPreset(preset).catch(err => {
-          hintEl.textContent = err.message;
-        });
-      });
-      tabsEl.appendChild(btn);
+  //眼珠先到，头部和发梢再跟上。离开页面时视线回正。
+  function follow(event) {
+    if (!visible || !inView || !rect?.width || !event.isPrimary) return;
+    const p = localPoint(event, rect);
+    const x = (p.x - 510) / 490, y = (p.y - 390) / 460;
+    const distance = Math.max(1, Math.hypot(x, y));
+    targetX = x / distance;
+    targetY = y / distance;
+    if (event.target === canvas) canvas.style.cursor = region(p) ? 'pointer' : 'auto';
+    if (drag && drag.id === event.pointerId && region(p) === 'pat') {
+      drag.travel += Math.hypot(p.x - drag.x, p.y - drag.y);
+      drag.x = p.x;
+      drag.y = p.y;
+      if (drag.travel > 36) {
+        petUntil = seconds + .5;
+        drag.travel = 0;
+        if (seconds - reaction.start > 1.15) dialogue.say('pat', p);
+      }
     }
-  };
+    schedule();
+  }
 
-  btnBones.addEventListener('click', () => {
-    const next = btnBones.getAttribute('aria-pressed') !== 'true';
-    btnBones.setAttribute('aria-pressed', String(next));
-    stage.setOverlayOptions({ showBones: next });
-  });
+  //同时清理触摸和桌面指针的跟随状态。
+  function reset() {
+    drag = null;
+    targetX = targetY = 0;
+    schedule();
+  }
+  window.addEventListener('pointermove', follow, { passive: true, signal });
+  document.documentElement.addEventListener('pointerleave', reset, { signal });
+  window.addEventListener('blur', reset, { signal });
+  window.addEventListener('scroll', measure, { signal, passive: true });
+  canvas.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    follow(event);
+    const point = localPoint(event, rect);
+    const key = region(point);
+    if (!key) return;
+    if (key === 'pat') {
+      drag = { id: event.pointerId, ...point, travel: 0 };
+      canvas.setPointerCapture(event.pointerId);
+    }
+    dialogue.say(key, point);
+  }, { signal });
+  window.addEventListener('pointerup', event => {
+    if (event.pointerId === drag?.id) drag = null;
+    if (event.pointerType !== 'mouse') reset();
+  }, { signal });
+  window.addEventListener('pointercancel', reset, { signal });
+  canvas.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) dialogue.say('pat', { x: 450, y: 160 });
+    }
+  }, { signal });
 
-  btnWire.addEventListener('click', () => {
-    const next = btnWire.getAttribute('aria-pressed') !== 'true';
-    btnWire.setAttribute('aria-pressed', String(next));
-    stage.setOverlayOptions({ showWireframe: next });
-  });
+  //闭眼时间短于睁眼时间，偶尔连续眨两次。
+  function blinkAmount() {
+    const t = seconds - blinkAt;
+    if (t < 0) return 0;
+    if (t > .175) {
+      blinkAt = seconds + (Math.random() < .12 ? .16 : 2.4 + Math.random() * 3);
+      return 0;
+    }
+    return Math.min(1, t / .045, (.175 - t) / .074);
+  }
 
-  btnRefit.addEventListener('click', () => {
-    const preset = STAGE_PRESETS.find(p => p.id === activeId);
-    stage.fitToStage(preset?.fitPadding ?? 0.80);
-  });
-
-  renderTabs();
-  renderHint();
-
-  const ensureLoaded = () => {
-    if (loaded) return;
-    loaded = true;
-    const preset = STAGE_PRESETS.find(p => p.id === activeId) || STAGE_PRESETS[0];
-    stage.loadPreset(preset).catch(err => {
-      loaded = false;
-      hintEl.textContent = err.message;
+  //交互期间提高刷新频率，静止时降低绘制频率。
+  function draw(now) {
+    frame = 0;
+    const active = seconds - reaction.start < 2.6 || Math.abs(targetX - lookX) + Math.abs(targetY - lookY) > .015;
+    if (now - last < (active ? 15 : 32)) return schedule();
+    const dt = Math.min(.06, (now - last) / 1000);
+    seconds += dt;
+    last = now;
+    const ease = 1 - Math.exp(-dt * 18), slow = 1 - Math.exp(-dt * 5);
+    gazeX += (targetX - gazeX) * ease;
+    gazeY += (targetY - gazeY) * ease;
+    lookX += (targetX - lookX) * slow;
+    lookY += (targetY - lookY) * slow;
+    const age = seconds - reaction.start, mood = reaction.mood;
+    const pet = seconds < petUntil;
+    const hold = mood === 'happy' || mood === 'soft' ? 1.05 : .54;
+    const expression = pet ? 'happy' : age < hold ? mood : '';
+    const blink = expression === 'soft' ? 1 : reduced.matches ? 0 : blinkAmount();
+    const wave = Math.sin(seconds * 1.68);
+    const bob = pet ? .8 : Math.sin(Math.min(1, age / hold) * Math.PI);
+    const lean = mood === 'right' ? .088 : mood === 'left' ? -.08 : -.045;
+    const motion = reduced.matches ? 0 : 1;
+    const tilt = .014 * wave + .043 * lookX + (pet ? .06 * gazeX : lean * bob);
+    //马尾在转头时略微滞后，停下后再自然回摆。
+    const rest = .015 * Math.sin(seconds * 1.68 - .85) - .55 * tilt;
+    hairSpeed += (58 * (rest - hair) - 6.8 * hairSpeed) * dt;
+    hair += hairSpeed * dt;
+    const syllable = Math.sin(age * 21 + Math.sin(age * 7));
+    paintPortrait(ctx, art, {
+      gazeX, gazeY, blink, expression, age,
+      touch: motion && reaction.touch,
+      mouth: motion && age < reaction.duration && syllable > 0 ? syllable : 0,
+      breath: motion * 4 * wave,
+      body: motion * (.007 * Math.sin(seconds * 1.17) + .009 * lookX),
+      tilt: motion * tilt,
+      nod: motion * (6 * lookY + (mood === 'surprise' ? -13 : 11) * bob),
+      shift: motion * 7 * lookX,
+      hair: motion * hair,
     });
-  };
+    if (!reduced.matches || active || pet) schedule();
+  }
+
+  //最多保留一个待绘制帧，后台标签和其他栏目不占用动画循环。
+  function schedule() {
+    if (visible && inView && art && !document.hidden && !frame) frame = requestAnimationFrame(draw);
+  }
+
+  //首页可见时才开始解码立绘，路由切换保留原有素材。
+  function sync() {
+    if (!visible || !inView || document.hidden) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      reset();
+      return;
+    }
+    measure();
+    if (!art && !loading) {
+      loading = true;
+      loadPortrait().then(images => {
+        art = images;
+        schedule();
+      }).catch(error => {
+        console.error('互动立绘加载失败', error);
+        document.getElementById('art-error').hidden = false;
+      });
+    }
+  }
+  const observer = new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting;
+    sync();
+  });
+  observer.observe(canvas);
+  const size = new ResizeObserver(measure);
+  size.observe(canvas);
+  document.addEventListener('visibilitychange', sync, { signal });
+  reduced.addEventListener('change', schedule, { signal });
 
   return {
-    setVisible(visible) {
-      if (visible) {
-        ensureLoaded();
-      }
-      stage.setActive(visible);
-    },
-    refreshLocale() {
-      renderTabs();
-      renderHint();
-      renderTelemetry();
-    },
+    setVisible(show) { visible = show; sync(); },
+    refreshLocale: dialogue.refreshLocale,
     dispose() {
-      stage.dispose();
+      visible = false;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      size.disconnect();
+      lifetime.abort();
     },
   };
 }

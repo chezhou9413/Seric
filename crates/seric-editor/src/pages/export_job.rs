@@ -13,27 +13,73 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 type ExportResult = Result<(String, PathBuf), String>;
-pub(crate) type ExportTask = std::thread::JoinHandle<ExportResult>;
+//媒体任务可按帧取消。工程和角色包只在写完后结束。
+pub(crate) struct ExportTask {
+    worker: std::thread::JoinHandle<ExportResult>,
+    pub(super) progress: Option<std::sync::Arc<seric_pipeline::ExportProgress>>,
+}
+
+//按实际产物检查覆盖目标，序列帧和多文件包确认整个输出目录。
+fn confirm_output(app: &mut SericApp) -> bool {
+    let options = &app.panels.export_state;
+    let dir = Path::new(options.output_dir.trim());
+    let stem = if options.file_stem.trim().is_empty() { "seric_export" } else { options.file_stem.trim() };
+    let paths = match options.target {
+        ExportTarget::EngineCharacter => vec![dir.join(stem)],
+        ExportTarget::SrbBinary => vec![dir.join(format!("{stem}.srb"))],
+        ExportTarget::ProjectPackage => vec![dir.join(format!("{stem}.seric"))],
+        ExportTarget::SpineJson => {
+            let mut paths = vec![dir.join(format!("{stem}.json"))];
+            if options.spine_export_skel { paths.push(dir.join(format!("{stem}.skel"))); }
+            if options.spine_export_atlas { paths.push(dir.join(format!("{stem}.atlas"))); }
+            paths
+        }
+        ExportTarget::TextureAtlas => vec![dir.join(format!("{stem}_atlas"))],
+        ExportTarget::AnimatedGif => vec![dir.join(format!("{stem}.gif"))],
+        ExportTarget::AnimatedApng => vec![dir.join(format!("{stem}.apng.png"))],
+        ExportTarget::AnimatedWebp => vec![dir.join(format!("{stem}.webp"))],
+        ExportTarget::SpriteSheet => vec![dir.join(format!("{stem}_spritesheet.png")), dir.join(format!("{stem}_spritesheet.json"))],
+        ExportTarget::PngSequence => vec![dir.join(format!("{stem}_frames"))],
+        ExportTarget::SingleFramePng => vec![dir.join(format!("{stem}_frame.png"))],
+        ExportTarget::Video => vec![dir.join(format!("{stem}.{}", options.video_format.extension()))],
+        ExportTarget::Html5Player => vec![dir.join(format!("{stem}_preview.html"))],
+    };
+    if let Some((current, _)) = &app.backup.file
+        && paths.iter().any(|p| crate::app::save::same_file(p, current))
+    {
+        app.panels.export_state.last_result = Some(Err("不能覆盖正在编辑的工程，请选择其他文件名".into()));
+        return false;
+    }
+    let existing: Vec<_> = paths.iter().filter(|p| p.exists()).map(|p| p.display().to_string()).collect();
+    existing.is_empty() || rfd::MessageDialog::new()
+        .set_title(app.config.language.text("确认覆盖已有产物", "Overwrite existing output?"))
+        .set_description(existing.join("\n"))
+        .set_buttons(rfd::MessageButtons::OkCancel).show() == rfd::MessageDialogResult::Ok
+}
 
 //一个编辑器只允许一次导出占用输出目录。
 pub(super) fn start_export(app: &mut SericApp, ctx: &egui::Context) {
-    if app.pending_export.is_some() {
+    if app.pending_export.is_some() || !app.poll_save(true) || !confirm_output(app) {
         return;
     }
     let skeleton = app.document.skeleton.clone();
     let options = app.panels.export_state.clone();
     let scene = (options.target == ExportTarget::ProjectPackage).then(|| app.scene.describe(SkeletonData::clone));
     let layout = (scene.is_some() && options.pkg_include_workspace).then(|| app.config.workspace_layout());
+    let progress = matches!(options.target, ExportTarget::AnimatedGif | ExportTarget::AnimatedApng |
+        ExportTarget::AnimatedWebp | ExportTarget::SpriteSheet | ExportTarget::PngSequence | ExportTarget::Video)
+        .then(|| std::sync::Arc::new(seric_pipeline::ExportProgress::default()));
+    let render_progress = progress.clone();
     let ctx = ctx.clone();
     match std::thread::Builder::new()
         .name("seric-export".into())
         .spawn(move || {
-            let result = write_export(skeleton, &options, layout.as_ref(), scene);
+            let result = write_export(skeleton, &options, layout.as_ref(), scene, render_progress);
             ctx.request_repaint();
             result
         }) {
         Ok(task) => {
-            app.pending_export = Some(task);
+            app.pending_export = Some(ExportTask { worker: task, progress });
             app.panels.export_state.last_result = None;
         }
         Err(error) => {
@@ -49,14 +95,15 @@ pub(crate) fn poll_export(app: &mut SericApp, closing: bool) {
         && app
             .pending_export
             .as_ref()
-            .is_none_or(|task| !task.is_finished())
+            .is_none_or(|task| !task.worker.is_finished())
     {
         return;
     }
     let Some(task) = app.pending_export.take() else {
         return;
     };
-    let result = task
+    if closing && let Some(progress) = task.progress { progress.cancel(); }
+    let result = task.worker
         .join()
         .unwrap_or_else(|_| Err("导出工作线程意外中断".into()));
     let message = result.map(|(message, directory)| {
@@ -70,16 +117,23 @@ pub(crate) fn poll_export(app: &mut SericApp, closing: bool) {
 }
 
 // 剔除未被引用的贴图清单条目（避免打包导出多余贴图）
-fn strip_unused_textures(skel: &mut SkeletonData) {
+fn prepare_textures(skel: &mut SkeletonData, strip: bool) -> Result<(), String> {
     let used: HashSet<_> = skel
         .attachments()
         .filter_map(|att| match att {
             Attachment::Region(region) => Some(region.texture_id),
             Attachment::Mesh(mesh) => Some(mesh.texture_id),
+            Attachment::Particle(p) => Some(p.texture_id),
+            Attachment::Trail(t) => Some(t.texture_id),
             _ => None,
         })
         .collect();
-    skel.textures.retain(|t| used.contains(&t.id));
+    let available: HashSet<_> = skel.textures.iter().map(|t| t.id).collect();
+    if let Some(id) = used.iter().find(|&&id| id != 0 && !available.contains(&id)) {
+        return Err(format!("角色「{}」引用了缺失的贴图编号 {id}", skel.name));
+    }
+    if strip { skel.textures.retain(|t| used.contains(&t.id)); }
+    Ok(())
 }
 
 //依照提交时的工程和选项写入产物。
@@ -88,6 +142,7 @@ fn write_export(
     options: &ExportState,
     layout: Option<&WorkspaceLayout>,
     scene: Option<crate::app::scene_file::SceneFile<SkeletonData>>,
+    progress: Option<std::sync::Arc<seric_pipeline::ExportProgress>>,
 ) -> ExportResult {
     let dir = PathBuf::from(options.output_dir.trim());
     let stem = if options.file_stem.trim().is_empty() {
@@ -110,6 +165,12 @@ fn write_export(
         .map(|a| a.duration.max(0.05))
         .unwrap_or(1.0);
 
+    let media_options = || {
+        let mut opts = options.build_media_opts(anim_dur);
+        opts.progress = progress.clone();
+        opts
+    };
+    prepare_textures(&mut skeleton, false)?;
     match options.target {
         ExportTarget::SrbBinary | ExportTarget::EngineCharacter => {
             let out = dir.join(format!("{stem}.srb"));
@@ -136,14 +197,16 @@ fn write_export(
                 keep
             });
             if let Some(i) = selected {
-                filtered.animations = filtered.animations.into_iter().nth(i).into_iter().collect();
+                let clip = filtered.animations.into_iter().nth(i).ok_or("请选择要导出的动画")?;
+                filtered.animations = vec![clip];
+                filtered.state_machine = None;
             }
             seric_core::compiler::remap_constraint_scopes(&mut filtered, &mapping);
             for anim in &mut filtered.animations {
                 seric_core::compiler::remap_constraint_tracks(anim, &mapping);
             }
             if options.srb_strip_unused_textures {
-                strip_unused_textures(&mut filtered);
+                prepare_textures(&mut filtered, true)?;
             }
             if options.target == ExportTarget::EngineCharacter {
                 let folder = dir.join(&stem);
@@ -161,10 +224,10 @@ fn write_export(
         }
         ExportTarget::ProjectPackage => {
             let out = dir.join(format!("{stem}.seric"));
-            if options.pkg_strip_unused_textures {
-                strip_unused_textures(&mut skeleton);
-            }
-            let (total_len, _) = scene.ok_or("单文件工程缺少场景快照")?.write_single_file(
+            let mut scene = scene.ok_or("单文件工程缺少场景快照")?;
+            if options.pkg_strip_unused_textures { prepare_textures(&mut skeleton, true)?; }
+            for role in scene.skeletons_mut() { prepare_textures(role, options.pkg_strip_unused_textures)?; }
+            let (total_len, _) = scene.write_single_file(
                 &out,
                 skeleton,
                 layout,
@@ -227,7 +290,7 @@ fn write_export(
         }
         ExportTarget::AnimatedGif => {
             let out = dir.join(format!("{stem}.gif"));
-            let opts = options.build_media_opts(anim_dur);
+            let opts = media_options();
             export_gif(&skeleton, opts, &out).map(|n| {
                 (
                     format!(
@@ -243,7 +306,7 @@ fn write_export(
         }
         ExportTarget::AnimatedApng => {
             let out = dir.join(format!("{stem}.apng.png"));
-            let opts = options.build_media_opts(anim_dur);
+            let opts = media_options();
             export_apng(&skeleton, opts, &out).map(|n| {
                 (
                     format!(
@@ -259,7 +322,7 @@ fn write_export(
         }
         ExportTarget::AnimatedWebp => {
             let out = dir.join(format!("{stem}.webp"));
-            let opts = options.build_media_opts(anim_dur);
+            let opts = media_options();
             export_animated_webp(&skeleton, opts, &out).map(|n| {
                 (
                     format!(
@@ -275,7 +338,7 @@ fn write_export(
         }
         ExportTarget::SpriteSheet => {
             let out = dir.join(format!("{stem}_spritesheet.png"));
-            let opts = options.build_media_opts(anim_dur);
+            let opts = media_options();
             export_spritesheet(&skeleton, opts, &out).map(|(n, sw, sh)| {
                 (
                     format!(
@@ -288,7 +351,7 @@ fn write_export(
         }
         ExportTarget::PngSequence => {
             let sub = dir.join(format!("{stem}_frames"));
-            let opts = options.build_media_opts(anim_dur);
+            let opts = media_options();
             export_png_sequence(&skeleton, opts, &sub).map(|n| {
                 let extra = if options.export_spritesheet {
                     " + 雪碧图"
@@ -309,7 +372,7 @@ fn write_export(
         }
         ExportTarget::SingleFramePng => {
             let out = dir.join(format!("{stem}_frame.png"));
-            let opts = options.build_media_opts(anim_dur);
+            let opts = media_options();
             export_single_frame(&skeleton, opts, options.sample_time, &out).map(|(w, h)| {
                 (
                     format!("已导出高清静帧：{}（{w}×{h}）", out.display()),
@@ -320,7 +383,7 @@ fn write_export(
         ExportTarget::Video => {
             let ext = options.video_format.extension();
             let out = dir.join(format!("{stem}.{ext}"));
-            let render = options.build_media_opts(anim_dur);
+            let render = media_options();
             if !options.video_include_audio {
                 skeleton.audio_tracks.clear();
             }

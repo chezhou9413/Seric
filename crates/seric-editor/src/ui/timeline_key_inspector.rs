@@ -10,7 +10,7 @@ use crate::ui::timeline_ops::{
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Vec2};
 use seric_core::{Animation, Color, Constraint, Curve};
 
-const KEY_TOL: f32 = 0.008;
+const KEY_TOL: f32 = crate::app::KEY_EPS;
 
 // 关键帧属性条触发的快捷动作（交由 timeline 统一执行复制/粘贴/删除）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,9 +139,12 @@ pub fn apply_curve_to_selected_keys(
             DopeKeyTarget::Summary => {
                 for tr in &mut anim.bone_tracks {
                     for k in &mut tr.translate { set_if(k.time, t0, &mut k.curve); }
+                    for k in tr.translate_x.iter_mut().chain(&mut tr.translate_y) { set_if(k.time, t0, &mut k.curve); }
                     for k in &mut tr.rotate { set_if(k.time, t0, &mut k.curve); }
                     for k in &mut tr.scale { set_if(k.time, t0, &mut k.curve); }
+                    for k in tr.scale_x.iter_mut().chain(&mut tr.scale_y) { set_if(k.time, t0, &mut k.curve); }
                     for k in &mut tr.shear { set_if(k.time, t0, &mut k.curve); }
+                    for k in tr.shear_x.iter_mut().chain(&mut tr.shear_y) { set_if(k.time, t0, &mut k.curve); }
                 }
                 for tr in &mut anim.ik_tracks {
                     for k in &mut tr.keys { set_if(k.time, t0, &mut k.curve); }
@@ -171,9 +174,12 @@ pub fn apply_curve_to_selected_keys(
             DopeKeyTarget::BoneHeader { bone_idx } => {
                 if let Some(tr) = anim.bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) {
                     for k in &mut tr.translate { set_if(k.time, t0, &mut k.curve); }
+                    for k in tr.translate_x.iter_mut().chain(&mut tr.translate_y) { set_if(k.time, t0, &mut k.curve); }
                     for k in &mut tr.rotate { set_if(k.time, t0, &mut k.curve); }
                     for k in &mut tr.scale { set_if(k.time, t0, &mut k.curve); }
+                    for k in tr.scale_x.iter_mut().chain(&mut tr.scale_y) { set_if(k.time, t0, &mut k.curve); }
                     for k in &mut tr.shear { set_if(k.time, t0, &mut k.curve); }
+                    for k in tr.shear_x.iter_mut().chain(&mut tr.shear_y) { set_if(k.time, t0, &mut k.curve); }
                 }
             }
             DopeKeyTarget::BoneChannel { bone_idx, channel } => {
@@ -181,15 +187,18 @@ pub fn apply_curve_to_selected_keys(
                     match channel {
                         BoneChannelKind::Translate => {
                             for k in &mut tr.translate { set_if(k.time, t0, &mut k.curve); }
+                            for k in tr.translate_x.iter_mut().chain(&mut tr.translate_y) { set_if(k.time, t0, &mut k.curve); }
                         }
                         BoneChannelKind::Rotate => {
                             for k in &mut tr.rotate { set_if(k.time, t0, &mut k.curve); }
                         }
                         BoneChannelKind::Scale => {
                             for k in &mut tr.scale { set_if(k.time, t0, &mut k.curve); }
+                            for k in tr.scale_x.iter_mut().chain(&mut tr.scale_y) { set_if(k.time, t0, &mut k.curve); }
                         }
                         BoneChannelKind::Shear => {
                             for k in &mut tr.shear { set_if(k.time, t0, &mut k.curve); }
+                            for k in tr.shear_x.iter_mut().chain(&mut tr.shear_y) { set_if(k.time, t0, &mut k.curve); }
                         }
                     }
                 }
@@ -517,18 +526,24 @@ fn read_single_key_curve(anim: &Animation, id: DopeKeyId) -> Option<Curve> {
         DopeKeyTarget::BoneChannel { bone_idx, channel } => {
             let tr = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx)?;
             match channel {
-                BoneChannelKind::Translate => tr.translate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve),
+                BoneChannelKind::Translate => tr.translate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
+                    .or_else(|| tr.translate_x.iter().chain(&tr.translate_y).find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)),
                 BoneChannelKind::Rotate => tr.rotate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve),
-                BoneChannelKind::Scale => tr.scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve),
-                BoneChannelKind::Shear => tr.shear.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve),
+                BoneChannelKind::Scale => tr.scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
+                    .or_else(|| tr.scale_x.iter().chain(&tr.scale_y).find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)),
+                BoneChannelKind::Shear => tr.shear.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
+                    .or_else(|| tr.shear_x.iter().chain(&tr.shear_y).find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)),
             }
         }
         DopeKeyTarget::BoneHeader { bone_idx } => {
             let tr = anim.bone_tracks.iter().find(|t| t.bone_index == bone_idx)?;
             tr.rotate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
-                .or_else(|| tr.translate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve))
-                .or_else(|| tr.scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve))
-                .or_else(|| tr.shear.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve))
+                .or_else(|| tr.translate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
+                    .or_else(|| tr.translate_x.iter().chain(&tr.translate_y).find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)))
+                .or_else(|| tr.scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
+                    .or_else(|| tr.scale_x.iter().chain(&tr.scale_y).find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)))
+                .or_else(|| tr.shear.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)
+                    .or_else(|| tr.shear_x.iter().chain(&tr.shear_y).find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.curve)))
         }
         DopeKeyTarget::IkTrack { constraint_idx } => anim
             .ik_tracks
@@ -599,123 +614,54 @@ fn edit_single_key_values(
     let mut undo = UndoCapture::default();
 
     match id.target {
-        DopeKeyTarget::BoneChannel { bone_idx, channel } => {
-            let Some(tr) = app.document.skeleton.animations[anim_idx]
-                .bone_tracks
-                .iter()
-                .find(|t| t.bone_index == bone_idx)
-            else {
-                return false;
-            };
-            match channel {
-                BoneChannelKind::Translate => {
-                    let Some(k) = tr.translate.iter().find(|k| (k.time - t0).abs() < KEY_TOL) else { return false };
-                    let (mut x, mut y) = (k.x, k.y);
-                    let rx = ui.add(egui::DragValue::new(&mut x).speed(0.5).prefix("X ").max_decimals(1));
-                    let ry = ui.add(egui::DragValue::new(&mut y).speed(0.5).prefix("Y ").max_decimals(1));
-                    let ch = undo.observe_drag(&rx) | undo.observe_drag(&ry);
-                    undo.apply(ui, &mut app.document.history, &app.document.skeleton);
-                    if ch && let Some(tr) = app.document.skeleton.animations[anim_idx].bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx)
-                        && let Some(k) = tr.translate.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
-                    {
-                        k.x = x;
-                        k.y = y;
-                    }
-                    ch
-                }
-                BoneChannelKind::Rotate => {
-                    let Some(k) = tr.rotate.iter().find(|k| (k.time - t0).abs() < KEY_TOL) else { return false };
-                    let mut v = k.value;
-                    let r = ui.add(egui::DragValue::new(&mut v).speed(0.5).suffix("°").max_decimals(1));
-                    let ch = undo.observe_drag(&r);
-                    undo.apply(ui, &mut app.document.history, &app.document.skeleton);
-                    if ch && let Some(tr) = app.document.skeleton.animations[anim_idx].bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx)
-                        && let Some(k) = tr.rotate.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
-                    {
-                        k.value = v;
-                    }
-                    ch
-                }
-                BoneChannelKind::Scale => {
-                    let Some(k) = tr.scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL) else { return false };
-                    let (mut x, mut y) = (k.x, k.y);
-                    let rx = ui.add(egui::DragValue::new(&mut x).speed(0.02).prefix("SX ").max_decimals(2));
-                    let ry = ui.add(egui::DragValue::new(&mut y).speed(0.02).prefix("SY ").max_decimals(2));
-                    let ch = undo.observe_drag(&rx) | undo.observe_drag(&ry);
-                    undo.apply(ui, &mut app.document.history, &app.document.skeleton);
-                    if ch && let Some(tr) = app.document.skeleton.animations[anim_idx].bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx)
-                        && let Some(k) = tr.scale.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
-                    {
-                        k.x = x;
-                        k.y = y;
-                    }
-                    ch
-                }
-                BoneChannelKind::Shear => {
-                    let Some(k) = tr.shear.iter().find(|k| (k.time - t0).abs() < KEY_TOL) else { return false };
-                    let (mut x, mut y) = (k.x, k.y);
-                    let rx = ui.add(egui::DragValue::new(&mut x).speed(0.5).prefix("ShX ").suffix("°").max_decimals(1));
-                    let ry = ui.add(egui::DragValue::new(&mut y).speed(0.5).prefix("ShY ").suffix("°").max_decimals(1));
-                    let ch = undo.observe_drag(&rx) | undo.observe_drag(&ry);
-                    undo.apply(ui, &mut app.document.history, &app.document.skeleton);
-                    if ch && let Some(tr) = app.document.skeleton.animations[anim_idx].bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx)
-                        && let Some(k) = tr.shear.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)
-                    {
-                        k.x = x;
-                        k.y = y;
-                    }
-                    ch
+        DopeKeyTarget::BoneChannel { bone_idx, .. } | DopeKeyTarget::BoneHeader { bone_idx } => {
+            let Some(index) = app.document.skeleton.animations[anim_idx].bone_tracks.iter()
+                .position(|t| t.bone_index == bone_idx) else { return false; };
+            let track = &app.document.skeleton.animations[anim_idx].bone_tracks[index];
+            let visible = |kind| !matches!(id.target, DopeKeyTarget::BoneChannel { channel, .. } if channel != kind);
+            //只展示该时间实际有键的轴，避免编辑 X 时凭空写入 Y。
+            let mut changes = Vec::new();
+            for (channel, combined, x, y, labels, speed) in [
+                (BoneChannelKind::Translate, &track.translate, &track.translate_x, &track.translate_y, ["X ", "Y "], 0.5),
+                (BoneChannelKind::Scale, &track.scale, &track.scale_x, &track.scale_y, ["SX ", "SY "], 0.02),
+                (BoneChannelKind::Shear, &track.shear, &track.shear_x, &track.shear_y, ["ShX ", "ShY "], 0.5),
+            ] {
+                if !visible(channel) { continue; }
+                let pair = combined.iter().find(|k| (k.time - t0).abs() < KEY_TOL);
+                for (axis, keys) in [x, y].into_iter().enumerate() {
+                    let Some(mut value) = keys.iter().find(|k| (k.time - t0).abs() < KEY_TOL)
+                        .map(|k| k.value).or_else(|| pair.map(|k| [k.x, k.y][axis])) else { continue; };
+                    let response = ui.add(egui::DragValue::new(&mut value).speed(speed).prefix(labels[axis]));
+                    if undo.observe_drag(&response) { changes.push((channel, axis, value)); }
                 }
             }
-        }
-        DopeKeyTarget::BoneHeader { bone_idx } => {
-            let Some(tr) = app.document.skeleton.animations[anim_idx]
-                .bone_tracks
-                .iter()
-                .find(|t| t.bone_index == bone_idx)
-            else {
-                return false;
-            };
-            let mut tr_xy = tr.translate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| (k.x, k.y));
-            let mut rot_v = tr.rotate.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| k.value);
-            let mut sc_xy = tr.scale.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| (k.x, k.y));
-            let mut sh_xy = tr.shear.iter().find(|k| (k.time - t0).abs() < KEY_TOL).map(|k| (k.x, k.y));
-            let mut ch = false;
-            if let Some((x, y)) = &mut tr_xy {
-                let rx = ui.add(egui::DragValue::new(x).speed(0.5).prefix("X ").max_decimals(1));
-                let ry = ui.add(egui::DragValue::new(y).speed(0.5).prefix("Y ").max_decimals(1));
-                ch |= undo.observe_drag(&rx) | undo.observe_drag(&ry);
-            }
-            if let Some(v) = &mut rot_v {
-                let r = ui.add(egui::DragValue::new(v).speed(0.5).prefix("R ").suffix("°").max_decimals(1));
-                ch |= undo.observe_drag(&r);
-            }
-            if let Some((x, y)) = &mut sc_xy {
-                let rx = ui.add(egui::DragValue::new(x).speed(0.02).prefix("SX ").max_decimals(2));
-                let ry = ui.add(egui::DragValue::new(y).speed(0.02).prefix("SY ").max_decimals(2));
-                ch |= undo.observe_drag(&rx) | undo.observe_drag(&ry);
-            }
-            if let Some((x, y)) = &mut sh_xy {
-                let rx = ui.add(egui::DragValue::new(x).speed(0.5).prefix("ShX ").max_decimals(1));
-                let ry = ui.add(egui::DragValue::new(y).speed(0.5).prefix("ShY ").max_decimals(1));
-                ch |= undo.observe_drag(&rx) | undo.observe_drag(&ry);
+            let mut rotation = None;
+            if visible(BoneChannelKind::Rotate)
+                && let Some(k) = track.rotate.iter().find(|k| (k.time - t0).abs() < KEY_TOL)
+            {
+                let mut value = k.value;
+                let response = ui.add(egui::DragValue::new(&mut value).speed(0.5).prefix("R ").suffix("°"));
+                if undo.observe_drag(&response) { rotation = Some(value); }
             }
             undo.apply(ui, &mut app.document.history, &app.document.skeleton);
-            if ch && let Some(tr) = app.document.skeleton.animations[anim_idx].bone_tracks.iter_mut().find(|t| t.bone_index == bone_idx) {
-                if let (Some((x, y)), Some(k)) = (tr_xy, tr.translate.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)) {
-                    k.x = x; k.y = y;
-                }
-                if let (Some(v), Some(k)) = (rot_v, tr.rotate.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)) {
-                    k.value = v;
-                }
-                if let (Some((x, y)), Some(k)) = (sc_xy, tr.scale.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)) {
-                    k.x = x; k.y = y;
-                }
-                if let (Some((x, y)), Some(k)) = (sh_xy, tr.shear.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL)) {
-                    k.x = x; k.y = y;
+            let track = &mut app.document.skeleton.animations[anim_idx].bone_tracks[index];
+            if let Some(value) = rotation && let Some(k) = track.rotate.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL) {
+                k.value = value;
+            }
+            for &(channel, axis, value) in &changes {
+                let (combined, axes) = match channel {
+                    BoneChannelKind::Translate => (&mut track.translate, [&mut track.translate_x, &mut track.translate_y]),
+                    BoneChannelKind::Scale => (&mut track.scale, [&mut track.scale_x, &mut track.scale_y]),
+                    BoneChannelKind::Shear => (&mut track.shear, [&mut track.shear_x, &mut track.shear_y]),
+                    BoneChannelKind::Rotate => unreachable!(),
+                };
+                if let Some(k) = axes[axis].iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL) {
+                    k.value = value;
+                } else if let Some(k) = combined.iter_mut().find(|k| (k.time - t0).abs() < KEY_TOL) {
+                    if axis == 0 { k.x = value; } else { k.y = value; }
                 }
             }
-            ch
+            rotation.is_some() || !changes.is_empty()
         }
         DopeKeyTarget::IkTrack { constraint_idx } => {
             let Some(k) = app.document.skeleton.animations[anim_idx]

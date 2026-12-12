@@ -204,6 +204,9 @@ pub struct EditorConfig {
     pub update_repo_url: String,
     #[serde(default)]
     pub skipped_update_version: String,
+    //仅允许加载用户确认过路径和文件内容的原生插件。
+    #[serde(default)]
+    pub trusted_native_plugins: std::collections::BTreeMap<std::path::PathBuf, String>,
 }
 
 impl Default for EditorConfig {
@@ -258,6 +261,7 @@ impl Default for EditorConfig {
             auto_check_updates: true,
             update_repo_url: default_update_repo_url(),
             skipped_update_version: String::new(),
+            trusted_native_plugins: Default::default(),
         }
     }
 }

@@ -30,6 +30,7 @@ pub struct SandboxBackup {
 impl SandboxBackup {
     //独立练习文档沿用资源引用，原工程的撤销栈只移动一次。
     pub fn capture(app: &mut SericApp, preset: SandboxPreset) -> Self {
+        app.poll_save(true);
         app.stop_audio_playback();
         let scene = std::mem::take(&mut app.scene);
         if preset == SandboxPreset::None { app.scene = scene.clone(); }
@@ -84,6 +85,7 @@ impl SandboxBackup {
 
     //还原运行实例与工具，仅将练习进度合入原配置。
     pub(crate) fn restore_session(mut self, app: &mut SericApp) {
+        app.poll_save(true);
         self.config.completed_tutorials = std::mem::take(&mut app.config.completed_tutorials);
         self.config.onboarding_seen = app.config.onboarding_seen;
         self.config.terms_accepted = app.config.terms_accepted;
@@ -160,7 +162,7 @@ mod tests {
             assert_eq!(app.document.instance.time, 0.75);
             assert_eq!(app.view.zoom, 2.25);
             assert!(app.selection.hidden_slots.contains(&3));
-            assert!(app.document.history.undo(&mut app.document.skeleton));
+            assert!(app.document.history.undo(&mut app.document.skeleton, &mut app.scene));
             assert_eq!(app.document.skeleton.name, "原工程");
         }
     }

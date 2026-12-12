@@ -30,13 +30,30 @@ pub struct WorkspacePage {
 }
 
 //工程可携带的布局只包含页面及其停靠树。
-#[derive(Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct WorkspaceLayout {
     active_page: usize,
     pages: Vec<WorkspacePage>,
 }
 
+impl WorkspaceLayout {
+    //只接受含有可选页面的布局。
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
+        let layout: Self = serde_json::from_slice(bytes).map_err(|e| format!("无法读取工程布局：{e}"))?;
+        if layout.active_page >= layout.pages.len() {
+            return Err("工程布局中的当前页面无效".into());
+        }
+        Ok(layout)
+    }
+}
+
 impl super::settings::EditorConfig {
+    //交换布局，便于返回本机工作区。
+    pub(crate) fn swap_workspace(&mut self, layout: &mut WorkspaceLayout) {
+        std::mem::swap(&mut self.pages, &mut layout.pages);
+        std::mem::swap(&mut self.active_page, &mut layout.active_page);
+    }
+
     //为另存或后台导出建立与全局偏好独立的布局快照。
     pub(crate) fn workspace_layout(&self) -> WorkspaceLayout {
         WorkspaceLayout { active_page: self.active_page, pages: self.pages.clone() }

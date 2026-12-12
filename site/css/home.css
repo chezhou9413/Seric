@@ -1,0 +1,216 @@
+/* 首屏的红线与立绘发饰呼应，留出左侧的标题区。 */
+.hero {
+  position: relative;
+  overflow: hidden;
+  background: #eff7ff url("../assets/character/sky.webp") center 50% / cover no-repeat;
+}
+.hero-inner {
+  height: clamp(570px, 45.5vw, 704px);
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.thread {
+  position: absolute;
+  bottom: -1%;
+  left: 0;
+  width: 100%;
+  height: 25%;
+  pointer-events: none;
+  stroke: var(--thread);
+  fill: none;
+}
+.thread path { stroke-width: 1.9; }
+.thread path + path { opacity: .52; stroke-width: .8; }
+.thread rect { fill: white; stroke-width: 1.4; }
+.thread rect + rect { fill: var(--thread); }
+.hero-copy {
+  position: relative;
+  z-index: 1;
+  width: min(46%, 520px);
+  padding-bottom: 3%;
+  pointer-events: none;
+}
+.hero-copy > * { pointer-events: auto; }
+.wordmark, .product { display: block; }
+.wordmark {
+  font-size: clamp(76px, 7vw, 112px);
+  font-weight: 800;
+  letter-spacing: -.072em;
+  line-height: 1.13;
+  white-space: nowrap;
+}
+.wordmark span { color: var(--blue); letter-spacing: -.07em; }
+.product { font-size: clamp(29px, 2.65vw, 42px); letter-spacing: -.025em; margin-top: 16px; }
+:lang(en) .product { font-size: clamp(26px, 2.3vw, 36px); }
+.hero-copy p {
+  margin-top: 22px;
+  font-size: clamp(16px, 1.25vw, 19px);
+  line-height: 1.85;
+  max-width: 26em;
+  text-wrap: pretty;
+}
+.hero-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 35px; }
+.hero-actions .btn-primary { box-shadow: 0 5px 13px #194aaf24; }
+.platforms { margin-top: 16px; color: var(--muted); font-size: 13px; }
+.platforms span { margin-left: 14px; padding-left: 14px; border-left: 1px solid #acc1dc; }
+.portrait { position: absolute; inset: 0; pointer-events: none; }
+#hero-canvas {
+  position: absolute;
+  height: 104%;
+  aspect-ratio: 1400 / 1270;
+  width: auto;
+  top: 0;
+  left: 74%;
+  transform: translateX(-41%);
+  touch-action: pan-y;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#hero-canvas:focus-visible { outline-offset: -10px; }
+#art-error { position: absolute; top: 35%; left: 57%; background: white; padding: 1em; }
+#conversation {
+  position: absolute;
+  bottom: 5%;
+  right: 0;
+  width: clamp(332px, 29vw, 396px);
+  pointer-events: auto;
+  background: #fffffff5;
+  border: 1px solid white;
+  box-shadow: 0 8px 32px #0b284e24, 0 2px 5px #1734590f;
+  border-radius: 16px;
+}
+.speech { padding: 15px 19px 13px; }
+.speech::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 23%;
+  width: 25px;
+  height: 11px;
+  background: #fffffff5;
+  clip-path: polygon(0 0, 100% 100%, 24% 100%);
+}
+#chat-line { font-size: 13px; color: var(--muted); line-height: 1.6; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chat-line::before { content: "›  "; color: var(--blue); }
+#reply { font-size: 16px; line-height: 1.6; font-weight: 600; color: var(--ink); }
+#chat-choices { display: flex; flex-wrap: wrap; gap: 6px 17px; margin-top: 6px; }
+#chat-choices > * { min-height: 28px; color: var(--blue); font-size: 14px; font-weight: 600; }
+#chat-choices > :hover { color: var(--pressed); text-decoration: underline; text-underline-offset: 3px; }
+#chat-choices a { color: var(--thread); }
+.composer { display: flex; gap: 8px; border-top: 1px solid var(--line); align-items: center; padding: 7px 10px 7px 19px; }
+.composer:focus-within { box-shadow: inset 0 -2px var(--blue); border-radius: 0 0 16px 16px; }
+#chat-input { font-size: 15px; flex: 1; min-width: 0; outline: none; }
+#chat-input::placeholder { color: #62748b; }
+.composer button { display: grid; place-items: center; width: 34px; height: 34px; background: var(--blue); color: white; border-radius: 50%; }
+.composer button:hover { background: var(--pressed); }
+.composer svg { width: 18px; margin-left: 2px; }
+
+/* 统一封面裁框，不改变原画宽高比。 */
+.gallery { padding-block: clamp(40px, 4vw, 66px) 76px; }
+.section-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 25px; }
+.section-heading a { color: var(--blue); font-weight: 600; font-size: 15px; }
+#showcase { display: grid; grid-template-columns: repeat(5, 1fr); gap: clamp(14px, 1.55vw, 24px); }
+.example { min-width: 0; }
+.example h3 { font-size: clamp(16px, 1.27vw, 20px); margin-top: 16px; }
+.example p { margin-top: 5px; font-size: 13px; color: var(--muted); }
+.cover { aspect-ratio: 1.13; position: relative; overflow: hidden; border-radius: var(--radius); isolation: isolate; }
+.cover img { position: absolute; width: 110%; height: auto; top: 4%; left: -5%; transition: scale .38s ease; }
+.cover-portrait { background: #ccebe8; }
+.cover-leap { background: #d5dff8; }
+.cover-outfit { background: #eddfef; }
+.cover-stride { background: #f9e5d3; }
+.cover-koi { background: #cce9fb; }
+.cover-leap img, .cover-stride img { width: 158%; top: -10%; left: -29%; }
+.cover-outfit img { width: 116%; top: 2%; left: -1%; }
+.cover-koi img { width: 114%; left: -7%; top: 34%; transform: rotate(-24deg); }
+.play-symbol {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: 34px;
+  aspect-ratio: 1;
+  bottom: 12px;
+  right: 12px;
+  border-radius: 50%;
+  background: #fffffff0;
+  box-shadow: 0 2px 8px #12274730;
+  color: var(--ink);
+  transition: color .2s, background .2s;
+}
+.play-symbol::before { content: ""; border: 6px solid transparent; border-left: 10px solid currentColor; border-right: none; margin-left: 2px; }
+.example:hover .play-symbol, .example:focus-visible .play-symbol { color: white; background: var(--blue); }
+.example:hover img { scale: 1.055; }
+
+@media (max-width: 1100px) {
+  .hero-copy { width: 47%; }
+  .wordmark { font-size: 70px; }
+  .hero-actions .btn { padding-inline: 17px; }
+  #hero-canvas { left: 76%; }
+  .hero-copy p { max-width: 22em; }
+}
+@media (min-width: 761px) and (max-width: 940px) {
+  .hero-inner { height: 530px; }
+  .wordmark { font-size: 58px; }
+  .hero-copy p { font-size: 15px; }
+  :lang(en) .product { font-size: 22px; }
+  .hero-actions { gap: 9px; }
+  .hero-actions .btn { font-size: 14px; padding-inline: 13px; gap: 6px; }
+  #hero-canvas { height: 97%; top: auto; bottom: -1%; left: 78%; }
+  #conversation { width: 312px; }
+  #chat-choices { gap: 4px 10px; }
+}
+@media (max-width: 940px) {
+  #showcase {
+    display: flex;
+    gap: 16px;
+    margin-inline: calc(-1 * var(--gutter));
+    padding: 5px var(--gutter) 16px;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scroll-padding: var(--gutter);
+    scrollbar-width: thin;
+    scrollbar-color: #bdcde4 transparent;
+  }
+  .example { flex: 0 0 clamp(164px, 37vw, 235px); scroll-snap-align: start; }
+}
+@media (max-width: 760px) {
+  .hero { background-size: auto 70%; background-position: 74% bottom; background-color: #f5faff; }
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 28% 0 auto;
+    height: 23%;
+    background: linear-gradient(#f5faff 9%, #f5faff00);
+  }
+  .hero-inner { height: auto; display: block; }
+  .hero-copy { text-align: center; width: 100%; padding: 34px 0 0; }
+  .wordmark { font-size: clamp(49px, 12vw, 68px); }
+  .product, :lang(en) .product { margin-top: 9px; font-size: clamp(21px, 5.6vw, 27px); }
+  .hero-copy p { margin: 13px auto 0; max-width: 31em; font-size: 14px; line-height: 1.7; }
+  .hero-actions { justify-content: center; margin-top: 20px; gap: 10px; }
+  .hero-actions .btn { padding-inline: 14px; }
+  .platforms { font-size: 12px; margin-top: 11px; }
+  .thread { bottom: 18%; height: 17%; }
+  .portrait { height: clamp(452px, 96vw, 546px); position: relative; margin-top: 4px; }
+  #hero-canvas { height: 103%; left: 47%; }
+  #conversation { width: min(100%, 400px); right: 50%; transform: translateX(50%); bottom: 16px; }
+  .speech { padding: 10px 15px 8px; }
+  #reply { font-size: 15px; }
+  #chat-choices { gap: 0 13px; margin-top: 2px; }
+  #chat-choices > * { font-size: 13px; min-height: 32px; }
+  .composer { padding: 6px 8px 6px 15px; }
+  #chat-input { font-size: 16px; }
+  #art-error { top: 30%; left: 10%; }
+  .gallery { padding-block: 30px 46px; }
+  .section-heading { margin-bottom: 14px; }
+  .section-heading a { font-size: 13px; }
+}
+@media (max-width: 385px) {
+  .portrait { min-height: 488px; }
+  .hero-actions .btn { padding-inline: 10px; gap: 5px; font-size: 13px; }
+  .hero-actions svg { width: 16px; }
+  .section-heading h2 { font-size: 21px; }
+  .section-heading a { font-size: 12px; }
+}

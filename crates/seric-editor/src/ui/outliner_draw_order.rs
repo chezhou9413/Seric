@@ -297,9 +297,9 @@ pub(crate) fn show_draw_order_tab(app: &mut SericApp, ui: &mut egui::Ui) {
                 let row_bg = if is_dragged {
                     Color32::from_rgba_unmultiplied(pal.accent_warm.r(), pal.accent_warm.g(), pal.accent_warm.b(), 64)
                 } else if is_primary {
-                    Color32::from_rgb(48, 86, 126)
+                    theme::selection_fill(pal)
                 } else if is_multi {
-                    Color32::from_rgb(44, 70, 98)
+                    pal.bg_panel.lerp_to_gamma(pal.accent_primary, 0.17)
                 } else if is_hovered {
                     pal.bg_input_hover
                 } else if row_num % 2 == 1 {

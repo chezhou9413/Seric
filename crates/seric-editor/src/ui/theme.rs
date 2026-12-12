@@ -1,4 +1,4 @@
-// 动态艺术主题配色体系（5 套内置预设 + 自定义取色 + 全局字号/按钮大小实时联动 + 流畅微动效）
+//编辑器主题、控件尺寸和共用表单布局。
 
 use crate::config::settings::{EditorConfig, ThemePreset};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle, Vec2};
@@ -144,7 +144,7 @@ pub fn apply_theme_from_config(ctx: &egui::Context, cfg: &EditorConfig) {
     v.extreme_bg_color = pal.bg_input;
     v.code_bg_color = pal.bg_input;
     v.window_stroke = Stroke::new(1.0_f32, pal.border_subtle);
-    v.window_corner_radius = CornerRadius::same(7);
+    v.window_corner_radius = CornerRadius::same(4);
     v.popup_shadow = egui::epaint::Shadow {
         offset: [0, 6],
         blur: 18,
@@ -152,10 +152,11 @@ pub fn apply_theme_from_config(ctx: &egui::Context, cfg: &EditorConfig) {
         color: Color32::from_rgba_unmultiplied(0, 0, 0, if pal.is_light { 42 } else { 155 }),
     };
 
-    v.selection.bg_fill = pal.accent_primary;
-    v.selection.stroke = Stroke::new(1.0_f32, text_on_fill(pal.accent_primary));
+    //原生列表和文本选区沿用正文前景色，浅色主题也保留足够反差。
+    v.selection.bg_fill = pal.bg_panel.lerp_to_gamma(pal.accent_primary, if pal.is_light { 0.2 } else { 0.3 });
+    v.selection.stroke = Stroke::new(1.0_f32, pal.text_primary);
 
-    let r = CornerRadius::same(5);
+    let r = CornerRadius::same(3);
     v.widgets.noninteractive.bg_fill = pal.bg_panel;
     v.widgets.noninteractive.weak_bg_fill = pal.bg_subpanel;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border_dark);
@@ -168,17 +169,10 @@ pub fn apply_theme_from_config(ctx: &egui::Context, cfg: &EditorConfig) {
     v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     v.widgets.inactive.corner_radius = r;
 
-    // 悬停加入通透高光，亮色模式用略深纸面色提升按键可读性
+    //悬停只提高底色对比度，主题色描边留给正在操作的控件。
     v.widgets.hovered.bg_fill = pal.bg_input_hover;
     v.widgets.hovered.weak_bg_fill = if pal.is_light { pal.bg_input_hover } else { pal.bg_elevated };
-    v.widgets.hovered.bg_stroke = Stroke::new(
-        1.0_f32,
-        if pal.is_light {
-            pal.accent_primary
-        } else {
-            Color32::from_rgba_unmultiplied(245, 248, 255, 118)
-        },
-    );
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.border_subtle.lerp_to_gamma(pal.text_muted, 0.4));
     v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, if pal.is_light { Color32::BLACK } else { Color32::WHITE });
     v.widgets.hovered.corner_radius = r;
 
@@ -248,21 +242,21 @@ pub fn ink_color(c: Color32) -> Color32 {
 fn palette_from_preset(preset: ThemePreset, font_size: f32, button_scale: f32, animations: bool) -> LivePalette {
     match preset {
         ThemePreset::ObsidianNight => LivePalette {
-            bg_panel: Color32::from_rgb(26, 28, 34),
-            bg_subpanel: Color32::from_rgb(35, 38, 46),
-            bg_header: Color32::from_rgb(20, 22, 27),
-            bg_subheader: Color32::from_rgb(31, 34, 41),
-            bg_timeline: Color32::from_rgb(23, 25, 30),
-            bg_input: Color32::from_rgb(22, 24, 30),
-            bg_input_hover: Color32::from_rgb(46, 51, 62),
-            bg_input_active: Color32::from_rgb(17, 19, 24),
-            bg_elevated: Color32::from_rgb(48, 53, 64),
-            border_dark: Color32::from_rgb(14, 16, 20),
-            border_subtle: Color32::from_rgb(56, 62, 75),
-            accent_primary: Color32::from_rgb(76, 138, 226),
-            accent_warm: Color32::from_rgb(242, 174, 72),
-            text_primary: Color32::from_rgb(236, 239, 246),
-            text_muted: Color32::from_rgb(150, 158, 174),
+            bg_panel: Color32::from_rgb(33, 36, 40),
+            bg_subpanel: Color32::from_rgb(42, 46, 51),
+            bg_header: Color32::from_rgb(25, 27, 30),
+            bg_subheader: Color32::from_rgb(38, 41, 46),
+            bg_timeline: Color32::from_rgb(28, 30, 34),
+            bg_input: Color32::from_rgb(24, 26, 29),
+            bg_input_hover: Color32::from_rgb(54, 59, 65),
+            bg_input_active: Color32::from_rgb(19, 21, 24),
+            bg_elevated: Color32::from_rgb(49, 53, 59),
+            border_dark: Color32::from_rgb(16, 18, 20),
+            border_subtle: Color32::from_rgb(63, 68, 75),
+            accent_primary: Color32::from_rgb(128, 175, 225),
+            accent_warm: Color32::from_rgb(229, 181, 99),
+            text_primary: Color32::from_rgb(226, 229, 232),
+            text_muted: Color32::from_rgb(165, 173, 182),
             active_btn_fill: Color32::from_rgb(244, 246, 250),
             active_btn_fg: Color32::from_rgb(20, 22, 28),
             hover_sheen: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
@@ -438,7 +432,16 @@ fn palette_from_custom(
     }
 }
 
-// 渲染带细轮廓与舒适内边距的抬升折叠卡片（实时跟随主题与字号）
+//列表选区保留面板底色，避免大面积高亮盖过画布和关键帧。
+pub fn selection_fill(pal: LivePalette) -> Color32 {
+    if pal.mono_white_buttons {
+        pal.active_btn_fill
+    } else {
+        pal.bg_panel.lerp_to_gamma(pal.accent_primary, if pal.is_light { 0.18 } else { 0.32 })
+    }
+}
+
+//标题占满一行，展开后的表单不再随折叠层级向右偏移。
 pub fn sub_panel(
     ui: &mut egui::Ui,
     title: &str,
@@ -446,26 +449,31 @@ pub fn sub_panel(
     add_body: impl FnOnce(&mut egui::Ui),
 ) {
     let pal = palette();
-    egui::Frame::new()
-        .fill(pal.bg_subpanel)
-        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(10, 7))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::CollapsingHeader::new(
-                egui::RichText::new(title)
-                    .strong()
-                    .size(pal.font_size)
-                    .color(pal.text_primary),
-            )
+    ui.scope(|ui| {
+        let body_style = ui.style().clone();
+        ui.spacing_mut().indent = 20.0;
+        ui.visuals_mut().collapsing_header_frame = true;
+        let idle = &mut ui.visuals_mut().widgets.inactive;
+        idle.weak_bg_fill = pal.bg_subpanel;
+        idle.bg_stroke = Stroke::NONE;
+        idle.corner_radius = CornerRadius::ZERO;
+
+        let width = ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x;
+        let caption = fitted_text(ui, title, FontId::proportional(pal.font_size), pal.text_primary, width, 1);
+        let truncated = caption.elided;
+        let section = egui::CollapsingHeader::new(caption)
+            .id_salt(title)
             .default_open(default_open)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                add_body(ui);
+            .show_unindented(ui, |ui| {
+                ui.set_style(body_style);
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(6, 3))
+                    .show(ui, add_body);
             });
-        });
-    ui.add_space(6.0);
+        if truncated {
+            section.header_response.on_hover_text(title);
+        }
+    });
 }
 
 // 属性面板与表单统一左标签列宽，保证输入、下拉、滑杆与双轴控件严格垂直对齐
@@ -504,6 +512,7 @@ pub fn form_row_with_label_w<R>(
                     .size((pal.font_size - 1.0).max(10.0))
                     .color(pal.text_muted),
             )
+            .halign(egui::Align::Min)
             .truncate(),
         );
         lbl_rect_resp.on_hover_text(label);
@@ -668,6 +677,7 @@ pub fn axis_drag_value(
                             .size((pal.font_size - 1.0).max(10.0))
                             .color(pal.text_muted),
                     )
+                    .halign(egui::Align::Min)
                     .truncate(),
                 )
                 .on_hover_text(label);
@@ -697,9 +707,11 @@ pub fn axis_pair_drag_value(
     let pal = palette();
     let row_h = form_row_height();
     if ui.available_width() < 186.0 {
-        let rx = axis_drag_value(ui, &format!("{group_label} X"), col_x, x, speed, suffix);
-        let ry = axis_drag_value(ui, &format!("{group_label} Y"), col_y, y, speed, suffix);
-        return (rx, ry);
+        return ui.vertical(|ui| {
+            let rx = axis_drag_value(ui, &format!("{group_label} X"), col_x, x, speed, suffix);
+            let ry = axis_drag_value(ui, &format!("{group_label} Y"), col_y, y, speed, suffix);
+            (rx, ry)
+        }).inner;
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -710,6 +722,7 @@ pub fn axis_pair_drag_value(
                     .size((pal.font_size - 1.0).max(10.0))
                     .color(pal.text_muted),
             )
+            .halign(egui::Align::Min)
             .truncate(),
         )
         .on_hover_text(group_label);
@@ -739,10 +752,8 @@ fn mini_axis_cell(
         |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
-            let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, row_h - 4.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, CornerRadius::same(1), axis_color);
             ui.add(
-                egui::Label::new(egui::RichText::new(tag).size(10.5).strong().color(axis_color))
+                egui::Label::new(egui::RichText::new(tag).size(11.0).strong().color(ink_color(axis_color)))
                     .wrap_mode(egui::TextWrapMode::Extend),
             );
             let mut drag = egui::DragValue::new(value).speed(speed);

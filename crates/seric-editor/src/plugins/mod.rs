@@ -40,7 +40,7 @@ impl PluginRuntime {
 
 #[derive(Clone)]
 enum PluginBackend {
-    Native(PathBuf),
+    Native(PathBuf, String),
     Script {
         entry_path: PathBuf,
         plugin_dir: PathBuf,
@@ -115,6 +115,7 @@ pub struct PendingAction {
 
 #[derive(Default)]
 pub struct PluginHost {
+    pub awaiting_trust: Vec<(PathBuf, String)>,
     pub plugins: Vec<LoadedPlugin>,
     pub errors: Vec<String>,
     pub plugins_dir: PathBuf,
@@ -130,7 +131,8 @@ impl PluginHost {
     }
 
     // 扫描并加载 plugins/ 下全部动态库与 JS/Python/Lua 脚本插件包
-    pub fn reload(&mut self) {
+    pub fn reload(&mut self, trusted: &std::collections::BTreeMap<PathBuf, String>) {
+        self.awaiting_trust.clear();
         self.pending = None;
         self.plugins.clear();
         self.errors.clear();
@@ -141,7 +143,26 @@ impl PluginHost {
         let expected_ext = std::env::consts::DLL_EXTENSION;
         for path in crate::platform::resource_files("plugins", &mut self.errors) {
             if path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(expected_ext)) {
-                match native::manifest(&path) {
+                let path = match path.canonicalize() {
+                    Ok(path) => path,
+                    Err(err) => {
+                        self.errors.push(format!("解析插件路径 {} 失败：{err}", path.display()));
+                        continue;
+                    }
+                };
+                let digest = match crate::app::updater_crypto::sha256_file(&path) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        self.errors.push(format!("{}：{err}", path.display()));
+                        continue;
+                    }
+                };
+                //清单由动态库代码生成，确认前不能请求清单。
+                if trusted.get(&path) != Some(&digest) {
+                    self.awaiting_trust.push((path, digest));
+                    continue;
+                }
+                match native::manifest(&path, &digest) {
                     Ok(manifest) => {
                         let ui_panels = manifest.ui_panels.clone();
                         self.plugins.push(LoadedPlugin {
@@ -153,7 +174,7 @@ impl PluginHost {
                             manifest,
                             ui_panels,
                             ui_values: Map::new(),
-                            backend: PluginBackend::Native(path),
+                            backend: PluginBackend::Native(path, digest),
                         });
                     }
                     Err(err) => self.errors.push(err),
@@ -188,7 +209,7 @@ impl PluginHost {
         let (tx, result) = std::sync::mpsc::channel();
         std::thread::Builder::new().name(format!("seric-plugin-{}", plugin.manifest.id)).spawn(move || {
             let reply = match (&backend, runtime) {
-            (PluginBackend::Native(path), _) => native::execute(path, &req),
+            (PluginBackend::Native(path, digest), _) => native::execute(path, digest, &req),
             (PluginBackend::Script { entry_path, plugin_dir }, PluginRuntime::JavaScript) => {
                 execute_script(ScriptLang::JavaScript, entry_path, plugin_dir, &req)
             }

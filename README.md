@@ -19,7 +19,7 @@
   &nbsp;·&nbsp;
   <a href="https://chezhou9413.github.io/Seric/#demo"><strong>在线演练场</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://chezhou9413.github.io/Seric/demo/rhythm/"><strong>试玩《闹吃大战骨振兴》</strong></a>
+  <a href="https://chezhou9413.github.io/Seric/demo/rhythm/"><strong>试玩《丝线节奏对决》</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/chezhou9413/Seric/releases/latest"><strong>下载正式版</strong></a>
   &nbsp;·&nbsp;
@@ -28,7 +28,7 @@
 
 <br />
 
-<img src="site/assets/screenshots/editor-animate-zh.webp" alt="丝线 Seric 桌面编辑器主界面" width="100%" />
+<img src="docs/screenshots/editor-animate-zh.webp" alt="丝线 Seric 桌面编辑器主界面" width="100%" />
 
 </div>
 
@@ -47,21 +47,21 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-setup-zh.webp" alt="骨骼装配与权重绘制" width="100%" />
+      <img src="docs/screenshots/editor-setup-zh.webp" alt="骨骼装配与权重绘制" width="100%" />
       <p align="center"><sub><strong>骨骼装配与权重</strong> · 装配期调顶点自动同步 UV，多骨权重与绘制顺序同栏管理</sub></p>
     </td>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-curve-zh.webp" alt="多通道贝塞尔曲线编辑器" width="100%" />
+      <img src="docs/screenshots/editor-curve-zh.webp" alt="多通道贝塞尔曲线编辑器" width="100%" />
       <p align="center"><sub><strong>贝塞尔曲线编辑器</strong> · 逐通道调节位移、旋转、缩放与约束缓动切线</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-plugins-zh.webp" alt="四语言脚本与原生插件工作台" width="100%" />
+      <img src="docs/screenshots/editor-plugins-zh.webp" alt="四语言脚本与原生插件工作台" width="100%" />
       <p align="center"><sub><strong>脚本与原生插件</strong> · 内置零依赖 Lua 5.4，兼容 JS / Python / C ABI 插件</sub></p>
     </td>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-export-zh.webp" alt="多端导出中心" width="100%" />
+      <img src="docs/screenshots/editor-export-zh.webp" alt="多端导出中心" width="100%" />
       <p align="center"><sub><strong>导出中心</strong> · 一键输出 .srb 角色包、Spine 4.3、单文件离线 HTML 与动图视频</sub></p>
     </td>
   </tr>

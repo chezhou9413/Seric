@@ -135,7 +135,6 @@ impl Sha256 {
 }
 
 // 计算内存字节切片的小写十六进制 SHA-256 摘要
-#[cfg(test)]
 pub fn sha256_bytes(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);

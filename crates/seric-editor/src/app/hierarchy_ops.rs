@@ -244,9 +244,15 @@ impl SericApp {
         };
 
         self.document.skeleton.slots.pop();
+        for sample in self.document.skeleton.blend_pads.iter_mut().flat_map(|pad| &mut pad.samples) {
+            sample.slot_deforms.retain(|d| d.slot_index != last);
+            if let Some(order) = &mut sample.draw_order { order.retain(|&i| i != last); }
+        }
         for anim in &mut self.document.skeleton.animations {
             anim.slot_tracks.retain(|t| t.slot_index != last);
             anim.deform_tracks.retain(|t| t.slot_index != last);
+            anim.particle_tracks.retain(|t| t.slot_index != last);
+            anim.trail_tracks.retain(|t| t.slot_index != last);
             for dk in &mut anim.draw_order {
                 dk.order.retain(|&s| s != last);
             }

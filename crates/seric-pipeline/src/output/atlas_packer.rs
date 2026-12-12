@@ -24,6 +24,10 @@ pub fn pack_skeleton_atlas(
     out_dir: &Path,
     padding: u32,
 ) -> Result<AtlasReport, String> {
+    //拖尾采样整张纹理，没有可供重映射的子区域。
+    if skeleton.attachments().any(|a| matches!(a, Attachment::Trail(t) if t.texture_id != 0)) {
+        return Err("带贴图的拖尾需要独立纹理，不能合并图集。请直接导出角色包或单文件工程。".into());
+    }
     if skeleton.textures.is_empty() {
         return Err("当前骨架没有可打包的外部贴图".to_string());
     }
@@ -187,11 +191,7 @@ pub fn pack_skeleton_atlas(
                 ptl.texture_id = 1;
             }
         }
-        Attachment::Trail(tr) => {
-            if tr.texture_id > 0 && uv_map.contains_key(&tr.texture_id) {
-                tr.texture_id = 1;
-            }
-        }
+        Attachment::Trail(_) => {}
         Attachment::Clipping(_)
         | Attachment::Path(_)
         | Attachment::BoundingBox(_)

@@ -28,7 +28,7 @@
 
 <br />
 
-<img src="site/assets/screenshots/editor-animate-en.webp" alt="Seric Desktop Editor" width="100%" />
+<img src="docs/screenshots/editor-animate-en.webp" alt="Seric Desktop Editor" width="100%" />
 
 </div>
 
@@ -47,21 +47,21 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-setup-en.webp" alt="Rigging and Skin Weights" width="100%" />
+      <img src="docs/screenshots/editor-setup-en.webp" alt="Rigging and Skin Weights" width="100%" />
       <p align="center"><sub><strong>Rigging &amp; Weights</strong> · UV-synced Setup vertex edits, weight brush, and slot draw order</sub></p>
     </td>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-curve-en.webp" alt="Bezier Curve Editor" width="100%" />
+      <img src="docs/screenshots/editor-curve-en.webp" alt="Bezier Curve Editor" width="100%" />
       <p align="center"><sub><strong>Bezier Curve Editor</strong> · Per-channel translate, rotate, scale, and constraint tangents</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-plugins-en.webp" alt="Scripting and Native Plugins" width="100%" />
+      <img src="docs/screenshots/editor-plugins-en.webp" alt="Scripting and Native Plugins" width="100%" />
       <p align="center"><sub><strong>Scripting &amp; Plugins</strong> · Embedded Lua 5.4 plus JavaScript, Python, and C ABI plugins</sub></p>
     </td>
     <td width="50%">
-      <img src="site/assets/screenshots/editor-export-en.webp" alt="Export Studio" width="100%" />
+      <img src="docs/screenshots/editor-export-en.webp" alt="Export Studio" width="100%" />
       <p align="center"><sub><strong>Export Studio</strong> · Export .srb packages, Spine 4.3, offline single-file HTML, GIF, and video</sub></p>
     </td>
   </tr>

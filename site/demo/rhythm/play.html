@@ -1,20 +1,20 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>闹吃大战骨振兴</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="mobile.css"></head>
+<title>丝线节奏对决</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="mobile.css"></head>
 <body>
-<main id="stage" aria-label="闹吃大战骨振兴">
+<main id="stage" aria-label="丝线节奏对决">
   <div class="performance">
   <div class="scenery" aria-hidden="true"></div>
-  <canvas id="fedora" width="1280" height="720" class="actor" aria-label="闹吃"></canvas>
-  <canvas id="goatee" width="1280" height="720" class="actor" aria-label="骨振兴"></canvas>
+  <canvas id="portrait" width="1280" height="720" class="actor" aria-label="立绘物理与表情"></canvas>
+  <canvas id="outfit" width="1280" height="720" class="actor" aria-label="换装与属性驱动"></canvas>
   </div>
   <section id="menu" aria-label="角色选择"></section>
   <section id="playpage" aria-label="演出" hidden></section>
   <section id="modal" role="dialog" aria-modal="true" hidden></section>
   <p id="status" role="status">正在读取丝线角色和谱面…</p>
   <progress id="progress" value="0" max="1" hidden></progress>
-  <select id="role" aria-label="角色" hidden><option value="0">闹吃</option><option value="1">骨振兴</option></select>
+  <select id="role" aria-label="角色" hidden><option value="0">立绘物理与表情</option><option value="1">换装与属性驱动</option></select>
   <select id="level" aria-label="难度" hidden><option value="0">简单</option><option value="1" selected>普通</option><option value="2">困难</option></select>
 </main><script type="module" src="game.mjs"></script>
 </body></html>

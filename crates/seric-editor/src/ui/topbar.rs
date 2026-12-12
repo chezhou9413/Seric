@@ -13,7 +13,7 @@ use crate::ui::theme;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Vec2};
 use crate::app::templates::build_demo_full;
 
-// 渲染顶部 Topbar（菜单 + 模式切换 + 右侧快捷工具）
+//菜单、工作模式和常用窗口入口。
 pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
     let lang = app.config.language;
     let pal = theme::palette();
@@ -27,10 +27,13 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
         )
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.spacing_mut().button_padding = egui::Vec2::new(6.0, 2.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().button_padding = egui::Vec2::new(7.0, 3.0);
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
                 icons::icon_inline(ui, Icon::SericLogo, 17.0, theme::palette().accent_warm);
-                ui.strong(egui::RichText::new(lang.text("丝线", "Seric")).size(13.0));
+                ui.strong(egui::RichText::new(lang.text("丝线", "Seric")).size(pal.font_size + 0.5));
+                ui.add_space(7.0);
                 ui.separator();
 
                 // 文件菜单（全项配备 SVG 矢量图标与右对齐快捷键）
@@ -55,6 +58,23 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                         ui.close_menu();
                         app.save_seric_dialog();
                         crate::app::SericApp::reset_focus_after_dialog(ctx);
+                    }
+                    let s_as = sc(app, ShortcutAction::SaveAs);
+                    if svg_icons::svg_menu_item(ui, SvgIcon::Save, Color32::from_rgb(104, 188, 248), lang.text("另存为...", "Save As..."), s_as.as_deref()).clicked() {
+                        ui.close_menu();
+                        app.save_as_dialog();
+                        crate::app::SericApp::reset_focus_after_dialog(ctx);
+                    }
+                    if app.backup.workspace.is_some() {
+                        let label = if app.backup.using_project_layout {
+                            lang.text("返回本机布局", "Restore local layout")
+                        } else {
+                            lang.text("使用工程布局", "Use project layout")
+                        };
+                        if ui.button(label).clicked() {
+                            ui.close_menu();
+                            app.toggle_project_workspace();
+                        }
                     }
                     let s_pkg = sc(app, ShortcutAction::ExportPackage);
                     if svg_icons::svg_menu_item(ui, SvgIcon::PackageOut, theme::palette().accent_warm, lang.text("导出单文件工程 (.seric)...", "Export Single-File (.seric)..."), s_pkg.as_deref()).clicked() {
@@ -128,13 +148,11 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                     ui.separator();
                     if svg_icons::svg_menu_item(ui, SvgIcon::Reset, theme::palette().text_muted, lang.text("重置内置演示", "Reset Demo"), None).clicked() {
-                        let backup = (app.document.history.revision() > 0).then_some("before-switch");
                         let demo = build_demo_full();
-                        app.replace_with_backup(
+                        app.replace_skeleton(
                             ctx,
                             demo,
                             lang.text("已重置为内置演示工程", "Reset to built-in demo").to_string(),
-                            backup,
                         );
                         ui.close_menu();
                     }
@@ -603,14 +621,11 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     }
                 });
 
-                if ui.available_width() < 390.0 * pal.button_scale { ui.end_row(); }
+                if ui.available_width() < 470.0 * pal.button_scale.max(pal.font_size / 12.5) { ui.end_row(); }
                 // 右段：右侧实用工具 SVG 组 + 紧邻其左的四大隔离模式组（组内按从左到右自然顺序排列）
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let utils_resp = egui::Frame::new()
-                        .fill(pal.bg_input)
-                        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::same(2))
+                        .inner_margin(Margin::symmetric(1, 2))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -647,7 +662,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                     crate::tutorial::exit_tutorial(app, ctx, true);
                                 }
                                 let tut_on = app.tutorial.show_hub || app.tutorial.active.is_some();
-                                if svg_icons::svg_toggle_btn(ui, SvgIcon::Help, sz, 13.5, tut_on, pal.accent_warm, pal.accent_warm, lang.text("互动教程（按章节练习与沙箱）", "Interactive Tutorials")).clicked() {
+                                if svg_icons::svg_toggle_btn(ui, SvgIcon::Help, sz, 13.5, tut_on, pal.accent_primary, pal.text_muted, lang.text("互动教程（按章节练习与沙箱）", "Interactive Tutorials")).clicked() {
                                     app.tutorial.show_hub = !app.tutorial.show_hub;
                                 }
                                 let proj_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::Projects, sz, 13.5, app.panels.show_projects_window, theme::palette().accent_primary, theme::palette().text_muted, lang.text("工程管理", "Project Manager"));
@@ -661,13 +676,13 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                 }
                                 if app.panels.screen == AppScreen::Editor {
                                     let curve_tip = app.config.keymap.tooltip(lang.text("曲线编辑器窗口", "Curve Editor"), ShortcutAction::ToggleGraphEditor);
-                                    let curve_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::Curve, sz, 13.5, app.document.curve_editor.open_window, theme::palette().accent_primary, theme::palette().text_primary, &curve_tip);
+                                    let curve_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::Curve, sz, 13.5, app.document.curve_editor.open_window, pal.accent_primary, pal.text_muted, &curve_tip);
                                     app.record_tutorial_target("btn_curve", curve_resp.rect);
                                     if curve_resp.clicked() {
                                         app.toggle_curve_window();
                                     }
                                 }
-                                let tex_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::AtlasPack, sz, 13.5, app.panels.show_texture_tool_window, Color32::from_rgb(36, 134, 120), theme::palette().accent_primary, lang.text("纹理打包器 & 解包器", "Texture Packer & Unpacker"));
+                                let tex_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::AtlasPack, sz, 13.5, app.panels.show_texture_tool_window, pal.accent_primary, pal.text_muted, lang.text("纹理打包器 & 解包器", "Texture Packer & Unpacker"));
                                 app.record_tutorial_target("btn_texture_tool", tex_resp.rect);
                                 if tex_resp.clicked() {
                                     app.panels.show_texture_tool_window = !app.panels.show_texture_tool_window;
@@ -678,8 +693,8 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                     sz,
                                     13.5,
                                     app.panels.show_diagnostics_window,
-                                    Color32::from_rgb(46, 152, 114),
-                                    Color32::from_rgb(96, 212, 154),
+                                    pal.accent_primary,
+                                    pal.text_muted,
                                     lang.text("工程诊断与一键修复", "Project Diagnostics & Repair"),
                                 );
                                 app.record_tutorial_target("btn_diagnostics", diag_resp.rect);
@@ -690,7 +705,7 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                         app.open_diagnostics_window();
                                     }
                                 }
-                                let exp_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::Export, sz, 13.5, app.panels.show_export_window, theme::palette().accent_warm, theme::palette().accent_warm, lang.text("导出中心", "Export Studio"));
+                                let exp_resp = svg_icons::svg_toggle_btn(ui, SvgIcon::Export, sz, 13.5, app.panels.show_export_window, pal.accent_primary, pal.text_muted, lang.text("导出中心", "Export Studio"));
                                 app.record_tutorial_target("btn_export", exp_resp.rect);
                                 if exp_resp.clicked() {
                                     if app.panels.show_export_window {
@@ -710,23 +725,22 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                     app.record_tutorial_target("topbar_utils", utils_resp.response.rect);
 
                     if app.panels.screen == AppScreen::Editor {
-                        ui.add_space(6.0);
+                        ui.add_space(5.0);
+                        ui.separator();
+                        ui.add_space(5.0);
                         let wm = app.work_mode();
                         let modes_resp = egui::Frame::new()
-                            .fill(pal.bg_input)
-                            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(Margin::same(2))
+                            .inner_margin(Margin::symmetric(1, 2))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     let setup_resp = svg_icons::svg_chip_btn(
                                         ui,
                                         SvgIcon::Setup,
-                                        theme::palette().accent_warm,
+                                        pal.text_muted,
                                         lang.text("物体", "Object"),
                                         wm == WorkMode::Setup,
-                                        theme::palette().accent_warm,
+                                        pal.accent_primary,
                                         &app.config.keymap.tooltip(lang.text("物体模式：制作骨骼、导入并绑定图像、调整初始摆位", "Object Mode: Rig bones & bind images"), ShortcutAction::ToggleMode),
                                     );
                                     app.record_tutorial_target("mode_setup", setup_resp.rect);
@@ -750,10 +764,10 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                             svg_icons::svg_chip_btn(
                                                 ui,
                                                 SvgIcon::MeshGrid,
-                                                Color32::from_rgb(64, 212, 186),
+                                                pal.text_muted,
                                                 lang.text("编辑", "Edit"),
                                                 wm == WorkMode::MeshEdit,
-                                                Color32::from_rgb(36, 156, 138),
+                                                pal.accent_primary,
                                                 &edit_tip,
                                             )
                                         })
@@ -765,10 +779,10 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                     let wgt_resp = svg_icons::svg_chip_btn(
                                         ui,
                                         SvgIcon::WeightPaint,
-                                        Color32::from_rgb(220, 92, 148),
+                                        pal.text_muted,
                                         lang.text("权重", "Weight"),
                                         wm == WorkMode::WeightPaint,
-                                        Color32::from_rgb(196, 78, 132),
+                                        pal.accent_primary,
                                         &app.config.keymap.tooltip(lang.text("权重模式：自动绑定、笔刷/点选顶点权重与线框细分", "Weight Mode: Auto-bind, paint & pick vertex weights"), ShortcutAction::ToggleWeightPaint),
                                     );
                                     app.record_tutorial_target("mode_weight", wgt_resp.rect);
@@ -778,10 +792,10 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
                                     let anim_resp = svg_icons::svg_chip_btn(
                                         ui,
                                         SvgIcon::Animate,
-                                        theme::palette().accent_primary,
+                                        pal.text_muted,
                                         lang.text("动画", "Animate"),
                                         wm == WorkMode::Animate,
-                                        theme::palette().accent_primary,
+                                        pal.accent_primary,
                                         &app.config.keymap.tooltip(lang.text("动画模式：摆姿势、自动关键帧与时间轴播放", "Animate Mode: Keyframe & playback"), ShortcutAction::ToggleMode),
                                     );
                                     app.record_tutorial_target("mode_animate", anim_resp.rect);
@@ -797,66 +811,54 @@ pub fn show_topbar(app: &mut SericApp, ctx: &egui::Context) {
         });
 }
 
-// 渲染底部状态栏
+//操作反馈从左侧开始显示，窄窗口将统计信息收进悬停提示。
 pub fn show_statusbar(app: &SericApp, ctx: &egui::Context) {
     let lang = app.config.language;
     let pal = theme::palette();
+    let font_size = (pal.font_size - 1.0).max(10.0);
     egui::TopBottomPanel::bottom("seric_statusbar")
-        .frame(
-            egui::Frame::new()
-                .fill(pal.bg_header)
-                .inner_margin(Margin::symmetric(8, 2))
-                .stroke(Stroke::new(1.0_f32, pal.border_dark)),
-        )
+        .frame(egui::Frame::new().fill(pal.bg_header).inner_margin(Margin::symmetric(10, 2)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let km = &app.config.keymap;
-                let k = |a: ShortcutAction| {
-                    let s = km.label(a);
-                    if s.is_empty() { "-".to_string() } else { s }
-                };
-                let hint = format!(
-                    "{}{}  {}{}  {}{}  {}{}  |  {}{}  {}{}  {}{}  {}{}",
-                    k(ShortcutAction::ToolSelect),
-                    lang.text("选择", " Select"),
-                    k(ShortcutAction::ToolMove),
-                    lang.text("移动", " Move"),
-                    k(ShortcutAction::ToolRotate),
-                    lang.text("旋转", " Rotate"),
-                    k(ShortcutAction::ToolScale),
-                    lang.text("缩放", " Scale"),
-                    k(ShortcutAction::InsertKeyframe),
-                    lang.text("插帧", " Key"),
-                    k(ShortcutAction::PlayPause),
-                    lang.text("播放", " Play"),
-                    k(ShortcutAction::ToggleGrid),
-                    lang.text("网格", " Grid"),
-                    k(ShortcutAction::ToggleMeshWireframe),
-                    lang.text("线框", " Wire"),
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let stats = format!(
+                    "{} {}    {} {}    {} {}    {} {}    {} {}    {} {}",
+                    lang.text("骨骼", "Bones"), app.document.skeleton.bones.len(),
+                    lang.text("插槽", "Slots"), app.document.skeleton.slots.len(),
+                    lang.text("顶点", "Verts"), app.document.instance.vertices.len(),
+                    lang.text("批次", "Batches"), app.document.instance.commands.len(),
+                    lang.text("插件", "Plugins"), app.plugin_host.plugins.len(),
+                    lang.text("撤销", "Undo"), app.document.history.undo_len(),
                 );
-                if ui.available_width() >= 940.0 * pal.button_scale {
-                    ui.label(egui::RichText::new(&hint).size((pal.font_size - 1.5).max(10.0)).color(pal.text_muted));
-                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let stats = format!(
-                        "{} {} | {} {} | {} {} | {} {} | {} {} | {} {} | {}",
-                        lang.text("骨骼", "Bones"),
-                        app.document.skeleton.bones.len(),
-                        lang.text("插槽", "Slots"),
-                        app.document.skeleton.slots.len(),
-                        lang.text("顶点", "Verts"),
-                        app.document.instance.vertices.len(),
-                        lang.text("批次", "Batches"),
-                        app.document.instance.commands.len(),
-                        lang.text("插件", "Plugins"),
-                        app.plugin_host.plugins.len(),
-                        lang.text("撤销", "Undo"),
-                        app.document.history.undo_len(),
-                        app.status_message
-                    );
-                    ui.add(egui::Label::new(egui::RichText::new(&stats)
-                        .size((pal.font_size - 1.5).max(10.0)).color(pal.text_primary)).truncate())
-                        .on_hover_text(format!("{stats}\n{hint}"));
+                    let help = egui::RichText::new(lang.text("快捷键", "Shortcuts")).size(font_size).color(pal.text_muted);
+                    ui.label(help).on_hover_ui(|ui| {
+                        for (action, name) in [
+                            (ShortcutAction::ToolSelect, lang.text("选择", "Select")),
+                            (ShortcutAction::ToolMove, lang.text("移动", "Move tool")),
+                            (ShortcutAction::ToolRotate, lang.text("旋转", "Rotate")),
+                            (ShortcutAction::ToolScale, lang.text("缩放", "Scale")),
+                            (ShortcutAction::InsertKeyframe, lang.text("插帧", "Insert key")),
+                            (ShortcutAction::PlayPause, lang.text("播放 / 暂停", "Play / Pause")),
+                            (ShortcutAction::ToggleGrid, lang.text("网格", "Grid")),
+                            (ShortcutAction::ToggleMeshWireframe, lang.text("线框", "Wireframe")),
+                        ] {
+                            ui.label(app.config.keymap.tooltip(name, action));
+                        }
+                    });
+                    let show_stats = ui.available_width() > 62.0 * font_size;
+                    if show_stats {
+                        ui.separator();
+                        ui.label(egui::RichText::new(&stats).size(font_size).color(pal.text_muted));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let status = app.status_message.lines().next().unwrap_or_default();
+                        let text = egui::RichText::new(status).size(font_size).color(pal.text_primary);
+                        ui.add(egui::Label::new(text).truncate()).on_hover_ui(|ui| {
+                            ui.label(&app.status_message);
+                            if !show_stats { ui.label(stats); }
+                        });
+                    });
                 });
             });
         });

@@ -72,6 +72,27 @@ pub(crate) struct PlaybackState {
 }
 
 impl SkeletonInstance {
+    //更新播放中的片段范围，整段播放跟随新时长，自定义区间保留边界。
+    pub fn resize_clip(&mut self, index: usize, old: f32, duration: f32, scale: f32) {
+        if self.current_animation == Some(index) {
+            self.time = (self.time * scale).min(duration);
+        }
+        for (&track, entry) in &mut self.tracks {
+            if entry.anim_index != index { continue; }
+            entry.end = if entry.end == old { duration } else { (entry.end * scale).min(duration) };
+            entry.start = (entry.start * scale).min(entry.end);
+            entry.time = (entry.time * scale).clamp(entry.start, entry.end);
+            entry.completed = false;
+            if let Some(queue) = self.playback.queues.get_mut(&track) { queue.retime(Some(entry)); }
+        }
+    }
+
+    //主轨自然结束且没有待接续的片段。
+    pub fn playback_finished(&self) -> bool {
+        self.tracks.get(&0).is_some_and(|e| e.completed && !e.looping)
+            && self.queued_count(0) == 0
+    }
+
     //按轨道排队，保留跨帧余量；空轨支持延迟起播。mix < 0 时自动查询默认混合表。
     pub fn queue_clip(
         &mut self,

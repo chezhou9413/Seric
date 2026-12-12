@@ -1,10 +1,10 @@
-# Seric Web 运行时 0.0.4
+# Seric Web 运行时 0.0.5
 
 把 Seric 编辑器导出的 `.srb` 或 `.seric` 放到静态站点，保留骨架中记录的图集文件和相对路径。网页使用 WebAssembly 求解骨架、WebGL 2 绘制网格。需要把整个角色嵌入一个文件时，在编辑器选择「单文件 HTML」即可离线打开。
 
 ## 在网页中播放
 
-用 `npm install ./seric-web-runtime-0.0.4.tgz` 安装本地包。将丝线导出的“引擎角色包”目录原样放到站点。使用构建工具时，从 `@seric/web-runtime` 导入。下面的原生 ES 模块示例使用放在站点 `/seric/` 的包目录。
+用 `npm install ./seric-web-runtime-0.0.5.tgz` 安装本地包。将丝线导出的“引擎角色包”目录原样放到站点。使用构建工具时，从 `@seric/web-runtime` 导入。下面的原生 ES 模块示例使用放在站点 `/seric/` 的包目录。
 
 ```html
 <canvas id="actor" width="640" height="480"></canvas>

@@ -1,7 +1,7 @@
 //从 GitHub 读取最新发行包，查询失败时使用随官网发布的版本号。
 import { REPO_URL, RELEASES_URL } from './i18n-data.js';
 
-const FALLBACK_TAG = 'v0.0.4';
+const FALLBACK_TAG = 'v0.0.5';
 const RELEASE_API = 'https://api.github.com/repos/chezhou9413/Seric/releases/latest';
 
 export function buildReleaseState(tag = FALLBACK_TAG, assetsMap = null, htmlUrl = RELEASES_URL) {

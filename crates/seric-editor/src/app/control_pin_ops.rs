@@ -570,7 +570,7 @@ impl SericApp {
         };
         self.push_history_snapshot();
         self.upsert_mesh_deform_batch(slot_idx, offsets);
-        let time = (self.document.instance.time * 100.0).round() / 100.0;
+        let time = self.document.instance.time;
         self.status_message = if reset_zero {
             format!("已重置当前帧 ({time:.2}s) 控制点变形")
         } else {

@@ -27,7 +27,7 @@ macro_rules! builtin_sprites {
             //从编辑器二进制读取打包的原图。
             pub const fn png_bytes(self) -> &'static [u8] {
                 match self {
-                    $(Self::$variant => include_bytes!(concat!("../../assets/templates/", $name, ".png"))),+
+                    $(Self::$variant => include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".png"))),+
                 }
             }
         }
@@ -38,44 +38,51 @@ builtin_sprites! {
     DemoHead => "demo_head",
     DemoTorso => "demo_torso",
     DemoPelvis => "demo_pelvis",
-    DemoArmUp => "demo_arm_up",
-    DemoArmLo => "demo_arm_lo",
-    DemoThigh => "demo_thigh",
-    DemoShin => "demo_shin",
     DemoCape => "demo_cape",
+    DemoThigh => "demo_thigh",
+    DemoBlink => "demo_blink",
+    DemoPlume => "demo_plume",
+    DemoTassel => "demo_tassel",
     DemoCapeCrimson => "demo_cape_crimson",
-    DemoSword => "demo_sword",
-    DemoSwordCrimson => "demo_sword_crimson",
-    DemoHalo => "demo_halo",
-    DemoSlashArc => "demo_slash_arc",
-    TrailSlashTex => "trail_slash_tex",
+    DemoHand => "demo_hand",
+    DemoBoot => "demo_boot",
+    DemoShin => "demo_shin",
     IkHead => "ik_head",
     IkTorso => "ik_torso",
-    IkArmUp => "ik_arm_up",
-    IkArmLo => "ik_arm_lo",
-    IkThigh => "ik_thigh",
-    IkShin => "ik_shin",
-    IkPelvis => "ik_pelvis",
     IkScarfTail => "ik_scarf_tail",
-    PortraitHead => "portrait_head",
-    PortraitHeadBlink => "portrait_head_blink",
-    PortraitTorsoCore => "portrait_torso_core",
-    PortraitArmL => "portrait_arm_l",
-    PortraitArmR => "portrait_arm_r",
-    PortraitTwintail => "portrait_twintail",
-    SoftRibbon => "soft_ribbon",
-    ProHead => "pro_head",
-    ProHeadBlink => "pro_head_blink",
-    ProTorsoCore => "pro_torso_core",
-    ProArmL => "pro_arm_l",
-    ProArmR => "pro_arm_r",
-    ProTorsoCrimsonCore => "pro_torso_crimson_core",
-    ProArmLCrimson => "pro_arm_l_crimson",
-    ProArmRCrimson => "pro_arm_r_crimson",
+    IkBlink => "ik_blink",
+    IkBag => "ik_bag",
+    IkPlane => "ik_plane",
+    IkFeather => "ik_feather",
+    IkHand => "ik_hand",
+    IkShoe => "ik_shoe",
     ProCrownHat => "pro_crown_hat",
-    ProCape => "pro_cape",
-    ProCapeGlow => "pro_cape_glow",
+    ProOrrery => "pro_orrery",
+    SoftRibbon => "soft_ribbon",
     BlankMascot => "blank_mascot",
+    PortraitKoi => "portrait_koi",
+    ProStar => "pro_star",
+    DemoArmUp => "demo_arm_up",
+    DemoArmLo => "demo_arm_lo",
+    DemoFarArm => "demo_far_arm",
+    DemoFarThigh => "demo_far_thigh",
+    IkLegL => "ik_leg_l",
+    IkLegR => "ik_leg_r",
+    IkSleeveL => "ik_sleeve_l",
+    IkSleeveR => "ik_sleeve_r",
+    IkPelvis => "ik_pelvis",
+    PortraitArt => "portrait_art",
+    PortraitHead => "portrait_head",
+    PortraitBlink => "portrait_blink",
+    ProArt => "pro_art",
+    ProHead => "pro_head",
+    ProBlink => "pro_blink",
+    ProCrimson => "pro_crimson",
+    DemoHalo => "demo_halo",
+    DemoSword => "demo_sword",
+    DemoSwordCrimson => "demo_sword_crimson",
+    DemoSlashArc => "demo_slash_arc",
+    TrailSlashTex => "trail_slash_tex",
 }
 
 impl BuiltinSprite {
@@ -94,7 +101,7 @@ fn cached_sprite_path(sprite: BuiltinSprite) -> String {
     if let Some(path) = written.get(&sprite) && Path::new(path).is_file() {
         return path.clone();
     }
-    let dir = std::env::temp_dir().join("seric_builtin_templates_v5");
+    let dir = std::env::temp_dir().join("seric_builtin_characters_v1");
     let dst = dir.join(sprite.file_name());
     let path = dst.to_string_lossy().into_owned();
     let bytes = sprite.png_bytes();

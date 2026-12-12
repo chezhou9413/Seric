@@ -5,6 +5,7 @@ use super::*;
 //保存工程与当前播放、关键帧和撤销状态。
 #[derive(Clone)]
 pub struct DocumentState {
+    pub id: u64,
     pub skeleton: SkeletonData,
     pub instance: SkeletonInstance,
     pub history: History,
@@ -28,6 +29,12 @@ pub struct DocumentState {
 }
 
 impl DocumentState {
+    //场景交换与撤销使用会话身份，不依赖易变的角色序号。
+    pub(super) fn next_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     //返回本帧实际绘制的附件。
     pub fn attachment(&self, slot: usize) -> Option<&seric_core::Attachment> {
         self.instance.resolve_attachment(&self.skeleton, slot)
@@ -95,6 +102,7 @@ impl DocumentState {
         Self {
             skeleton,
             instance,
+            id: Self::next_id(),
             history: History::new(),
             textures,
             playing: config.pages[config.active_page].mode == EditorMode::Animate,

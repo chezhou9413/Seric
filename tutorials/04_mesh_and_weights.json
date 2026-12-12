@@ -11,7 +11,7 @@
       "order": 40,
       "icon": "mesh_grid",
       "title": "第 4 课：编辑网格、细分反细分与刷权重",
-      "summary": "在没有预刷权重的丝带上编辑网格，手工分配根、中、梢三段并检查弯折。",
+      "summary": "在没有预刷权重的鲤鱼旗上编辑网格，手工分配根、中、梢三段并检查弯折。",
       "sandbox": "skinning_practice",
       "complete_cheer": "布料和柔体变形的要领你都摸到了，之后画飘带和裙摆会省力不少。",
       "steps": [
@@ -122,7 +122,7 @@
         {
           "id": "inspect",
           "title": "按下播放检查蒙皮弯折",
-          "instruction": "按 {PlayPause} 播放 Wave，观察丝带的弯折。使用鼠标时，先点顶栏「动画」，再点底部时间轴的播放按钮。",
+          "instruction": "按 {PlayPause} 播放 Wave，观察旗尾的弯折。使用鼠标时，先点顶栏「动画」，再点底部时间轴的播放按钮。",
           "hint": "点播放后会先留在画布里让你观察弯折效果，不会立刻结束本课。",
           "shortcut": "PlayPause",
           "highlight_target": "timeline_play",

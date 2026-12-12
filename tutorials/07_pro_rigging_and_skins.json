@@ -18,7 +18,7 @@
         {
           "id": "s1_open_slot_tab",
           "title": "打开图像属性页",
-          "instruction": "点击右侧属性栏左缘竖排图标里的「图像」页签，或按 {OpenImagePanel}。",
+          "instruction": "点击右侧属性栏顶部的「图像」页签，或按 {OpenImagePanel}。",
           "hint": "在大纲中按住 Ctrl 可以选择多个网格插槽。",
           "shortcut": "OpenImagePanel",
           "highlight_target": "prop_tab_slot",
@@ -49,7 +49,7 @@
         {
           "id": "s4_open_rig_tab",
           "title": "打开约束与换装页",
-          "instruction": "点击右侧属性栏左缘竖排图标里的「约束」页签，找到皮肤列表。",
+          "instruction": "点击右侧属性栏顶部的「约束」页签，找到皮肤列表。",
           "hint": "皮肤也能指定随它一起启用的骨骼和约束。",
           "highlight_target": "prop_tab_rig",
           "demo": "click_target",
@@ -58,8 +58,8 @@
         },
         {
           "id": "s5_stack_skins",
-          "title": "叠穿帽子和披风",
-          "instruction": "在右侧「约束」页签顶部的「皮肤叠加与专属装配」卡片里，勾选「金冠礼帽」或「绯红披风」复选框。",
+          "title": "叠穿礼帽和礼装",
+          "instruction": "在右侧「约束」页签顶部的「皮肤叠加与专属装配」卡片里，勾选「金冠礼帽」或「绯红礼装」复选框。",
           "hint": "两套皮肤作用于同一插槽时，后加入的皮肤优先。",
           "highlight_target": "properties_rail",
           "demo": "click_target",

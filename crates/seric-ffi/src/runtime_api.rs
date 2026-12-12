@@ -71,6 +71,7 @@ struct SlotTransformSpec {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
+    ControlBatch { commands: Vec<Request> },
     Queue {
         track: usize,
         animation: Id,
@@ -332,6 +333,58 @@ fn build_slot_transform(
     })
 }
 
+//批量与单条控制复用同一套参数检查，调用方在提交时刷新姿态。
+fn apply_control(pose: &mut SkeletonInstance, data: &SkeletonData, command: Request) -> Result<(), String> {
+    match command {
+        Request::BoneChannels { bone, scale, shear } => {
+            pose.set_bone_channels(
+                bone.lookup(&data.bones, |v| &v.name)?,
+                BoneChannels { scale, shear },
+            )?;
+        }
+        Request::BoneTarget {
+            bone,
+            position,
+            rotation,
+        } => {
+            let [x, y] = position.unwrap_or_default();
+            let flags = position.is_some() as u32 | ((rotation.is_some() as u32) << 1);
+            if !pose.set_bone_target(
+                bone.lookup(&data.bones, |v| &v.name)?,
+                flags,
+                Vec2::new(x, y),
+                rotation.unwrap_or_default(),
+            ) {
+                return Err("无效的骨骼目标".into());
+            }
+        }
+        Request::ConstraintMix { constraint, mix } => {
+            pose.set_constraint_mix(
+                data,
+                constraint.lookup(&data.constraints, |v| v.name())?,
+                mix,
+            )?;
+        }
+        Request::SlotTint { slot, color } => {
+            pose.set_slot_tint(
+                slot.lookup(&data.slots, |v| &v.name)?,
+                color.map(|[r, g, b, a]| Color { r, g, b, a }),
+            )?;
+        }
+        Request::SlotAttachment { slot, attachment } => {
+            if !pose.set_slot_attachment(
+                data,
+                slot.lookup(&data.slots, |v| &v.name)?,
+                attachment.as_deref(),
+            ) {
+                return Err("当前装扮中找不到该附件".into());
+            }
+        }
+        _ => return Err("批量接口只接受骨骼通道、目标、约束混合、插槽乘色和附件命令".into()),
+    }
+    Ok(())
+}
+
 //面向各语言绑定的同一份控制协议。图集像素走独立的二进制通道。
 fn execute(
     pose: &mut SkeletonInstance,
@@ -399,53 +452,18 @@ fn execute(
         Request::Events => {
             out = serde_json::to_value(pose.playback_events()).map_err(|e| e.to_string())?
         }
-        Request::BoneChannels { bone, scale, shear } => {
-            pose.set_bone_channels(
-                bone.lookup(&data.bones, |v| &v.name)?,
-                BoneChannels { scale, shear },
-            )?;
-            pose.refresh_pose(data);
+        Request::ControlBatch { commands } => {
+            pose.apply_control_batch(data, |pose| {
+                for (index, command) in commands.into_iter().enumerate() {
+                    apply_control(pose, data, command)
+                        .map_err(|e| format!("第 {} 条控制命令失败：{e}", index + 1))?;
+                }
+                Ok(())
+            })?;
         }
-        Request::BoneTarget {
-            bone,
-            position,
-            rotation,
-        } => {
-            let [x, y] = position.unwrap_or_default();
-            let flags = position.is_some() as u32 | ((rotation.is_some() as u32) << 1);
-            if !pose.set_bone_target(
-                bone.lookup(&data.bones, |v| &v.name)?,
-                flags,
-                Vec2::new(x, y),
-                rotation.unwrap_or_default(),
-            ) {
-                return Err("无效的骨骼目标".into());
-            }
-            pose.refresh_pose(data);
-        }
-        Request::ConstraintMix { constraint, mix } => {
-            pose.set_constraint_mix(
-                data,
-                constraint.lookup(&data.constraints, |v| v.name())?,
-                mix,
-            )?;
-            pose.refresh_pose(data);
-        }
-        Request::SlotTint { slot, color } => {
-            pose.set_slot_tint(
-                slot.lookup(&data.slots, |v| &v.name)?,
-                color.map(|[r, g, b, a]| Color { r, g, b, a }),
-            )?;
-            pose.refresh_pose(data);
-        }
-        Request::SlotAttachment { slot, attachment } => {
-            if !pose.set_slot_attachment(
-                data,
-                slot.lookup(&data.slots, |v| &v.name)?,
-                attachment.as_deref(),
-            ) {
-                return Err("当前装扮中找不到该附件".into());
-            }
+        command @ (Request::BoneChannels { .. } | Request::BoneTarget { .. }
+            | Request::ConstraintMix { .. } | Request::SlotTint { .. } | Request::SlotAttachment { .. }) => {
+            apply_control(pose, data, command)?;
             pose.refresh_pose(data);
         }
         Request::Remap {
@@ -684,7 +702,7 @@ fn execute(
         }
         Request::ParticleBurst { slot, count } => {
             let idx = slot.lookup(&data.slots, |s| &s.name)?;
-            pose.trigger_particle_burst(idx, count)?;
+            pose.trigger_particle_burst(data, idx, count)?;
             pose.refresh_pose(data);
         }
         Request::SlotParticleRate { slot, rate_scale } => {

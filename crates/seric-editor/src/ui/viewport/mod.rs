@@ -246,14 +246,26 @@ pub fn show_viewport(app: &mut SericApp, ui: &mut egui::Ui) {
         draw_mode_transition_pulse(&painter, rect, app);
     }
 
-    draw_viewport_overlay_text(&painter, rect, app);
+    //按浮动工具栏的实际边界排版，缩窄视口时将状态行移到右侧工具栏下方。
+    let left = if page.show_toolbar {
+        show_floating_toolbar(app, ui, rect).right() + 8.0
+    } else {
+        rect.left() + 10.0
+    };
+    let tools = show_viewport_overlays_bar(app, ui, rect);
+    let mut info_area = Rect::from_min_max(Pos2::new(left, rect.top() + 8.0), rect.max);
+    if tools.left() - left >= 270.0 {
+        info_area.max.x = tools.left() - 8.0;
+    } else {
+        info_area.min.y = tools.bottom() + 6.0;
+        info_area.max.x -= 10.0;
+    }
+    if info_area.width() > 48.0 && info_area.height() >= 24.0 {
+        draw_viewport_overlay_text(ui, info_area, app);
+    }
     draw_hovered_bone_tag(&painter, rect, app, hovered_bone);
     draw_hovered_slot_tag(&painter, rect, app, hovered_slot, response.hover_pos());
     draw_event_toast(&painter, rect, app);
-    if page.show_toolbar {
-        show_floating_toolbar(app, ui, rect);
-    }
-    show_viewport_overlays_bar(app, ui, rect);
     if app.view.show_fade_popover {
         show_fade_popover(app, ui, rect);
     }
@@ -433,15 +445,16 @@ pub(super) fn screen_to_world(rect: Rect, pan: Vec2, zoom: f32, pos: Pos2) -> Co
     CoreVec2::new((pos.x - center.x) / zoom, (center.y - pos.y) / zoom)
 }
 
-// 视口左上模式与对象信息胶囊
-
-fn draw_viewport_overlay_text(painter: &egui::Painter, rect: Rect, app: &SericApp) {
+//视口状态行先给自动插帧和缩放比例留位，长对象名在剩余空间内省略。
+fn draw_viewport_overlay_text(ui: &egui::Ui, rect: Rect, app: &SericApp) {
+    let pal = theme::palette();
+    let painter = ui.painter_at(rect);
     let lang = app.config.language;
     let wm = app.work_mode();
     let (mode_text, mode_col, mode_svg) = match wm {
         WorkMode::Setup => (lang.text("物体", "Object"), theme::palette().accent_warm, SvgIcon::Setup),
         WorkMode::Animate if app.is_animate_deform_active() => (
-            lang.text("动画 · 变形帧", "Animate · FFD"),
+            lang.text("变形帧", "FFD keys"),
             Color32::from_rgb(76, 178, 255),
             SvgIcon::MeshVertex,
         ),
@@ -474,15 +487,7 @@ fn draw_viewport_overlay_text(painter: &egui::Painter, rect: Rect, app: &SericAp
     } else {
         String::new()
     };
-    let auto_tag = if app.view.mode == EditorMode::Animate && app.document.auto_key {
-        if app.document.auto_key_bake_ik {
-            "   ● AUTO-KEY(IK+链)"
-        } else {
-            "   ● AUTO-KEY"
-        }
-    } else {
-        ""
-    };
+    let auto_key = app.view.mode == EditorMode::Animate && app.document.auto_key;
     let slot_tag = if (wm == WorkMode::MeshEdit || app.is_animate_deform_active())
         && let Some(si) = app.selection.selected_slot
         && let Some(slot) = app.document.skeleton.slots.get(si)
@@ -501,104 +506,73 @@ fn draw_viewport_overlay_text(painter: &egui::Painter, rect: Rect, app: &SericAp
     } else {
         String::new()
     };
-    let compact = rect.width() < 780.0;
-    let info = if compact {
-        format!("{mode_text}  ·  {bone_name}  {:.0}%{auto_tag}", app.view.zoom * 100.0)
+    let info = if rect.width() < 420.0 {
+        format!("{mode_text}   {bone_name}")
     } else {
-        format!(
-            "{mode_text}   {anim_name}   {}: {bone_name}{role_tag}{slot_tag}   {:.0}%{auto_tag}",
-            lang.text("骨骼", "Bone"),
-            app.view.zoom * 100.0
-        )
+        format!("{mode_text}   {anim_name}   {}  {bone_name}{role_tag}{slot_tag}", lang.text("骨骼", "Bone"))
     };
-    let pal = theme::palette();
-    let left_offset = if app.active_page().show_toolbar {
-        (8.0 + 32.0 * pal.button_scale + 18.0).round()
-    } else {
-        12.0
-    };
-    let galley = painter.layout_no_wrap(info, egui::FontId::proportional(11.5), pal.text_primary);
-    let max_pill_w = (rect.width() - left_offset - 340.0).max(140.0);
-    let pill = Rect::from_min_size(
-        Pos2::new(rect.left() + left_offset, rect.top() + 8.0),
-        Vec2::new((galley.size().x + 28.0).min(max_pill_w), 24.0),
-    );
-    let pill_border = if wm == WorkMode::MeshEdit || wm == WorkMode::WeightPaint || app.is_animate_deform_active() {
-        mode_col
-    } else if app.view.mode == EditorMode::Animate && app.document.auto_key {
-        theme::AUTO_KEY_RED
-    } else {
-        pal.border_subtle
-    };
-    let pill_bg = if pal.is_light {
-        Color32::from_rgba_unmultiplied(pal.bg_subpanel.r(), pal.bg_subpanel.g(), pal.bg_subpanel.b(), 238)
-    } else {
-        Color32::from_rgba_unmultiplied(pal.bg_header.r(), pal.bg_header.g(), pal.bg_header.b(), 228)
-    };
-    painter.rect_filled(pill, CornerRadius::same(5), pill_bg);
-    painter.rect_stroke(
-        pill,
-        CornerRadius::same(5),
-        Stroke::new(1.1_f32, pill_border),
-        egui::StrokeKind::Inside,
-    );
-    svg_icons::paint_svg(
-        painter,
-        Rect::from_center_size(Pos2::new(pill.left() + 12.0, pill.center().y), Vec2::splat(13.0)),
-        mode_svg,
-        if app.view.mode == EditorMode::Animate && app.document.auto_key && wm == WorkMode::Animate {
-            theme::AUTO_KEY_RED
+    let font = egui::FontId::proportional((pal.font_size - 1.0).max(10.0));
+    let zoom = format!("{:.0}%", app.view.zoom * 100.0);
+    let status = if auto_key {
+        let label = if app.document.auto_key_bake_ik {
+            lang.text("自动插帧 + IK 链", "Auto key + IK chain")
         } else {
-            mode_col
-        },
-    );
-    painter.galley(
-        Pos2::new(pill.left() + 23.0, pill.center().y - galley.size().y * 0.5),
-        galley,
-        pal.text_primary,
-    );
+            lang.text("自动插帧", "Auto key")
+        };
+        if rect.width() < 210.0 { label.to_owned() } else { format!("{label}    {zoom}") }
+    } else {
+        zoom
+    };
+    let indicator = theme::fitted_text(ui, &status, font.clone(), pal.text_primary, rect.width() - 26.0, 1);
+    let gap = if auto_key { 22.0 } else { 12.0 };
+    let available = rect.width() - indicator.size().x - gap - 32.0;
+    let name = theme::fitted_text(ui, &info, font, pal.text_primary, available, 1);
+    let show_name = available > 36.0;
+    let name_w = if show_name { 23.0 + name.size().x } else { 0.0 };
+    let height = (indicator.size().y + 9.0).max(24.0);
+    let width = (name_w + gap + indicator.size().x + 9.0).min(rect.width());
+    let bar = Rect::from_min_size(rect.min, Vec2::new(width, height));
+    painter.rect_filled(bar, 3.0, pal.bg_header.gamma_multiply(0.94));
+    let cy = bar.center().y;
+    if show_name {
+        let icon = Rect::from_center_size(Pos2::new(bar.left() + 12.0, cy), Vec2::splat(13.0));
+        svg_icons::paint_svg(&painter, icon, mode_svg, theme::ink_color(mode_col));
+        painter.galley(Pos2::new(bar.left() + 23.0, cy - name.size().y * 0.5), name, pal.text_primary);
+    }
+    let x = bar.right() - indicator.size().x - 9.0;
+    if auto_key {
+        painter.circle_filled(Pos2::new(x - 8.0, cy), 3.5, theme::AUTO_KEY_RED);
+    }
+    painter.galley(Pos2::new(x, cy - indicator.size().y * 0.5), indicator, pal.text_primary);
 
     // 紧贴顶部 HUD 下方展示实时自动插帧反馈 / IK 重定向 / 未 K 帧脏修改提醒
     let sub_banner: Option<(String, Color32)> = if let Some((src_b, tgt_b, _)) = app.view.active_ik_redirect {
         let src_n = app.document.skeleton.bones.get(src_b).map(|b| b.name.as_str()).unwrap_or("-");
         let tgt_n = app.document.skeleton.bones.get(tgt_b).map(|b| b.name.as_str()).unwrap_or("-");
         Some((
-            format!("IK 重定向：拖拽 {src_n} → 驱动目标骨 {tgt_n}"),
+            format!("{}  {src_n} → {tgt_n}", lang.text("IK 重定向", "IK redirect")),
             Color32::from_rgb(76, 224, 198),
         ))
     } else if let Some((msg, _)) = &app.document.auto_key_feedback {
         Some((msg.clone(), theme::AUTO_KEY_RED))
     } else if app.view.mode == EditorMode::Animate && !app.document.dirty_bones.is_empty() {
-        Some((
-            format!("有 {} 根骨骼改动尚未写入关键帧（按 I 写入）", app.document.dirty_bones.len()),
-            theme::palette().accent_warm,
-        ))
+        let count = app.document.dirty_bones.len();
+        let label = format!("{count} {}", lang.text("根骨骼尚未插帧", "bones with unkeyed edits"));
+        Some((app.config.keymap.tooltip(&label, crate::config::keymap::ShortcutAction::InsertKeyframe), pal.accent_warm))
     } else {
         None
     };
 
     if let Some((text, accent)) = sub_banner {
-        let g = painter.layout_no_wrap(text, egui::FontId::proportional(11.0), Color32::WHITE);
+        let g = theme::fitted_text(ui, &text, egui::FontId::proportional(pal.font_size - 1.0),
+            pal.text_primary, rect.width() - 18.0, 2);
         let sub_rect = Rect::from_min_size(
-            Pos2::new(pill.left(), pill.bottom() + 4.0),
-            Vec2::new(g.size().x + 18.0, 21.0),
+            Pos2::new(bar.left(), bar.bottom() + 4.0),
+            Vec2::new(g.size().x + 18.0, g.size().y + 8.0),
         );
-        painter.rect_filled(
-            sub_rect,
-            CornerRadius::same(4),
-            theme::palette().bg_elevated,
-        );
-        painter.rect_stroke(
-            sub_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, accent),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(
-            Pos2::new(sub_rect.left() + 9.0, sub_rect.center().y - g.size().y * 0.5),
-            g,
-            Color32::WHITE,
-        );
+        painter.rect_filled(sub_rect, 3.0, pal.bg_elevated);
+        painter.rect_filled(Rect::from_min_size(sub_rect.min, Vec2::new(2.0, sub_rect.height())), 0.0, accent);
+        painter.galley(sub_rect.min + Vec2::new(9.0, 4.0), g, pal.text_primary);
     }
 }
 
@@ -640,15 +614,11 @@ fn draw_hovered_slot_tag(
     draw_tag_pill(painter, rect, cursor, label, Color32::from_rgb(76, 224, 198));
 }
 
-// 视口右上角悬浮叠加层快切胶囊条（全 SVG 齐高按钮，视觉规整统一）
-fn show_viewport_overlays_bar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect) {
+//绘制视图开关并返回工具栏实际占用范围。
+fn show_viewport_overlays_bar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect) -> Rect {
     let pal = theme::palette();
     let right_top = Pos2::new(viewport_rect.right() - 10.0, viewport_rect.top() + 8.0);
-    let bar_bg = if pal.is_light {
-        Color32::from_rgba_unmultiplied(pal.bg_subpanel.r(), pal.bg_subpanel.g(), pal.bg_subpanel.b(), 238)
-    } else {
-        theme::palette().bg_elevated
-    };
+    let bar_bg = pal.bg_header;
     let bar_resp = egui::Area::new(egui::Id::new("viewport_overlays_bar"))
         .pivot(egui::Align2::RIGHT_TOP)
         .fixed_pos(right_top)
@@ -656,7 +626,7 @@ fn show_viewport_overlays_bar(app: &mut SericApp, ui: &mut egui::Ui, viewport_re
             egui::Frame::new()
                 .fill(bar_bg)
                 .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(3))
                 .inner_margin(Margin::symmetric(5, 3))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -1057,6 +1027,7 @@ fn show_viewport_overlays_bar(app: &mut SericApp, ui: &mut egui::Ui, viewport_re
                 });
         });
     app.record_tutorial_target("viewport_overlays", bar_resp.response.rect);
+    bar_resp.response.rect
 }
 
 // 视口右上角悬浮洋葱皮实时参数设置弹窗（直接修改显示层级、透明度、前后层数、帧间隔与配色）
@@ -1250,7 +1221,7 @@ fn show_fade_popover(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect)
 }
 
 // 视口左侧悬浮 T-Panel 工具条（按四大隔离模式完全切换专属 SVG 工具集，杜绝跨模式混淆）
-fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect) {
+fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: Rect) -> Rect {
     let wm = app.work_mode();
     let border_col = match wm {
         WorkMode::Setup => theme::palette().accent_warm,
@@ -1259,19 +1230,15 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
         WorkMode::WeightPaint => Color32::from_rgb(196, 78, 132),
     };
     let pal = theme::palette();
-    let tb_bg = if pal.is_light {
-        Color32::from_rgba_unmultiplied(pal.bg_subpanel.r(), pal.bg_subpanel.g(), pal.bg_subpanel.b(), 238)
-    } else {
-        Color32::from_rgba_unmultiplied(pal.bg_header.r(), pal.bg_header.g(), pal.bg_header.b(), 232)
-    };
+    let tb_bg = pal.bg_header;
     let bar_pos = Pos2::new(viewport_rect.left() + 8.0, viewport_rect.top() + 8.0);
     let tb_resp = egui::Area::new(egui::Id::new("seric_viewport_toolbar"))
         .fixed_pos(bar_pos)
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
                 .fill(tb_bg)
-                .stroke(Stroke::new(1.1_f32, border_col))
-                .corner_radius(CornerRadius::same(6))
+                .stroke(Stroke::new(1.0_f32, pal.border_subtle))
+                .corner_radius(CornerRadius::same(3))
                 .inner_margin(Margin::same(4))
                 .show(ui, |ui| {
                     let lang = app.config.language;
@@ -1776,6 +1743,7 @@ fn show_floating_toolbar(app: &mut SericApp, ui: &mut egui::Ui, viewport_rect: R
                 });
         });
     app.record_tutorial_target("viewport_t_panel", tb_resp.response.rect);
+    tb_resp.response.rect
 }
 
 fn toggle_fade_popover(app: &mut SericApp) {

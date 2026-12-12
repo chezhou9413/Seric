@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 4,
-  "VersionName": "0.0.4",
+  "Version": 5,
+  "VersionName": "0.0.5",
   "FriendlyName": "丝线 Seric 2D Runtime",
   "Description": "开源免费跨引擎 2D 骨骼与动效 Unreal Engine 5 运行时插件",
   "Category": "Animation",

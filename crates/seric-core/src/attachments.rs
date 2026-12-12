@@ -36,6 +36,60 @@ impl AttachmentLocation {
     }
 }
 
+//按皮肤和插槽保留原条目顺序，同一插槽的命名附件仍按动画即时选择。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AttachmentIndex {
+    skins: Vec<std::collections::HashMap<usize, Vec<usize>>>,
+    pub slots: usize,
+    pub skin_count: usize,
+    pub particles: bool,
+    pub trails: bool,
+}
+
+impl AttachmentIndex {
+    //拓扑变更时重建，动态换装覆盖由实例另外处理。
+    pub fn build(data: &SkeletonData) -> Self {
+        let mut index = Self { slots: data.slots.len(), skin_count: data.skins.len(), ..Self::default() };
+        for skin in &data.skins {
+            let mut entries = std::collections::HashMap::<usize, Vec<usize>>::new();
+            for (i, entry) in skin.entries.iter().enumerate() {
+                entries.entry(entry.slot_index).or_default().push(i);
+            }
+            index.skins.push(entries);
+        }
+        for att in data.attachments() {
+            match att {
+                Attachment::Particle(_) => index.particles = true,
+                Attachment::Trail(_) => index.trails = true,
+                _ => {}
+            }
+        }
+        index
+    }
+
+    //后加入的皮肤优先，皮肤未命中时使用插槽自带附件。
+    pub fn resolve<'a>(&self, data: &'a SkeletonData, slot: usize, skins: &[usize],
+        target: Option<&Option<String>>) -> Option<&'a Attachment> {
+        let name = match target {
+            Some(target) => Some(target.as_deref()?),
+            None => None,
+        };
+        for &s in skins.iter().rev() {
+            let Some(skin) = data.skins.get(s) else { continue };
+            if let Some(candidates) = self.skins.get(s).and_then(|map| map.get(&slot)) {
+                for &i in candidates {
+                    if let Some(entry) = skin.entries.get(i)
+                        && entry.slot_index == slot && name.is_none_or(|n| entry.attachment.name() == n)
+                    {
+                        return Some(&entry.attachment);
+                    }
+                }
+            }
+        }
+        data.attachment_location_for_skins(slot, &[], target).map(|location| location.get(data))
+    }
+}
+
 impl SkeletonData {
     //按单皮肤和附件轨道解析工程中的实际附件，隐藏帧返回空。
     pub fn attachment_location(

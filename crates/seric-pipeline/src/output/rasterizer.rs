@@ -4,12 +4,37 @@ use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, Frame, Rgba, RgbaImage};
 use seric_core::{BlendMode, Color, RenderVertex, SkeletonData, SkeletonInstance, build_render_data};
 use std::collections::HashMap;
-use std::fs::File;
+use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 use std::path::Path;
+
+//渲染线程只在每帧边界发布进度并检查取消。
+#[derive(Debug, Default)]
+pub struct ExportProgress {
+    completed: AtomicUsize,
+    total: AtomicUsize,
+    cancelled: AtomicBool,
+}
+
+impl ExportProgress {
+    //返回已交给编码器的帧数和总帧数。
+    pub fn frames(&self) -> (usize, usize) {
+        (self.completed.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+    }
+
+    //请求停止预热、渲染和外部编码器。
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub(super) fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
 
 // 媒体光栅导出高级配置
 #[derive(Debug, Clone)]
 pub struct ExportOptions {
+    pub progress: Option<Arc<ExportProgress>>,
     pub anim_index: usize,
     pub fps: u32,
     pub width: u32,
@@ -38,6 +63,7 @@ pub struct ExportOptions {
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
+            progress: None,
             anim_index: 0,
             fps: 24,
             width: 512,
@@ -95,21 +121,8 @@ pub fn export_png_sequence(
     std::fs::create_dir_all(out_dir).map_err(|e| format!("创建输出目录失败: {e}"))?;
 
     validate_options(&opts)?;
-    let textures = load_cpu_textures(skeleton)?;
-    let (fps, t_start, _span, sim_dt, frame_count) = compute_time_plan(anim.duration, &opts, 120);
+    let (fps, _, _, _, frame_count) = compute_time_plan(anim.duration, &opts, 120);
     let mut sheet = opts.export_spritesheet.then(|| create_spritesheet(&opts, frame_count)).transpose()?;
-    let framing = compute_framing(skeleton, opts.anim_index, t_start, frame_count, sim_dt, &opts);
-
-    let mut inst = SkeletonInstance::new(skeleton);
-    inst.set_animation(skeleton, Some(opts.anim_index), true);
-    inst.evaluate_at(skeleton, t_start);
-    if opts.physics_warmup && needs_sim_warmup(skeleton) {
-        for _ in 0..frame_count {
-            inst.update(skeleton, sim_dt);
-        }
-        inst.evaluate_at_preserving_sim(skeleton, t_start);
-    }
-
     let prefix = if opts.frame_prefix.trim().is_empty() {
         "frame_"
     } else {
@@ -117,20 +130,17 @@ pub fn export_png_sequence(
     };
     let digits = opts.frame_digits.clamp(2, 6);
 
-    for i in 0..frame_count {
-        if i > 0 {
-            inst.update(skeleton, sim_dt);
-        }
-        build_render_data(skeleton, &mut inst);
-        let img = rasterize_frame_aa(&inst, &textures, &opts, framing);
+    render_animation_frames(skeleton, &opts, 120, |i, img| {
         let path = out_dir.join(format!("{prefix}{:0digits$}.png", i + 1));
-        img.save(&path)
-            .map_err(|e| format!("写入帧图片 '{}' 失败: {e}", path.display()))?;
+        crate::atomic_file::replace_file(&path, |file| {
+            img.write_to(file, image::ImageFormat::Png).map_err(std::io::Error::other)
+        }).map_err(|e| format!("写入帧图片 '{}' 失败: {e}", path.display()))?;
         if let Some((target, cols)) = &mut sheet {
             let ix = i as u32;
             image::imageops::replace(target, &img, i64::from(ix % *cols * opts.width), i64::from(ix / *cols * opts.height));
         }
-    }
+        Ok(())
+    })?;
     if let Some((target, cols)) = sheet {
         write_spritesheet(&target, &opts, frame_count, cols, out_dir, prefix, fps)?;
     }
@@ -155,55 +165,24 @@ pub fn export_gif(
     }
 
     validate_options(&opts)?;
-    let textures = load_cpu_textures(skeleton)?;
-    let (fps, t_start, _span, sim_dt, frame_count) = compute_time_plan(anim.duration, &opts, 50);
+    let (fps, _, _, _, frame_count) = compute_time_plan(anim.duration, &opts, 50);
     let delay_ms = (1000 / fps).max(20);
-    let framing = compute_framing(skeleton, opts.anim_index, t_start, frame_count, sim_dt, &opts);
-
-    let file = File::create(out_path).map_err(|e| format!("创建 GIF 文件失败: {e}"))?;
-    let speed = opts.gif_speed.clamp(1, 30);
-    let mut encoder = GifEncoder::new_with_speed(file, speed);
-    let repeat = if opts.gif_repeat == 0 {
-        Repeat::Infinite
-    } else {
-        Repeat::Finite(opts.gif_repeat)
-    };
-    encoder
-        .set_repeat(repeat)
-        .map_err(|e| format!("设置 GIF 循环失败: {e}"))?;
-
-    let mut inst = SkeletonInstance::new(skeleton);
-    inst.set_animation(skeleton, Some(opts.anim_index), true);
-    inst.evaluate_at(skeleton, t_start);
-    if opts.physics_warmup && needs_sim_warmup(skeleton) {
-        for _ in 0..frame_count {
-            inst.update(skeleton, sim_dt);
-        }
-        inst.evaluate_at_preserving_sim(skeleton, t_start);
-    }
-
-    let transparent_bg = opts.bg_rgba[3] == 0;
-    for i in 0..frame_count {
-        if i > 0 {
-            inst.update(skeleton, sim_dt);
-        }
-        build_render_data(skeleton, &mut inst);
-        let mut img = rasterize_frame_aa(&inst, &textures, &opts, framing);
-        if transparent_bg {
-            // GIF 仅支持 1-bit 透明通道，按阈值清理半透边缘避免黑边残影
-            for p in img.pixels_mut() {
-                if p[3] < 128 {
-                    *p = Rgba([0, 0, 0, 0]);
-                } else {
-                    p[3] = 255;
+    crate::atomic_file::replace_file(out_path, |file| {
+        let mut encoder = GifEncoder::new_with_speed(file, opts.gif_speed.clamp(1, 30));
+        let repeat = if opts.gif_repeat == 0 { Repeat::Infinite } else { Repeat::Finite(opts.gif_repeat) };
+        encoder.set_repeat(repeat).map_err(std::io::Error::other)?;
+        render_animation_frames(skeleton, &opts, 50, |i, mut img| {
+            if opts.bg_rgba[3] == 0 {
+                //GIF 只支持二值透明度。
+                for p in img.pixels_mut() {
+                    if p[3] < 128 { *p = Rgba([0, 0, 0, 0]); } else { p[3] = 255; }
                 }
             }
-        }
-        let frame = Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(delay_ms, 1));
-        encoder
-            .encode_frame(frame)
-            .map_err(|e| format!("编码 GIF 第 {} 帧失败: {e}", i + 1))?;
-    }
+            let frame = Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(delay_ms, 1));
+            encoder.encode_frame(frame).map_err(|e| format!("编码 GIF 第 {} 帧失败：{e}", i + 1))
+        }).map_err(std::io::Error::other)?;
+        Ok(())
+    }).map_err(|err| format!("导出 GIF 失败：{err}"))?;
     Ok(frame_count)
 }
 
@@ -267,6 +246,15 @@ pub(crate) fn render_animation_frames(
     validate_options(opts)?;
     let textures = load_cpu_textures(skeleton)?;
     let (fps, t_start, _span, sim_dt, frame_count) = compute_time_plan(anim.duration, opts, max_fps);
+    let progress = |done| -> Result<(), String> {
+        if let Some(p) = &opts.progress {
+            if p.cancelled() { return Err("导出已取消".into()); }
+            p.total.store(frame_count, Ordering::Relaxed);
+            p.completed.store(done, Ordering::Relaxed);
+        }
+        Ok(())
+    };
+    progress(0)?;
     let framing = compute_framing(skeleton, opts.anim_index, t_start, frame_count, sim_dt, opts);
 
     let mut inst = SkeletonInstance::new(skeleton);
@@ -274,12 +262,14 @@ pub(crate) fn render_animation_frames(
     inst.evaluate_at(skeleton, t_start);
     if opts.physics_warmup && needs_sim_warmup(skeleton) {
         for _ in 0..frame_count {
+            progress(0)?;
             inst.update(skeleton, sim_dt);
         }
         inst.evaluate_at_preserving_sim(skeleton, t_start);
     }
 
     for i in 0..frame_count {
+        progress(i)?;
         if i > 0 {
             inst.update(skeleton, sim_dt);
         }
@@ -287,6 +277,7 @@ pub(crate) fn render_animation_frames(
         let img = rasterize_frame_aa(&inst, &textures, opts, framing);
         on_frame(i, img)?;
     }
+    progress(frame_count)?;
     Ok((fps, frame_count))
 }
 
@@ -506,7 +497,7 @@ fn downsample_2x(hi: &RgbaImage) -> RgbaImage {
 }
 
 //每帧直接写入雪碧图中的对应位置，整段动画共用一个输出缓冲区。
-fn create_spritesheet(opts: &ExportOptions, count: usize) -> Result<(RgbaImage, u32), String> {
+pub(super) fn create_spritesheet(opts: &ExportOptions, count: usize) -> Result<(RgbaImage, u32), String> {
     let count = u32::try_from(count).map_err(|_| "雪碧图帧数超限")?;
     let cols = if opts.spritesheet_cols > 0 { opts.spritesheet_cols.min(count) } else { (f64::from(count).sqrt().ceil() as u32).max(1) };
     let width = opts.width.checked_mul(cols).ok_or("雪碧图宽度超限")?;

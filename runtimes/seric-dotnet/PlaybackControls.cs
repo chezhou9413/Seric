@@ -67,6 +67,41 @@ public sealed partial class SericPlayer
     //读取这一帧的事件快照，订阅回调时也可直接接收。
     public SericPlaybackEvent[] GetPlaybackEvents() => Command(new {op="events"}).Deserialize<SericPlaybackEvent[]>(Json)!;
 
+    //把本帧要修改的姿态参数作为一条原生命令提交，统一求解并更新网格。
+    public void ApplyControls(Action<PoseBatch> edit)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        var batch = new PoseBatch();
+        edit(batch);
+        if (batch.Commands.Count > 0) Apply(new { op = "controlBatch", commands = batch.Commands });
+    }
+
+    //批量中的修改在回调返回后一起生效。
+    public sealed class PoseBatch
+    {
+        internal readonly List<object> Commands = new();
+
+        //指定局部缩放和斜切。
+        public void SetBoneChannels(string bone, float[]? scale, float[]? shear) =>
+            Commands.Add(new { op = "boneChannels", bone, scale, shear });
+
+        //指定角色空间的位置和朝向。
+        public void SetBoneTarget(string bone, float[]? position, float? rotation) =>
+            Commands.Add(new { op = "boneTarget", bone, position, rotation });
+
+        //设置约束混合量。
+        public void SetConstraintMix(string constraint, float? mix) =>
+            Commands.Add(new { op = "constraintMix", constraint, mix });
+
+        //设置插槽乘色。
+        public void SetSlotTint(string slot, float[]? color) =>
+            Commands.Add(new { op = "slotTint", slot, color });
+
+        //选择插槽附件。
+        public void SetSlotAttachment(string slot, string? attachment) =>
+            Commands.Add(new { op = "slotAttachment", slot, attachment });
+    }
+
     //按角色局部像素和角度驱动骨骼，取消的通道恢复动画。
     public void SetBoneTarget(string bone,float[]? position,float? rotation) => Apply(new {op="boneTarget",bone,position,rotation});
 

@@ -112,6 +112,33 @@ fn start_state_machine_playtest(app: &mut SericApp) {
 
 // 渲染「动画状态机与试玩台」窗口主体
 pub fn show_state_machine_window(app: &mut SericApp, ui: &mut egui::Ui) {
+    let before = app.document.skeleton.state_machine.clone();
+    let revision = app.document.history.revision();
+    draw_state_machine(app, ui);
+    let key = egui::Id::new(("sm_edit", app.document.id));
+    let gesture = ui.ctx().dragged_id().or_else(|| ui.memory(|m| m.focused()));
+    let previous = ui.data(|data| data.get_temp::<(egui::Id, u64)>(key));
+    let changed = before != app.document.skeleton.state_machine;
+    if changed && revision == app.document.history.revision() {
+        if gesture.is_some_and(|id| previous == Some((id, revision))) {
+            app.document.history.continue_edit();
+        } else {
+            let mut snapshot = app.document.skeleton.clone();
+            snapshot.state_machine = before;
+            app.document.history.record(snapshot);
+        }
+    }
+    ui.data_mut(|data| {
+        if let Some(id) = gesture && (changed || previous == Some((id, revision))) {
+            data.insert_temp(key, (id, app.document.history.revision()));
+        } else {
+            data.remove::<(egui::Id, u64)>(key);
+        }
+    });
+}
+
+//绘制状态机工具栏、画布与属性区。
+fn draw_state_machine(app: &mut SericApp, ui: &mut egui::Ui) {
     let lang = app.config.language;
     let pal = theme::palette();
     let mut ui_st = load_sm_ui(ui.ctx());
@@ -579,12 +606,26 @@ fn show_sm_params_and_playtest(app: &mut SericApp, ui: &mut egui::Ui, ui_st: &mu
                                 Vec2::new(avail, theme::form_row_height()),
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    theme::parameter_slider(ui, value, *min..=*max, &p.name);
+                                    if app.panels.state_machine_playtest {
+                                        let rt = &mut app.document.instance.state_machine_rt;
+                                        let mut v = rt.float_overrides.iter().find(|(k, _)| k == &p.name).map_or(*value, |(_, v)| *v);
+                                        if theme::parameter_slider(ui, &mut v, *min..=*max, &p.name).changed() {
+                                            rt.set_float(&p.name, v);
+                                        }
+                                    } else {
+                                        theme::parameter_slider(ui, value, *min..=*max, &p.name);
+                                    }
                                 },
                             );
                         }
                         StateParamKind::Bool { value, .. } => {
-                            ui.checkbox(value, &p.name);
+                            if app.panels.state_machine_playtest {
+                                let rt = &mut app.document.instance.state_machine_rt;
+                                let mut v = rt.bool_overrides.iter().find(|(k, _)| k == &p.name).map_or(*value, |(_, v)| *v);
+                                if ui.checkbox(&mut v, &p.name).changed() { rt.set_bool(&p.name, v); }
+                            } else {
+                                ui.checkbox(value, &p.name);
+                            }
                         }
                         StateParamKind::Trigger => {
                             let btn_w = (ui.available_width() - 28.0).max(80.0);

@@ -849,7 +849,7 @@ fn insert_key_at_playhead(app: &mut SericApp, ch: CurveChannel) {
         .document
         .curve_editor
         .active_target(app.selection.selected_bone, &app.document.skeleton);
-    let time = (app.document.instance.time * 100.0).round() / 100.0;
+    let time = app.document.instance.time;
     let val = sample_channel_value(&app.document.skeleton, ai, target, ch, time).unwrap_or_else(|| {
         match target {
             CurveTarget::Bone(bi) => app

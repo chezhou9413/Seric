@@ -6,7 +6,7 @@ use crate::runtime::SkeletonInstance;
 use serde::{Deserialize, Serialize};
 
 // 状态机参数类型（浮点 / 布尔 / 一次性触发器）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StateParamKind {
     Float {
         value: f32,
@@ -22,7 +22,7 @@ pub enum StateParamKind {
 }
 
 // 状态机参数定义
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateParam {
     pub name: String,
     pub kind: StateParamKind,
@@ -73,7 +73,7 @@ impl CompareOp {
 }
 
 // 过渡条件
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TransitionCondition {
     Float {
         param: String,
@@ -90,14 +90,14 @@ pub enum TransitionCondition {
 }
 
 // 1D 动画混合树停靠点（如 speed: 0.0 -> Idle, 0.5 -> Walk, 1.0 -> Run）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Blend1DStop {
     pub threshold: f32,
     pub anim_index: usize,
 }
 
 // 一维混合树配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlendTree1D {
     pub param: String,
     #[serde(default)]
@@ -105,7 +105,7 @@ pub struct BlendTree1D {
 }
 
 // 状态机单个状态节点
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnimStateNode {
     pub name: String,
     pub anim_index: usize,
@@ -122,7 +122,7 @@ pub struct AnimStateNode {
 }
 
 // 状态之间的有向过渡连线
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateTransition {
     pub from_state: usize,
     pub to_state: usize,
@@ -137,7 +137,7 @@ pub struct StateTransition {
 }
 
 // 试玩台键盘按键规则（用于编辑器内直接用键盘驱动角色试玩）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PlaytestKeyAction {
     HoldFloat {
         param: String,
@@ -154,7 +154,7 @@ pub enum PlaytestKeyAction {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaytestKeyRule {
     pub key_name: String,
     pub label: String,
@@ -162,7 +162,7 @@ pub struct PlaytestKeyRule {
 }
 
 // 完整状态机资产数据
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateMachineData {
     pub name: String,
     #[serde(default)]

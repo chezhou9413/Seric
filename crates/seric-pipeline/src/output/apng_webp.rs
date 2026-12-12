@@ -1,11 +1,11 @@
 // 纯 Rust 原生 APNG 动图、FFmpeg 动态 WebP 与独立雪碧图（PNG + JSON 清单）导出器
 
-use super::rasterizer::{ExportOptions, check_image_size, render_animation_frames, validate_options};
+use super::rasterizer::{ExportOptions, compute_time_plan, create_spritesheet, render_animation_frames, validate_options};
 use super::video_export::ffmpeg_path;
 use image::codecs::png::PngEncoder;
-use image::{ColorType, ImageEncoder, RgbaImage};
+use image::{ColorType, ImageEncoder};
 use seric_core::SkeletonData;
-use std::io::{Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -20,70 +20,67 @@ pub fn export_apng(
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建 APNG 输出目录失败: {e}"))?;
     }
-    let mut frames: Vec<RgbaImage> = Vec::new();
-    let (fps, frame_count) = render_animation_frames(skeleton, &opts, 60, |_i, img| {
-        frames.push(img);
-        Ok(())
-    })?;
-    if frames.is_empty() {
-        return Err("没有可编码的动画帧".to_string());
-    }
-
+    validate_options(&opts)?;
+    let anim = skeleton.animations.get(opts.anim_index).ok_or("无效动画索引")?;
+    let (fps, _, _, _, frame_count) = compute_time_plan(anim.duration, &opts, 60);
+    let count = u32::try_from(frame_count).map_err(|_| "APNG 帧数超限")?;
     let width = opts.width;
     let height = opts.height;
     let delay_den = fps.clamp(1, 60) as u16;
     let delay_num = 1u16;
     let num_plays = u32::from(opts.gif_repeat);
 
-    let mut out = Vec::with_capacity(frames.len() * (width as usize * height as usize / 8).max(1024));
-    out.extend_from_slice(&PNG_SIG);
+    crate::atomic_file::replace_file(out_path, |file| {
+        let mut out = io::BufWriter::new(file);
+        out.write_all(&PNG_SIG)?;
+        let mut seq_num: u32 = 0;
+        render_animation_frames(skeleton, &opts, 60, |idx, img| {
+            let mut png_buf = Vec::new();
+            PngEncoder::new(&mut png_buf)
+                .write_image(img.as_raw(), width, height, ColorType::Rgba8.into())
+                .map_err(|e| format!("编码 APNG 第 {} 帧失败: {e}", idx + 1))?;
+            let (ihdr, idats) = extract_png_ihdr_and_idat(&png_buf)?;
 
-    let mut seq_num: u32 = 0;
-    for (idx, img) in frames.iter().enumerate() {
-        let mut png_buf = Vec::new();
-        PngEncoder::new(&mut png_buf)
-            .write_image(img.as_raw(), width, height, ColorType::Rgba8.into())
-            .map_err(|e| format!("编码 APNG 第 {} 帧失败: {e}", idx + 1))?;
-        let (ihdr, idats) = extract_png_ihdr_and_idat(&png_buf)?;
-
-        if idx == 0 {
-            write_chunk(&mut out, *b"IHDR", &ihdr);
-            let mut actl = Vec::with_capacity(8);
-            actl.extend_from_slice(&(frame_count as u32).to_be_bytes());
-            actl.extend_from_slice(&num_plays.to_be_bytes());
-            write_chunk(&mut out, *b"acTL", &actl);
-        }
-
-        // 每帧控制块 fcTL（dispose_op=1 背景清空，blend_op=0 直接覆盖，避免残影叠加）
-        let mut fctl = Vec::with_capacity(26);
-        fctl.extend_from_slice(&seq_num.to_be_bytes());
-        seq_num += 1;
-        fctl.extend_from_slice(&width.to_be_bytes());
-        fctl.extend_from_slice(&height.to_be_bytes());
-        fctl.extend_from_slice(&0u32.to_be_bytes());
-        fctl.extend_from_slice(&0u32.to_be_bytes());
-        fctl.extend_from_slice(&delay_num.to_be_bytes());
-        fctl.extend_from_slice(&delay_den.to_be_bytes());
-        fctl.push(1);
-        fctl.push(0);
-        write_chunk(&mut out, *b"fcTL", &fctl);
-
-        if idx == 0 {
-            for idat in idats {
-                write_chunk(&mut out, *b"IDAT", &idat);
+            if idx == 0 {
+                write_chunk(&mut out, *b"IHDR", &ihdr)?;
+                let mut actl = Vec::with_capacity(8);
+                actl.extend_from_slice(&count.to_be_bytes());
+                actl.extend_from_slice(&num_plays.to_be_bytes());
+                write_chunk(&mut out, *b"acTL", &actl)?;
             }
-        } else {
-            for idat in idats {
-                let mut fdat = Vec::with_capacity(4 + idat.len());
-                fdat.extend_from_slice(&seq_num.to_be_bytes());
-                seq_num += 1;
-                fdat.extend_from_slice(&idat);
-                write_chunk(&mut out, *b"fdAT", &fdat);
+
+            // 每帧控制块 fcTL（dispose_op=1 背景清空，blend_op=0 直接覆盖，避免残影叠加）
+            let mut fctl = Vec::with_capacity(26);
+            fctl.extend_from_slice(&seq_num.to_be_bytes());
+            seq_num += 1;
+            fctl.extend_from_slice(&width.to_be_bytes());
+            fctl.extend_from_slice(&height.to_be_bytes());
+            fctl.extend_from_slice(&0u32.to_be_bytes());
+            fctl.extend_from_slice(&0u32.to_be_bytes());
+            fctl.extend_from_slice(&delay_num.to_be_bytes());
+            fctl.extend_from_slice(&delay_den.to_be_bytes());
+            fctl.push(1);
+            fctl.push(0);
+            write_chunk(&mut out, *b"fcTL", &fctl)?;
+
+            if idx == 0 {
+                for idat in idats {
+                    write_chunk(&mut out, *b"IDAT", &idat)?;
+                }
+            } else {
+                for idat in idats {
+                    let mut fdat = Vec::with_capacity(4 + idat.len());
+                    fdat.extend_from_slice(&seq_num.to_be_bytes());
+                    seq_num += 1;
+                    fdat.extend_from_slice(&idat);
+                    write_chunk(&mut out, *b"fdAT", &fdat)?;
+                }
             }
-        }
-    }
-    write_chunk(&mut out, *b"IEND", &[]);
-    crate::write_file_atomic(out_path, &out).map_err(|e| format!("写入 APNG 文件失败: {e}"))?;
+            Ok(())
+        }).map_err(io::Error::other)?;
+        write_chunk(&mut out, *b"IEND", &[]).map_err(io::Error::other)?;
+        out.flush()
+    }).map_err(|err| format!("写入 APNG 失败：{err}"))?;
     Ok(frame_count)
 }
 
@@ -103,7 +100,9 @@ pub fn export_animated_webp(
 
     let fps = opts.fps.clamp(1, 60);
     let size = format!("{}x{}", opts.width, opts.height);
-    let tmp = out_path.with_extension("webp.tmp.webp");
+    let parent = out_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tmp = tempfile::Builder::new().suffix(".webp").tempfile_in(parent)
+        .map_err(|e| format!("创建 WebP 临时文件失败：{e}"))?.into_temp_path();
     let mut cmd = Command::new(ffmpeg);
     cmd.args([
         "-y",
@@ -127,51 +126,11 @@ pub fn export_animated_webp(
         &opts.gif_repeat.to_string(),
     ])
     .arg(&tmp)
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("启动 FFmpeg 编码 WebP 失败: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "无法打开 FFmpeg 标准输入管道".to_string())?;
-    let mut stderr = child.stderr.take();
-
-    let render_res = render_animation_frames(skeleton, &opts, 60, |_i, img| {
-        stdin
-            .write_all(img.as_raw())
-            .map_err(|e| format!("向 FFmpeg 写入 WebP 帧失败: {e}"))
-    });
-    drop(stdin);
-
-    let mut err_text = String::new();
-    if let Some(ref mut se) = stderr {
-        let _ = se.read_to_string(&mut err_text);
-    }
-    let status = child
-        .wait()
-        .map_err(|e| format!("等待 FFmpeg 退出失败: {e}"))?;
-
-    match render_res {
-        Ok((_, count)) if status.success() => {
-            std::fs::rename(&tmp, out_path).or_else(|_| {
-                std::fs::copy(&tmp, out_path)?;
-                std::fs::remove_file(&tmp)
-            }).map_err(|e| format!("保存 WebP 文件失败: {e}"))?;
-            Ok(count)
-        }
-        Ok(_) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(format!("FFmpeg 编码 WebP 失败：{}", err_text.lines().last().unwrap_or("未知错误")))
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    .stdout(Stdio::null());
+    let count = super::video_export::encode_ffmpeg(&mut cmd, skeleton, &opts)
+        .map_err(|err| format!("导出 WebP 失败：{err}"))?;
+    tmp.persist(out_path).map_err(|err| format!("保存 WebP 文件失败：{err}"))?;
+    Ok(count)
 }
 
 // 单独导出单张雪碧图 PNG 与配套帧坐标清单 JSON（不散落零碎单帧文件）
@@ -183,43 +142,25 @@ pub fn export_spritesheet(
     if let Some(parent) = out_png.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建雪碧图输出目录失败: {e}"))?;
     }
-    let mut frames: Vec<RgbaImage> = Vec::new();
-    let (fps, frame_count) = render_animation_frames(skeleton, &opts, 120, |_i, img| {
-        frames.push(img);
-        Ok(())
-    })?;
-    if frames.is_empty() {
-        return Err("没有可拼接的雪碧图帧".to_string());
-    }
-    let cols = if opts.spritesheet_cols > 0 {
-        opts.spritesheet_cols.min(frame_count as u32).max(1)
-    } else {
-        (frame_count as f32).sqrt().ceil().max(1.0) as u32
-    };
+    validate_options(&opts)?;
+    let anim = skeleton.animations.get(opts.anim_index).ok_or("无效动画索引")?;
+    let (fps, _, _, _, frame_count) = compute_time_plan(anim.duration, &opts, 120);
+    let (mut sheet, cols) = create_spritesheet(&opts, frame_count)?;
+    let (sheet_w, sheet_h) = sheet.dimensions();
     let rows = (frame_count as u32).div_ceil(cols);
-    let sheet_w = opts
-        .width
-        .checked_mul(cols)
-        .ok_or_else(|| "雪碧图宽度溢出".to_string())?;
-    let sheet_h = opts
-        .height
-        .checked_mul(rows)
-        .ok_or_else(|| "雪碧图高度溢出".to_string())?;
-    check_image_size(sheet_w, sheet_h)?;
-
-    let mut sheet = RgbaImage::new(sheet_w, sheet_h);
-    for (i, frame) in frames.iter().enumerate() {
+    render_animation_frames(skeleton, &opts, 120, |i, frame| {
         let ix = i as u32;
         image::imageops::replace(
             &mut sheet,
-            frame,
+            &frame,
             i64::from((ix % cols) * opts.width),
             i64::from((ix / cols) * opts.height),
         );
-    }
-    sheet
-        .save(out_png)
-        .map_err(|e| format!("写入雪碧图 '{}' 失败: {e}", out_png.display()))?;
+        Ok(())
+    })?;
+    crate::atomic_file::replace_file(out_png, |file| {
+        sheet.write_to(file, image::ImageFormat::Png).map_err(io::Error::other)
+    }).map_err(|e| format!("写入雪碧图 '{}' 失败：{e}", out_png.display()))?;
 
     let image_name = out_png
         .file_name()
@@ -284,12 +225,13 @@ fn extract_png_ihdr_and_idat(bytes: &[u8]) -> Result<(Vec<u8>, Vec<Vec<u8>>), St
     Ok((ihdr, idats))
 }
 
-fn write_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(&kind);
-    out.extend_from_slice(data);
-    let crc = crc32_ieee(&kind, data);
-    out.extend_from_slice(&crc.to_be_bytes());
+//逐块写入临时文件，内存只保留当前帧的编码数据。
+fn write_chunk(out: &mut impl Write, kind: [u8; 4], data: &[u8]) -> Result<(), String> {
+    out.write_all(&(data.len() as u32).to_be_bytes())
+        .and_then(|_| out.write_all(&kind))
+        .and_then(|_| out.write_all(data))
+        .and_then(|_| out.write_all(&crc32_ieee(&kind, data).to_be_bytes()))
+        .map_err(|e| format!("写入 APNG 数据块失败：{e}"))
 }
 
 fn crc32_ieee(kind: &[u8; 4], data: &[u8]) -> u32 {

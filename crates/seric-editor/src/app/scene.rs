@@ -106,6 +106,11 @@ impl SericApp {
         std::mem::swap(&mut self.document, &mut entry.document);
         std::mem::swap(&mut self.scene.active_offset, &mut entry.offset);
         self.stop_audio_playback();
+        let export = &mut self.panels.export_state;
+        export.anim_index = self.document.instance.current_animation.unwrap_or(0);
+        export.use_time_range = false;
+        export.sample_time = 0.0;
+        export.use_crop_bounds = false;
         self.selection = super::session::EditorSelection::new();
         self.mesh = super::session::MeshTools::new();
         self.physics = super::session::PhysicsTools::new();
@@ -129,6 +134,7 @@ impl SericApp {
             let removed = self.scene.secondary.remove(index);
             self.panels.retarget = Default::default();
             self.status_message = format!("已从场景移除骨架「{}」", removed.document.skeleton.name);
+            self.document.history.record_removal(index, removed);
         }
     }
 
