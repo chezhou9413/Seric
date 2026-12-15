@@ -73,12 +73,14 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
                 <span data-i18n="hero.download">下载编辑器</span>
               </a>
-              <a class="btn btn-secondary" href="#demo">
+              <a class="btn btn-secondary" href="#overview/trailer" id="watch-trailer">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.8v16.4L20 12Z"/></svg>
-                <span data-i18n="hero.explore">在线演示</span>
+                <span data-i18n="hero.watch">观看宣传片</span>
               </a>
             </div>
-            <div class="platforms">Windows &nbsp; / &nbsp; Linux <span data-i18n="hero.license">MIT 开源</span></div>
+            <div class="platforms">Windows &nbsp; / &nbsp; Linux <span data-i18n="hero.license">MIT 开源</span>
+              <a href="#demo"><b data-i18n="hero.explore">在线演示</b> ↗</a>
+            </div>
           </div>
           <div class="portrait">
             <canvas width="1400" height="1270" id="hero-canvas" role="button" tabindex="0" aria-label="摸摸头"></canvas>
@@ -99,6 +101,29 @@
           </div>
         </div>
       </div>
+      <section class="wrap trailer" id="overview/trailer" aria-labelledby="trailer-title">
+        <video id="trailer" width="1920" height="1080" controls playsinline preload="none"
+          poster="./assets/video/seric-robot.webp" src="./assets/video/seric-robot.mp4" aria-labelledby="trailer-title">
+          <a href="./assets/video/seric-robot.mp4" data-i18n="hero.watch">观看宣传片</a>
+        </video>
+        <div>
+          <div class="section-heading">
+            <h2 id="trailer-title" data-i18n="film.title">Seric 功能演示</h2>
+            <span>01:30</span>
+          </div>
+          <div class="chapters">
+            <button type="button" data-at="0"><time>00:00</time><span data-i18n="film.start">打开案例</span></button>
+            <button type="button" data-at="10"><time>00:10</time><span data-i18n="film.bones">骨骼绑定</span></button>
+            <button type="button" data-at="20"><time>00:20</time><span data-i18n="film.mesh">网格蒙皮</span></button>
+            <button type="button" data-at="30"><time>00:30</time><span data-i18n="film.keys">关键帧与曲线</span></button>
+            <button type="button" data-at="40"><time>00:40</time><span data-i18n="film.walk">双足 IK</span></button>
+            <button type="button" data-at="50"><time>00:50</time><span data-i18n="film.physics">弹簧约束</span></button>
+            <button type="button" data-at="58"><time>00:58</time><span data-i18n="film.skins">换装</span></button>
+            <button type="button" data-at="66"><time>01:06</time><span data-i18n="film.jump">跃起挥斩</span></button>
+            <button type="button" data-at="72"><time>01:12</time><span data-i18n="film.export">导出与引擎接入</span></button>
+          </div>
+        </div>
+      </section>
       <section class="wrap gallery">
         <div class="section-heading">
           <h2 data-i18n="hero.gallery">动画案例</h2>

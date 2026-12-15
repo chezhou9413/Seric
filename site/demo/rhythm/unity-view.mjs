@@ -102,7 +102,7 @@ function menuBoard(){
     const name=plate(p,x+22,389,257,93,c.ink);
     name.style.pointerEvents='none';
     plate(name,0,0,5,93,accent);
-    text(name,i===0?'招手 · 轻摆':'展示 · 施法',18,7,215,25,15,accent);
+    text(name,i===0?'招手 · 轻摆':'展示 · 投影',18,7,215,25,15,accent);
     text(name,r,16,27,232,58,28,c.milk);
     const badge=text(p,'',x+451,119,165,35,16,c.soft,'center','badge'+i);badge.style.pointerEvents='none';
     plate(p,x,511,640,7,c.slab,'base'+i).style.pointerEvents='none';

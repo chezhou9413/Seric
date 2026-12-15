@@ -612,7 +612,7 @@ pub(super) fn show_templates_tab(
     }
 }
 
-//演示和模板共用缩略图缓存，横向鱼旗按原比例显示。
+//演示和模板共用缩略图缓存，横向风向袋按原比例显示。
 fn thumbnail(ui: &mut egui::Ui, tpl: &ProjectTemplate, side: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
     if let Some(tex) = builtin_assets::preview_texture_handle(ui.ctx(), tpl.preview) {

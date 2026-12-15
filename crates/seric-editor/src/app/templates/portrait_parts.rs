@@ -1,7 +1,7 @@
 //立绘的网格沿原画分区。同一条接缝两侧使用相同的像素坐标和权重。
 use super::assembly::{fitted, layer};
 use seric_core::{
-    Attachment, BlendMode, BoneWeight, Color, LinkedMeshRef, MeshAttachment, SkeletonData,
+    Attachment, BlendMode, BoneData, BoneWeight, Color, LinkedMeshRef, MeshAttachment, SkeletonData,
     SkinEntry, SlotData, TextureAsset, Vec2, compute_setup_worlds, region_to_mesh,
 };
 
@@ -12,6 +12,30 @@ pub(super) const UNIT: f32 = 0.21875;
 //原点在图像中央，原画向下的像素坐标换算为画布向上的坐标。
 pub(super) fn canvas(x: f32, y: f32) -> Vec2 {
     Vec2::new((x - 512.0) * UNIT, (768.0 - y) * UNIT)
+}
+
+//每行记录原图上的起点和终点。投影到父骨的局部坐标后，骨骼末端仍落在原关节中心。
+pub(super) fn plate_rig(joints: &[(&str, Option<usize>, [i32; 4])]) -> Vec<BoneData> {
+    let axis = |[x, y, end_x, end_y]: [i32; 4]| {
+        Vec2::new((end_x - x) as f32 * UNIT, (y - end_y) as f32 * UNIT)
+    };
+    joints.iter().map(|&(name, parent, points)| {
+        let dir = axis(points);
+        let p = canvas(points[0] as f32, points[1] as f32);
+        let (x, y, angle) = if let Some(i) = parent {
+            let base = joints[i].2;
+            let origin = canvas(base[0] as f32, base[1] as f32);
+            let v = axis(base);
+            let angle = v.y.atan2(v.x);
+            let (sin, cos) = angle.sin_cos();
+            let (dx, dy) = (p.x - origin.x, p.y - origin.y);
+            (dx * cos + dy * sin, dy * cos - dx * sin, angle)
+        } else {
+            (p.x, p.y, 0.0)
+        };
+        let rotation = (dir.y.atan2(dir.x) - angle).to_degrees();
+        super::bone(name, parent, dir.length(), x, y, (rotation + 180.0).rem_euclid(360.0) - 180.0)
+    }).collect()
 }
 
 //分区编号和骨骼权重。两条骨链交界处最多有四根骨骼共同影响顶点。
@@ -38,71 +62,89 @@ fn join(left: Binding, right: Binding, t: f32) -> Binding {
     (if t < 0.5 { left.0 } else { right.0 }, weights)
 }
 
-//发辫沿轮廓分出三段，托鱼的手掌和袖口分别跟随腕、肘。
+//线缆从耳侧伸出，第三节一直带到插头。面罩下方的颈座单独吸收点头位移。
 pub(super) fn dancer(x: f32, y: f32) -> Binding {
-    if x < 402.0 && (x < 240.0 || x + 0.64 * y < 590.0) && y < 787.0 {
-        if y < 195.0 { return bind(0, 2, 3, y - 130.0, 118.0); }
-        if y < 426.0 { return bind(0, 3, 4, y - 320.0, 210.0); }
-        return bind(0, 4, 5, y - 549.0, 230.0);
+    if y < 752.0 && x < (432.0 - 0.46 * y).clamp(168.0, 381.0) {
+        if x > 313.0 { return bind(0, 2, 3, 358.0 - x, 54.0); }
+        if y < 362.0 { return bind(0, 3, 4, 0.68 * (231.0 - x) + 0.73 * (y - 220.0), 156.0); }
+        return bind(0, 4, 5, y - 509.0, 142.0);
     }
-    if x > 569.0 && x < 711.0 && y < 354.0 && x > 462.0 + y * 0.53 {
-        if y < 238.0 { return bind(1, 2, 6, y - 166.0, 128.0); }
-        return bind(1, 6, 7, y - 319.0, 156.0);
+    if x > 625.0 && y < 688.0 {
+        //右前臂从 (679,400) 指向 (760,257)。线缆在 (710,346) 附近从下方穿过。
+        let along = 0.493 * (x - 679.0) - 0.870 * (y - 400.0);
+        let across = 0.870 * (x - 679.0) + 0.493 * (y - 400.0);
+        let arm = if along > 96.0 {
+            bind(3, 13, 14, along - 164.0, 54.0)
+        } else if x > 665.0 {
+            bind(3, 10, 13, x - 679.0 - 0.13 * (y - 400.0), 60.0)
+        } else {
+            bind(3, 1, 10, x - 646.0, 40.0)
+        };
+        if y < 338.0 && across < -20.0 {
+            let cable = if y < 240.0 {
+                bind(1, 2, 6, y - 182.0, 56.0)
+            } else {
+                bind(1, 6, 7, y - 362.0, 170.0)
+            };
+            let edge = blend(-across - 46.0, 42.0) * blend(333.0 - y, 54.0)
+                * blend(x - 587.0 - y * 0.21, 25.0);
+            return join(arm, cable, edge);
+        }
+        if x > 707.0 && y > 336.0 {
+            let cable = if x < 803.0 {
+                bind(1, 6, 7, x - 717.0, 152.0)
+            } else {
+                bind(1, 7, 8, 0.58 * (x - 893.0) + 0.82 * (y - 484.0), 130.0)
+            };
+            return join(arm, cable, blend(across - 55.0, 52.0) * blend(x - 738.0, 58.0));
+        }
+        if y < 454.0 { return arm; }
     }
-    if x > 712.0 && (376.0..714.0).contains(&y) {
-        let cuff = bind(3, 1, 10, x - 661.0, 86.0);
-        let hair = bind(1, 7, 8, y - 491.0, 192.0);
-        return join(cuff, hair, blend(x - 756.0, 88.0));
+    if y < 270.0 { return bind(5, 2, 1, y - 247.0, 44.0); }
+    let left_edge = if y < 430.0 { 488.0 - 0.18 * y } else { (406.0 - 0.42 * (y - 430.0)).max(320.0) };
+    if y < 798.0 && x < left_edge {
+        if y < 414.0 { return bind(4, 1, 9, y - 345.0, 108.0); }
+        if y < 571.0 { return bind(4, 9, 11, y - 489.0, 82.0); }
+        return bind(4, 11, 12, y - 652.0, 60.0);
     }
-    if y < 238.0 && x < 706.0 { return bind(5, 2, 1, y - 218.0, 42.0); }
-    if x > 643.0 && y < 589.0 {
-        if y > 392.0 { return bind(3, 1, 10, x - 661.0, 86.0); }
-        if y > 336.0 { return bind(3, 10, 13, 374.0 - y, 74.0); }
-        return bind(3, 13, 14, x - 751.0, 72.0);
+    if y < 524.0 { return bind(2, 1, 15, y - 492.0, 64.0); }
+    if x > 642.0 && (580.0..892.0).contains(&y) {
+        return bind(8, 15, 18, x - 695.0, 82.0);
     }
-    if x < 472.0 && x + 0.34 * y < 607.0 && y < 785.0 {
-        if y < 385.0 { return bind(4, 1, 9, y - 302.0, 145.0); }
-        if y < 595.0 { return bind(4, 9, 11, y - 490.0, 166.0); }
-        return bind(4, 11, 12, y - 662.0, 104.0);
-    }
-    if y < 524.0 { return bind(2, 1, 0, y - 500.0, 130.0); }
-    if x > 666.0 && y < 936.0 { return bind(8, 15, 18, x - 724.0, 130.0); }
-    if y < 818.0 || (y < 930.0 && !(415.0..571.0).contains(&x)) {
-        return bind(6, 0, 15, y - 644.0, 224.0);
-    }
-    bind(7, 15, if x < 474.0 { 19 } else { 20 }, y - 849.0, 168.0)
+    let leg = if x < 507.0 { 19 } else { 20 };
+    bind(if y < 678.0 { 6 } else { 7 }, 15, leg, y - 676.0, 72.0)
 }
 
-//星盘上方留出空间。披风末端单独绑定，手扶腰的一侧随躯干小幅移动。
+//投影人偶左掌与面罩分开绑定，右手扶腰。披风只在肩后随躯干运动，末端独立回摆。
 pub(super) fn mage(x: f32, y: f32) -> Binding {
-    if y < 241.0 { return bind(3, 2, 1, y - 220.0, 48.0); }
-    if x < 332.0 && y < 516.0 {
-        if x < 182.0 { return bind(1, 8, 9, 140.0 - x, 80.0); }
-        if x >= 241.0 && y < 394.0 { return bind(1, 1, 5, y - 305.0, 150.0); }
-        return bind(1, 5, 8, 233.0 - x, 96.0);
+    if y < 272.0 && x > 171.0 { return bind(3, 2, 1, y - 253.0, 38.0); }
+    if x < 314.0 && y < 510.0 {
+        //腕到肘的轴向单位向量为 (101,116) / 154。
+        let forearm = 0.657 * (x - 100.0) + 0.754 * (y - 326.0);
+        if x < 165.0 { return bind(1, 9, 8, forearm, 54.0); }
+        if y < 372.0 { return bind(1, 1, 5, y - 330.0, 82.0); }
+        return bind(1, 5, 8, 201.0 - x, 70.0);
     }
-    if x > 614.0 && y < 596.0 { return bind(0, 1, 3, x - 696.0, 164.0); }
-    if x > 550.0 && y >= 596.0 {
-        //披风内沿贴着裙摆向外展开，越过裙角后下垂的穗带可以独立摆动。
-        let edge = 696.0 + 0.16 * (y - 596.0).min(414.0) - (y - 1010.0).clamp(0.0, 226.0);
-        let skirt = bind(5, 0, 12, y - 637.0, 210.0);
-        let cape = if y < 852.0 {
-            bind(0, 3, 4, y - 716.0, 264.0)
-        } else {
-            bind(0, 4, 15, y - 981.0, 228.0)
-        };
-        return join(skirt, cape, blend(x - edge, 164.0));
+    if x > 520.0 && y > 275.0 {
+        let edge = if y < 414.0 { 547.0 + 0.54 * (y - 300.0) } else { 611.0 };
+        if x > edge {
+            if y < 506.0 { return bind(0, 1, 3, x - 645.0, 140.0); }
+            if y < 756.0 {
+                let fabric = bind(0, 3, 4, y - 608.0, 288.0);
+                let waist = bind(5, 1, 12, y - 504.0, 72.0);
+                return join(waist, fabric, blend(x - 652.0, 112.0));
+            }
+            return bind(0, 4, 15, y - 948.0, 270.0);
+        }
     }
-    if x > 482.0 && y < 596.0 {
-        if y < 413.0 { return bind(4, 1, 6, y - 344.0, 120.0); }
-        if y < 512.0 { return bind(4, 6, 10, y - 452.0, 90.0); }
-        return bind(4, 10, 11, y - 540.0, 70.0);
+    if x > 462.0 && y < 638.0 {
+        if y < 393.0 { return bind(4, 1, 6, y - 355.0, 84.0); }
+        if y < 507.0 { return bind(4, 6, 10, y - 458.0, 64.0); }
+        return bind(4, 10, 11, y - 557.0, 56.0);
     }
-    if y < 534.0 { return bind(2, 1, 0, y - 493.0, 130.0); }
-    if y < 831.0 || (y < 1056.0 && !(262.0..440.0).contains(&x)) {
-        return bind(5, 0, 12, y - 637.0, 210.0);
-    }
-    bind(6, 12, if x < 333.0 { 16 } else { 17 }, y - 862.0, 156.0)
+    if y < 524.0 { return bind(2, 1, 12, y - 492.0, 64.0); }
+    let leg = if x < 379.0 { 16 } else { 17 };
+    bind(if y < 678.0 { 5 } else { 6 }, 12, leg, y - 676.0, 72.0)
 }
 
 //每个分件有独立插槽，接缝顶点按同一个原画网格计算。空白格在构建资源时已经剔除。
@@ -162,7 +204,7 @@ pub(super) fn eyelids(s: &SkeletonData, tex: &TextureAsset, center: [f32; 2]) ->
     }
 }
 
-//鱼尾沿负 X 轴展开，鱼鳍附近平滑过渡到尾部权重。
+//飞行器尾部沿负 X 轴展开，权重从机身平滑过渡到尾部。
 pub(super) fn flexible_end(mut slot: SlotData, s: &SkeletonData, tip: usize, span: f32) -> SlotData {
     let Some(Attachment::Region(region)) = &slot.attachment else {
         unreachable!("摆动分件需要区域附件");
@@ -186,10 +228,10 @@ pub(super) fn flexible_end(mut slot: SlotData, s: &SkeletonData, tip: usize, spa
     slot
 }
 
-//绯红礼装复用原网格的权重和变形，披风叠色层仍跟随第一层。
+//红色外壳沿用原网格的权重和变形，高光仍跟随第一层。
 pub(super) fn crimson(s: &SkeletonData, slot_index: usize, name: &str, texture_id: u32) -> SkinEntry {
     let Some(Attachment::Mesh(base)) = &s.slots[slot_index].attachment else {
-        unreachable!("礼装分件需要网格附件");
+        unreachable!("外壳分件需要网格附件");
     };
     let mut mesh = base.clone();
     mesh.name = name.to_owned();

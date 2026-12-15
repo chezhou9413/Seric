@@ -60,6 +60,8 @@ builtin_sprites! {
     ProOrrery => "pro_orrery",
     SoftRibbon => "soft_ribbon",
     BlankMascot => "blank_mascot",
+    BlankBody => "blank_body",
+    BlankHead => "blank_head",
     PortraitKoi => "portrait_koi",
     ProStar => "pro_star",
     DemoArmUp => "demo_arm_up",

@@ -232,8 +232,10 @@ function navigate() {
   const preview = page === 'demo' || page === 'editor';
   if (changed && preview) document.getElementById(page + '-mount').append(document.querySelector('.lab-shell'));
   heroStage.setVisible(page === 'overview');
+  if (page !== 'overview') trailer.pause();
   labStudio.setVisible(preview, page, id);
-  if (changed) window.scrollTo(0, 0);
+  if (changed || (page === 'overview' && !id)) window.scrollTo(0, 0);
+  if (page === 'overview' && id === 'trailer') document.getElementById('overview/trailer').scrollIntoView();
   if (page === 'projects' && id === 'dotnet') document.getElementById('projects/dotnet').scrollIntoView();
 }
 
@@ -263,6 +265,26 @@ for (const button of document.querySelectorAll('.lang-btn')) {
 document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
   document.getElementById('main-content').focus();
+});
+//仅在访客主动点播时加载视频。切换语言不会重置已经播放的进度。
+const trailer = document.getElementById('trailer');
+const chapters = [...document.querySelectorAll('.chapters button')];
+document.getElementById('watch-trailer').addEventListener('click', event => {
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) trailer.play();
+});
+for (const button of chapters) {
+  button.addEventListener('click', () => {
+    trailer.currentTime = Number(button.dataset.at);
+    trailer.play();
+    trailer.scrollIntoView({ block: 'nearest' });
+  });
+}
+trailer.addEventListener('timeupdate', () => {
+  const current = chapters.findLast(button => trailer.currentTime >= Number(button.dataset.at));
+  for (const button of chapters) {
+    if (button === current) button.setAttribute('aria-current', 'time');
+    else button.removeAttribute('aria-current');
+  }
 });
 window.addEventListener('hashchange', navigate);
 navigate();

@@ -1,8 +1,7 @@
 //全身立绘沿原画标定关节，辅助道具和物理链使用各自的局部空间。
 use super::assembly::{fitted, layer};
 use super::portrait_motion::{cast_spell, happy_nod, showcase, sway, wave_hello};
-use super::portrait_parts::{crimson, cut_layers, dancer, eyelids, flexible_end, mage};
-use super::bone;
+use super::portrait_parts::{UNIT, crimson, cut_layers, dancer, eyelids, flexible_end, mage, plate_rig};
 use crate::app::builtin_assets::{BuiltinSprite, ensure_texture_asset};
 use crate::config::i18n::Language;
 use seric_core::{
@@ -12,44 +11,45 @@ use seric_core::{
     Skin, SkinEntry, SliderConstraint, SlotData, Vec2, compile_skeleton,
 };
 
-//以腰部为重心，头部旋转原点位于衣领，足底独立于上身的呼吸动作。
+//头部绕颈部转动，上身起伏时双脚保持不动。
 pub fn build_physics_portrait(lang: Language) -> SkeletonData {
-    let bones = vec![
-        bone("root", None, 29.0, 0.0, 49.438, 0.0),
-        bone("body", Some(0), 65.0, 0.875, 5.906, 90.0),
-        bone("head", Some(1), 41.0, 66.281, 0.875, 0.0),
-        bone("ribbon_L1", Some(2), 55.0, 23.844, 29.531, -218.0),
-        bone("ribbon_L2", Some(3), 52.0, 54.72, 7.774, 13.0),
-        bone("ribbon_L3", Some(4), 52.0, 56.387, -6.532, 43.0),
-        bone("ribbon_R1", Some(2), 49.0, 18.594, -19.688, -158.0),
-        bone("ribbon_R2", Some(6), 49.0, 48.63, 1.822, 40.0),
-        bone("ribbon_R3", Some(7), 48.0, 55.202, -0.379, -70.0),
-        bone("arm_L", Some(1), 48.0, 50.969, 14.875, -197.0),
-        bone("arm_R", Some(1), 32.0, 47.688, -19.25, -149.0),
-        bone("forearm_L", Some(9), 40.0, 49.18, -0.748, -8.0),
-        bone("wrist_L", Some(11), 29.0, 36.236, 0.967, 1.0),
-        bone("forearm_R", Some(10), 32.0, 32.113, 0.355, 123.0),
-        bone("wrist_R", Some(13), 28.0, 32.085, -0.414, -43.0),
-        bone("skirt", Some(0), 68.0, 9.406, 4.594, -92.0),
-        bone("koi", Some(0), 21.0, 65.406, 91.219, 0.0),
-        bone("koi_tail", Some(16), 24.0, 3.0, 0.0, 180.0),
-        bone("sash", Some(15), 60.0, 26.289, 30.686, 31.0),
-        bone("leg_L", Some(0), 110.0, -11.813, -65.844, -104.0),
-        bone("leg_R", Some(0), 125.0, -3.5, -62.781, -85.0),
-    ];
+    //坐标取自 1024 × 1536 原图。头部竖轴过面罩中心 (505,130)，两侧线缆沿中线分段。
+    let bones = plate_rig(&[
+        ("root", None, [507, 595, 635, 595]),
+        ("body", Some(0), [511, 524, 511, 262]),
+        ("head", Some(1), [505, 224, 505, 35]),
+        ("ribbon_L1", Some(2), [378, 126, 231, 220]),
+        ("ribbon_L2", Some(3), [231, 220, 106, 509]),
+        ("ribbon_L3", Some(4), [106, 509, 104, 629]),
+        ("ribbon_R1", Some(2), [632, 154, 717, 362]),
+        ("ribbon_R2", Some(6), [717, 362, 893, 484]),
+        ("ribbon_R3", Some(7), [893, 484, 899, 587]),
+        ("arm_L", Some(1), [408, 294, 345, 489]),
+        ("arm_R", Some(1), [611, 315, 679, 400]),
+        ("forearm_L", Some(9), [345, 489, 273, 652]),
+        ("wrist_L", Some(11), [273, 652, 244, 760]),
+        ("forearm_R", Some(10), [679, 400, 760, 257]),
+        ("wrist_R", Some(13), [760, 257, 859, 209]),
+        ("skirt", Some(0), [507, 524, 507, 678]),
+        ("koi", Some(14), [817, 109, 881, 109]),
+        ("koi_tail", Some(16), [802, 109, 748, 109]),
+        ("sash", Some(15), [633, 641, 803, 842]),
+        ("leg_L", Some(0), [441, 632, 366, 1381]),
+        ("leg_R", Some(0), [573, 632, 648, 1397]),
+    ]);
 
     let mut constraints = Vec::new();
     for bi in 3..=8 {
         let mut p = PhysicsConstraint::new_default(format!("Phy_{}", bones[bi].name), bi);
         let segment = (bi - 3) % 3;
-        p.wind = 0.16;
+        p.wind = 0.07;
         p.wind_angle = 10.0;
         p.wind_turbulence = 0.15;
         p.gravity = 0.15;
         p.damping = 0.89 - segment as f32 * 0.04;
         p.strength = 42.0 - segment as f32 * 8.0;
         p.translate_mix = 0.0;
-        p.max_angle = [1.2, 2.1, 3.4][segment];
+        p.max_angle = [0.7, 1.6, 2.8][segment];
         constraints.push(Constraint::Physics(p));
     }
 
@@ -82,35 +82,36 @@ pub fn build_physics_portrait(lang: Language) -> SkeletonData {
         ("sleeve_L", 9), ("head", 2), ("skirt", 15), ("legs", 0), ("sash", 18),
     ], &[include_bytes!(concat!(env!("OUT_DIR"), "/portrait_art.mask"))], dancer);
     slots.push(eyelids(&s, &s.textures[1], [504.5, 130.5]));
-    let fish = layer(16, fitted(&s.textures[2], "gold_koi", 18.0, 0.0, [0.5, 0.5]));
-    slots.push(flexible_end(fish, &s, 17, 13.0));
+    let drone = layer(16, fitted(&s.textures[2], "gold_koi", 78.0 * UNIT, 0.0, [0.5, 0.5]));
+    slots.push(flexible_end(drone, &s, 17, 32.0 * UNIT));
     s.slots = slots;
     compile_skeleton(&mut s).expect("立绘物理与表情模板的骨架引用无效");
     s
 }
 
-//礼装的抬手位于画面左侧，掌心星盘和金冠按原画的手腕及发顶对齐。
+//全息球对准画面左侧的手掌，天线随头部转动。
 pub fn build_pro_studio(lang: Language) -> SkeletonData {
-    let bones = vec![
-        bone("root", None, 29.0, -21.0, 50.969, 0.0),
-        bone("body", Some(0), 60.0, 1.094, 10.281, 90.0),
-        bone("head", Some(1), 43.0, 58.844, 11.375, 0.0),
-        bone("cape_bone", Some(1), 99.0, 42.656, -14.437, -139.0),
-        bone("cape_tip", Some(3), 72.0, 101.554, 0.124, -31.0),
-        bone("arm_L", Some(1), 42.0, 43.094, 29.75, -200.0),
-        bone("arm_R", Some(1), 36.0, 40.031, -18.812, -145.0),
-        bone("ctrl_mood", Some(0), 20.0, 125.0, 83.125, 0.0),
-        bone("forearm_L", Some(5), 39.0, 42.2, 0.461, 238.0),
-        bone("wrist_L", Some(8), 27.0, 35.753, -4.337, 30.0),
-        bone("forearm_R", Some(6), 30.0, 35.501, -2.693, -69.0),
-        bone("wrist_R", Some(10), 15.0, 27.364, -0.277, 284.0),
-        bone("skirt", Some(0), 75.0, -5.688, 6.125, -106.0),
-        bone("star", Some(0), 16.0, -72.188, 87.5, 0.0),
-        bone("orrery", Some(13), 23.0, 0.0, 0.0, 0.0),
-        bone("cape_tassel", Some(4), 58.0, 66.923, -19.797, -17.0),
-        bone("leg_L", Some(0), 110.0, -20.344, -68.031, -101.0),
-        bone("leg_R", Some(0), 132.0, -9.844, -66.719, -83.0),
-    ];
+    //面罩中心 (375,143) 与颈座同轴。左右腕关节分别位于 (100,326) 和 (493,557)。
+    let bones = plate_rig(&[
+        ("root", None, [379, 595, 507, 595]),
+        ("body", Some(0), [375, 524, 375, 270]),
+        ("head", Some(1), [375, 233, 375, 52]),
+        ("cape_bone", Some(1), [498, 317, 793, 608]),
+        ("cape_tip", Some(3), [793, 608, 807, 948]),
+        ("arm_L", Some(1), [265, 291, 201, 442]),
+        ("arm_R", Some(1), [469, 313, 567, 458]),
+        ("ctrl_mood", Some(0), [950, 215, 1022, 215]),
+        ("forearm_L", Some(5), [201, 442, 100, 326]),
+        ("wrist_L", Some(8), [100, 326, 32, 253]),
+        ("forearm_R", Some(6), [567, 458, 493, 557]),
+        ("wrist_R", Some(10), [493, 557, 427, 607]),
+        ("skirt", Some(0), [379, 524, 379, 678]),
+        ("star", Some(9), [95, 141, 153, 141]),
+        ("orrery", Some(13), [95, 141, 165, 141]),
+        ("cape_tassel", Some(4), [807, 948, 702, 1198]),
+        ("leg_L", Some(0), [313, 632, 238, 1381]),
+        ("leg_R", Some(0), [445, 632, 520, 1397]),
+    ]);
 
     let mut cape_phy = PhysicsConstraint::new_default("Phy_Cape_Tip".to_string(), 4);
     cape_phy.wind = 0.18;
@@ -128,8 +129,8 @@ pub fn build_pro_studio(lang: Language) -> SkeletonData {
             value: 0.5,
             mix: 1.0,
             driver_bone: Some(7),
-            driver_min_x: 80.0,
-            driver_max_x: 170.0,
+            driver_min_x: bones[7].setup.x - 45.0,
+            driver_max_x: bones[7].setup.x + 45.0,
             driver_source: DriverSource::BoneX,
             drive_properties_only: true,
             targets: vec![PropertyDriverTarget {
@@ -185,7 +186,7 @@ pub fn build_pro_studio(lang: Language) -> SkeletonData {
         include_bytes!(concat!(env!("OUT_DIR"), "/pro_art.mask")),
         include_bytes!(concat!(env!("OUT_DIR"), "/pro_crimson.mask")),
     ], mage);
-    //披风高光只叠加在布料上，基础色与绯红礼装共享同一套关节和轮廓。
+    //高光沿用源网格的权重，蓝白和红白两套外壳共用关节和轮廓。
     let Some(Attachment::Mesh(cape)) = &slots[0].attachment else {
         unreachable!("披风分件需要网格");
     };
@@ -198,7 +199,7 @@ pub fn build_pro_studio(lang: Language) -> SkeletonData {
     let mut glow = layer(3, Attachment::Mesh(linked));
     glow.blend_mode = BlendMode::Additive;
     slots.insert(1, glow);
-    slots.push(eyelids(&s, &s.textures[1], [332.0, 143.5]));
+    slots.push(eyelids(&s, &s.textures[1], [375.0, 143.5]));
     slots.push(SlotData {
         name: "hat_slot".to_string(), bone_index: 2, color: Color::WHITE, dark_color: Color::BLACK_ZERO,
         blend_mode: BlendMode::Normal, visible: true, attachment: None, extra_attachments: Vec::new(),
@@ -212,27 +213,28 @@ pub fn build_pro_studio(lang: Language) -> SkeletonData {
         weights: Vec::new(),
         color: Color::new(0.32, 0.90, 0.48, 0.9),
     })));
+    //天线底座与挂点都在 (375,48)，沿头部局部 X 轴从颈座向上量。
+    let antenna_x = (233.0 - 48.0) * UNIT;
     slots.push(layer(2, Attachment::Point(PointAttachment {
-        name: "fx_crown_point".to_string(), x: 34.0, y: 9.0, rotation: 0.0,
+        name: "fx_crown_point".to_string(), x: antenna_x, y: 0.0, rotation: 0.0,
         color: Color::new(0.98, 0.78, 0.26, 1.0),
     })));
-    slots.push(layer(14, fitted(&s.textures[4], "star_orbit", 39.0, 0.0, [0.5, 0.5])));
-    slots.push(layer(13, fitted(&s.textures[5], "heart_star", 19.0, 0.0, [0.5, 0.5])));
+    slots.push(layer(14, fitted(&s.textures[4], "star_orbit", 154.0 * UNIT, 0.0, [0.5, 0.5])));
+    slots.push(layer(13, fitted(&s.textures[5], "heart_star", 101.0 * UNIT, 0.0, [171.0 / 343.0, 226.0 / 453.0])));
     s.slots = slots;
-    let mut crown = fitted(&s.textures[3], "gold_hat", 21.0, -77.0, [0.5, 0.9]);
-    if let Attachment::Region(region) = &mut crown {
-        region.x += 34.0;
-        region.y += 9.0;
+    let mut antenna = fitted(&s.textures[3], "gold_hat", 96.0 * UNIT, -90.0, [156.0 / 313.0, 171.0 / 208.0]);
+    if let Attachment::Region(region) = &mut antenna {
+        region.x += antenna_x;
     }
     s.skins = vec![
         Skin {
-            name: lang.text("金冠礼帽", "Gold Crown").to_string(),
-            entries: vec![SkinEntry { slot_index: 9, attachment: crown }],
+            name: lang.text("天线", "Antenna").to_string(),
+            entries: vec![SkinEntry { slot_index: 9, attachment: antenna }],
             bones: Vec::new(),
             constraints: Vec::new(),
         },
         Skin {
-            name: lang.text("绯红礼装", "Crimson Outfit").to_string(),
+            name: lang.text("红色外壳", "Red shell").to_string(),
             entries: (0..8).map(|i| crimson(&s, i, &format!("crimson_{}", s.slots[i].name), 3)).collect(),
             bones: Vec::new(),
             constraints: Vec::new(),
@@ -255,7 +257,7 @@ fn delta_pose(x: f32, y: f32, rotation: f32) -> BonePose {
     }
 }
 
-//拖动摇杆时只小幅移动肩颈，保持衣领和下颌的衔接。
+//拖动摇杆时小幅移动肩颈，保持头部与躯干衔接。
 fn build_pro_blend_pad(lang: Language) -> BlendPad2D {
     let mut pad = BlendPad2D::new(lang.text("立绘 2.5D 朝向盘", "Arcane 2.5D Gaze Pad"));
     pad.samples.extend([

@@ -40,10 +40,10 @@ function intent(value, last) {
   if (/眨|眼睛|跟随|wink|blink|eyes/.test(line)) return 'wink';
   if (/发饰|发簪|燕子|丝带|hair|swallow|ribbon/.test(line)) return 'knot';
   if (/下载|安装|价格|多少钱|收费|免费|download|install|price|cost\b|free/.test(line)) return 'download';
-  if (/换装|衣服|皮肤|outfit|costume|skins?/.test(line)) return 'outfit';
+  if (/换装|衣服|皮肤|天线|外壳|outfit|costume|antenna|shell|skins?\b/.test(line)) return 'outfit';
   if (/跑步|走路|行走|walk|run\b/.test(line)) return 'stride';
   if (/跳|挥斩|战斗|招式|leap|slash/.test(line)) return 'leap';
-  if (/网格|蒙皮|鲤鱼|mesh|koi/.test(line)) return 'koi';
+  if (/网格|蒙皮|风向袋|mesh|windsock|skinning|koi/.test(line)) return 'koi';
   if (/案例|示例|演示|模板|立绘|demo|example|template/.test(line)) return 'case';
   if (/新手|教程|入门|怎么|骨骼|编辑器|丝线|seric|begin|editor|help|start/.test(line)) return 'start';
   if (/心情不好|累|烦|困|难过|不开心|伤心|难受|焦虑|tired|sad|bad day/.test(line)) return 'tired';
@@ -93,12 +93,12 @@ export function initDialogue(getLang, react, signal) {
       case 'bye': return line('下次来，再陪我玩一局吧。', 'See you next time. I’ll want a rematch!', 'left');
       case 'who': return line('我在丝线官网当向导，也喜欢陪人猜拳。', 'I’m your Seric guide. I also love rock, paper, scissors.', 'left');
       case 'start': return line('你是第一次做动画，还是已经绑好了骨骼？', 'Is this your first animation, or do you have a rig?', 'talk', ['novice', 'rigged']);
-      case 'novice': return line('从鲤鱼旗开始吧，四根骨骼就能让它飘起来。', 'Try the koi. Just four bones make it flutter.', 'left', ['case', 'download'], '#demo/koi');
+      case 'novice': return line('可以先试试风向袋。算上根骨骼，一共就四根。', 'Try the windsock first. It has just four bones, including the root.', 'left', ['case', 'download'], '#demo/koi');
       case 'rigged': case 'stride': return line('看看走路的循环，留意两只脚落地的时间。', 'Watch when each foot lands in the walk cycle.', 'talk', ['leap', 'outfit'], '#demo/stride');
-      case 'outfit': return line('试试在施法的瞬间切换礼装。', 'Switch outfits right in the middle of the spell!', 'happy', ['case', 'koi'], '#demo/outfit');
+      case 'outfit': return line('等全息球升起来，试试换上红色外壳。', 'Try switching to the red shell as the hologram rises.', 'happy', ['case', 'koi'], '#demo/outfit');
       case 'leap': return line('把速度调到一半，就能看清起跳那一帧。', 'Set playback to half speed to study the takeoff.', 'talk', ['outfit', 'koi'], '#demo/leap');
-      case 'koi': return line('打开线框，看看鱼尾是怎么摆动的。', 'Turn on the wireframe to see how the tail bends.', 'talk', ['leap', 'case'], '#demo/koi');
-      case 'case': return line('我喜欢招手那段，连发梢都在动。', 'I like the wave. Even the tips of the hair move.', 'left', ['leap', 'outfit'], '#demo/portrait');
+      case 'koi': return line('打开线框，看看风向袋的末端怎么弯。', 'Turn on the wireframe to see the tip of the windsock bend.', 'talk', ['leap', 'case'], '#demo/koi');
+      case 'case': return line('我喜欢招手那段。你看，手上还有架小飞行器。', 'I like the wave. See the little drone above the hand?', 'left', ['leap', 'outfit'], '#demo/portrait');
       case 'download': return line('丝线免费开源，桌面版支持 Windows 和 Linux。', 'Seric is free for Windows and Linux.', 'talk', ['start', 'case'], '#download');
       case 'play': case 'again': return line('石头、剪刀、布……你出什么？', 'Rock, paper, scissors… your move!', 'surprise', moves);
       case 'round': {

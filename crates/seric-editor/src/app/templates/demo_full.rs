@@ -1,52 +1,64 @@
 //分件骨架、披风蒙皮与四段演示动作。
 
-use super::motion::{blink, foot, turn};
+use super::motion::{blink, foot, travel, turn};
 use super::assembly::{far, fitted, layer, strip};
 use super::{bone, bone_ctrl, empty_anim, tex_slot};
 use crate::app::builtin_assets::{BuiltinSprite, ensure_texture_asset};
 use seric_core::{
     Animation, Attachment, BlendMode, BoneControl, BoneTrack, Color, Constraint, Curve,
-    EventKeyframe, IkConstraint, IkTrack, KeyframeColor, KeyframeF32, KeyframeIk, KeyframeVec2,
+    EventKeyframe, IkConstraint, IkTrack, InheritMode, KeyframeColor, KeyframeF32, KeyframeIk, KeyframeVec2,
     ParticleAttachment, ParticleEmitterShape, ParticlePreset, ParticleSoftShape, ParticleTrack,
     PhysicsConstraint, SkeletonData, Skin, SkinEntry, SlotData, SlotTrack, TrailAttachment,
-    TrailPreset, TrailTrack, Vec2, compile_skeleton,
+    TextureAsset, TrailPreset, TrailTrack, Vec2, compile_skeleton,
 };
 
-//组装双足 IK、手腕、发羽和腰穗，保留教学用骨骼编号。
+//将原画两端轴承的像素中心对齐骨骼起止点，保留各块装甲的长宽比。
+fn limb(tex: &TextureAsset, name: &str, length: f32, start: [f32; 2], end: [f32; 2]) -> Attachment {
+    let dx = end[0] - start[0];
+    let dy = end[1] - start[1];
+    let height = tex.height as f32;
+    fitted(tex, name, length * height / dx.hypot(dy), dy.atan2(dx).to_degrees(),
+        [start[0] / tex.width as f32, start[1] / height])
+}
+
+//组装练习机器人的双足 IK 和手腕，保留教学用骨骼编号。
 pub fn build_demo_full() -> SkeletonData {
-    //左右对应邮差的 L、R 两侧，脚部控制骨排在脚掌之前供重定向匹配。
+    //头盔随颈环移动，视线单独控制。翻身时由旋舞动画同步转动。
+    let mut head = bone("头部", Some(2), 36.0, 55.0, -0.3, 90.0);
+    head.inherit = InheritMode::OnlyTranslation;
+    //左右对应双足模板的 L、R 两侧，脚部控制骨排在脚掌之前供重定向匹配。
     // 0 根骨骼 | 1 骨盆 | 2 躯干 | 3 头部 | 4 头顶光环
     // 5 右大腿 | 6 右小腿 | 7 左大腿 | 8 左小腿
     // 9 丝带披风_1 | 10 丝带披风_2 | 11 丝带披风_3
     // 12 右上臂 | 13 右前臂 | 14 左上臂 | 15 左前臂 | 16 光剑 | 17 剑气弧光
     // 18 右脚_IK | 19 左脚_IK | 20–21 手腕 | 22–23 脚掌 | 24 发羽 | 25 腰穗
     let bones = vec![
-        bone("根骨骼", None, 30.0, 0.0, -102.0, 0.0),
-        bone("骨盆", Some(0), 20.0, 0.0, 105.0, 90.0),
-        bone("躯干", Some(1), 54.0, 11.0, 0.0, -4.0),
-        bone("头部", Some(2), 33.0, 51.5, 2.0, 3.0),
-        bone("头顶光环", Some(3), 19.0, 15.0, 0.0, 0.0),
-        bone("右大腿", Some(1), 55.0, 0.0, -10.0, -158.4),
-        bone("右小腿", Some(5), 54.0, 55.0, 0.0, -17.7),
-        bone("左大腿", Some(1), 55.0, 0.0, 10.0, -180.6),
-        bone("左小腿", Some(7), 54.0, 55.0, 0.0, -21.5),
-        bone("丝带披风_1", Some(2), 44.0, 48.0, 11.0, 138.0),
-        bone("丝带披风_2", Some(9), 45.0, 44.0, 0.0, 5.0),
-        bone("丝带披风_3", Some(10), 45.0, 45.0, 0.0, 5.0),
-        bone("右上臂", Some(2), 32.0, 43.0, -11.0, -152.0),
-        bone("右前臂", Some(12), 27.0, 32.0, 0.0, 21.0),
-        bone("左上臂", Some(2), 32.0, 43.0, 14.0, 170.0),
-        bone("左前臂", Some(14), 27.0, 32.0, 0.0, 81.0),
-        bone("光剑", Some(21), 94.0, 6.0, 1.0, 56.0),
-        bone("剑气弧光", Some(2), 64.0, 34.0, -38.0, -102.0),
-        bone_ctrl("右脚_IK", Some(0), 20.0, 34.0, 0.0, 0.0, BoneControl::ik_target()),
-        bone_ctrl("左脚_IK", Some(0), 20.0, -31.0, 0.0, 0.0, BoneControl::ik_target()),
-        bone("右手腕", Some(13), 11.0, 27.0, 0.0, 0.0),
-        bone("左手腕", Some(15), 11.0, 27.0, 0.0, 0.0),
-        foot("右脚掌", 6, 54.0),
-        foot("左脚掌", 8, 54.0),
-        bone("发羽", Some(3), 31.0, 16.0, 14.0, 138.0),
-        bone("腰穗", Some(1), 28.0, 10.0, -7.0, 167.0),
+        bone("根骨骼", None, 30.0, 0.0, -97.0, 0.0),
+        bone("骨盆", Some(0), 17.0, 0.0, 95.0, 90.0),
+        bone("躯干", Some(1), 55.0, 7.0, 0.0, 0.0),
+        head,
+        bone("头顶光环", Some(3), 19.0, 17.0, 0.0, 0.0),
+        bone("右大腿", Some(1), 51.0, 0.0, -13.5, -154.88),
+        bone("右小腿", Some(5), 49.0, 51.0, 0.0, -29.98),
+        bone("左大腿", Some(1), 51.0, 0.0, 13.5, -174.79),
+        bone("左小腿", Some(7), 49.0, 51.0, 0.0, -30.75),
+        bone("丝带披风_1", Some(2), 41.0, 46.0, 12.0, 137.0),
+        bone("丝带披风_2", Some(9), 41.0, 41.0, 0.0, 6.0),
+        bone("丝带披风_3", Some(10), 42.0, 41.0, 0.0, 5.0),
+        bone("右上臂", Some(2), 36.0, 41.5, -17.0, -158.0),
+        bone("右前臂", Some(12), 34.0, 36.0, 0.0, 33.0),
+        bone("左上臂", Some(2), 36.0, 41.5, 17.0, 164.0),
+        bone("左前臂", Some(14), 34.0, 36.0, 0.0, 86.0),
+        bone("光剑", Some(21), 94.0, 8.0, 0.0, 53.0),
+        bone("剑气弧光", Some(2), 64.0, 34.0, -51.0, -102.0),
+        bone_ctrl("右脚_IK", Some(0), 20.0, 31.0, 0.0, 0.0, BoneControl::ik_target()),
+        bone_ctrl("左脚_IK", Some(0), 20.0, -30.0, 0.0, 0.0, BoneControl::ik_target()),
+        bone("右手腕", Some(13), 17.0, 34.0, 0.0, 0.0),
+        bone("左手腕", Some(15), 17.0, 34.0, 0.0, 0.0),
+        foot("右脚掌", 6, 49.0),
+        foot("左脚掌", 8, 49.0),
+        bone("发羽", Some(3), 30.0, 15.0, 21.0, 128.0),
+        bone("腰穗", Some(1), 24.0, 5.0, -10.0, 173.0),
     ];
 
     let textures = vec![
@@ -176,25 +188,34 @@ pub fn build_demo_full() -> SkeletonData {
     sword_sparks.color_end = Color::new(0.14, 0.36, 1.0, 0.0);
 
     let full_uv = [0.0, 0.0, 1.0, 1.0];
-    let mut face = layer(3, fitted(&t[8], "头部主体", 39.5, -90.0, [0.553, 0.858]));
-    face.extra_attachments.push(fitted(&t[14], "闭眼", 39.5, -90.0, [0.553, 0.858]));
+    //面罩与闭眼帧共用下颌中心，头盔底边压入颈环，避免转身露缝。
+    let neck = [229.0 / 431.0, 303.0 / 352.0];
+    let mut face = layer(3, fitted(&t[8], "头部主体", 45.76, -90.0, neck));
+    face.extra_attachments.push(fitted(&t[14], "闭眼", 45.76, -90.0, neck));
+    let ankle = [92.0 / 311.0, 63.0 / 264.0];
+    let thigh = |tex: &TextureAsset, name: &str| {
+        let w = tex.width as f32;
+        limb(tex, name, 51.0, [w * 0.51, 55.0], [w * 0.46, 420.0])
+    };
+    let shin = |name: &str| limb(&t[5], name, 49.0, [88.0, 77.0], [88.0, 461.0]);
+    let forearm = |name: &str| limb(&t[3], name, 34.0, [70.0, 78.0], [65.0, 423.0]);
     //先放远侧肢体，肘甲盖住上臂末端，靴口与胫甲在脚踝处重叠。
     s.slots = vec![
         layer(9, strip(&s, "流光披风", &[9, 10, 11], &t[0], [5.0, 7.0])),
-        far(layer(20, fitted(&t[15], "后手", 16.0, 90.0, [0.5, 0.178])), true),
-        far(layer(12, fitted(&t[19], "后上臂甲", 45.0, 90.0, [0.5, 0.187])), true),
-        far(layer(13, fitted(&t[3], "后前臂甲", 36.0, 92.0, [0.5, 0.177])), false),
-        far(layer(5, fitted(&t[20], "后大腿甲", 68.0, 90.0, [0.5, 0.112])), false),
-        far(layer(6, fitted(&t[5], "后小腿甲", 65.5, 90.0, [0.51, 0.15])), false),
-        far(layer(22, fitted(&t[16], "后短靴", 20.0, 0.0, [0.285, 0.245])), false),
-        layer(7, fitted(&t[4], "前大腿甲", 68.0, 94.0, [0.52, 0.112])),
-        layer(8, fitted(&t[5], "前小腿甲", 65.5, 90.0, [0.51, 0.15])),
-        layer(23, fitted(&t[16], "前短靴", 20.0, 0.0, [0.285, 0.245])),
-        layer(2, fitted(&t[7], "躯干主体", 64.0, -90.0, [0.47, 0.865])),
-        layer(1, fitted(&t[6], "腰胯护甲", 47.0, -90.0, [0.48, 0.412])),
-        layer(25, fitted(&t[18], "流苏", 26.0, 90.0, [0.5, 0.08])),
+        far(layer(20, fitted(&t[15], "后手", 22.8, 90.0, [0.51, 43.0 / 268.0])), true),
+        far(layer(12, limb(&t[19], "后上臂甲", 36.0, [71.0, 85.0], [71.0, 392.0])), false),
+        far(layer(13, forearm("后前臂甲")), false),
+        far(layer(5, thigh(&t[20], "后大腿甲")), false),
+        far(layer(6, shin("后小腿甲")), false),
+        far(layer(22, fitted(&t[16], "后短靴", 22.8, 0.0, ankle)), false),
+        layer(7, thigh(&t[4], "前大腿甲")),
+        layer(8, shin("前小腿甲")),
+        layer(23, fitted(&t[16], "前短靴", 22.8, 0.0, ankle)),
+        layer(2, fitted(&t[7], "躯干主体", 68.85, -90.0, [134.0 / 282.0, 419.0 / 459.0])),
+        layer(1, fitted(&t[6], "腰胯护甲", 48.3, -90.0, [0.49, 0.4])),
+        layer(25, fitted(&t[18], "流苏", 24.0, 90.0, [0.5, 0.01])),
         tex_slot("圣环光晕", 4, 0.0, 0.0, 0.0, 59.7, 60.0, Color::new(0.62, 0.9, 1.0, 0.30), 10, full_uv, BlendMode::Additive),
-        layer(24, fitted(&t[17], "发羽", 36.0, 90.0, [0.32, 0.1])),
+        layer(24, fitted(&t[17], "发羽", 31.0, 90.0, [0.955, 0.01])),
         face,
         layer(16, fitted(&t[10], "苍蓝光剑", 42.0, 0.0, [0.157, 0.5])),
         SlotData {
@@ -207,9 +228,9 @@ pub fn build_demo_full() -> SkeletonData {
             attachment: Some(Attachment::Trail(sword_trail)),
             extra_attachments: Vec::new(),
         },
-        layer(21, fitted(&t[15], "持剑手", 16.0, 90.0, [0.5, 0.165])),
-        layer(14, fitted(&t[2], "持剑上臂甲", 46.0, 94.0, [0.636, 0.21])),
-        layer(15, fitted(&t[3], "持剑前臂甲", 36.0, 92.0, [0.5, 0.177])),
+        layer(21, fitted(&t[15], "持剑手", 22.8, 90.0, [0.49, 43.0 / 268.0])),
+        layer(14, limb(&t[2], "持剑上臂甲", 36.0, [161.0, 91.0], [138.0, 400.0])),
+        layer(15, forearm("持剑前臂甲")),
         {
             let mut slash = tex_slot("剑气弧光", 17, 24.0, 0.0, 0.0, 142.0, 102.0, Color::WHITE, 13, full_uv, BlendMode::Additive);
             slash.color = Color::new(1.0, 1.0, 1.0, 0.0);
@@ -257,6 +278,18 @@ pub fn build_demo_full() -> SkeletonData {
     s
 }
 
+//光环随每个循环匀速转一圈。
+fn halo(duration: f32) -> BoneTrack {
+    BoneTrack {
+        bone_index: 4,
+        rotate: vec![
+            KeyframeF32 { time: 0.0, value: 0.0, curve: Curve::Linear },
+            KeyframeF32 { time: duration, value: 360.0, curve: Curve::Linear },
+        ],
+        ..Default::default()
+    }
+}
+
 //屈膝蓄力、腾空收腿再落地，刀光和星芒对齐挥斩时刻。
 fn anim_jump_slash() -> Animation {
     let ease = Curve::EASE_IN_OUT;
@@ -267,163 +300,51 @@ fn anim_jump_slash() -> Animation {
         "跃起挥斩",
         1.8,
         vec![
-            // 腰胯：全程统领上半身与双腿，绝不脱离
+            //脚底先抵住地面，起跳后收膝，落地时由髋部缓冲。
             BoneTrack {
-                bone_index: 1,
                 translate: vec![
                     KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 0.28, x: -4.0, y: -18.0, curve: out },
-                    KeyframeVec2 { time: 0.56, x: 6.0, y: 62.0, curve: ease },
-                    KeyframeVec2 { time: 0.80, x: 10.0, y: 50.0, curve: inc },
-                    KeyframeVec2 { time: 1.06, x: 4.0, y: -16.0, curve: ease },
-                    KeyframeVec2 { time: 1.38, x: 0.0, y: 2.0, curve: ease },
-                    KeyframeVec2 { time: 1.8, x: 0.0, y: 0.0, curve: Curve::Linear },
+                    KeyframeVec2 { time: 0.28, x: -5.0, y: -17.0, curve: out },
+                    KeyframeVec2 { time: 0.56, x: 5.0, y: 59.0, curve: out },
+                    KeyframeVec2 { time: 0.64, x: 7.0, y: 62.0, curve: inc },
+                    KeyframeVec2 { time: 1.06, x: 5.0, y: -14.0, curve: ease },
+                    KeyframeVec2 { time: 1.37, x: 0.0, y: 1.4, curve: ease },
+                    KeyframeVec2 { time: 1.8, x: 0.0, y: 0.0, curve: ease },
                 ],
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: -10.0, curve: out },
-                    KeyframeF32 { time: 0.56, value: 6.0, curve: ease },
-                    KeyframeF32 { time: 0.78, value: -13.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: -10.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
+                ..turn(1, &[(0.0, 0.0), (0.28, -4.0), (0.53, 3.0), (0.77, -6.0), (1.06, -4.0), (1.42, 0.0)])
             },
-            // 躯干前倾发力与收招回正
-            BoneTrack {
-                bone_index: 2,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: -10.0, curve: out },
-                    KeyframeF32 { time: 0.54, value: 10.0, curve: out },
-                    KeyframeF32 { time: 0.74, value: -16.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: -8.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            // 头部紧盯前方斩击落点
-            BoneTrack {
-                bone_index: 3,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: 12.0, curve: ease },
-                    KeyframeF32 { time: 0.56, value: -10.0, curve: ease },
-                    KeyframeF32 { time: 0.76, value: 16.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: 8.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            // 头顶光环呼吸自旋
-            BoneTrack {
-                bone_index: 4,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: Curve::Linear },
-                    KeyframeF32 { time: 1.8, value: 360.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            //右脚在重心抬起后离地，先于左脚着地。
+            turn(2, &[(0.0, 0.0), (0.28, -8.0), (0.51, 3.0), (0.75, -11.0), (1.06, -7.0), (1.44, 1.0), (1.8, 0.0)]),
+            turn(3, &[(0.0, 0.0), (0.28, -1.5), (0.53, 1.0), (0.77, -2.0), (1.06, -1.5), (1.36, 0.0)]),
+            halo(1.8),
             BoneTrack {
                 bone_index: 18,
                 translate: vec![
-                    KeyframeVec2 { time: 0.00, x: 0.0, y: 0.0, curve: ease },
+                    KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
                     KeyframeVec2 { time: 0.31, x: 0.0, y: 0.0, curve: out },
-                    KeyframeVec2 { time: 0.56, x: -5.0, y: 80.0, curve: ease },
-                    KeyframeVec2 { time: 0.80, x: 10.0, y: 64.0, curve: inc },
+                    KeyframeVec2 { time: 0.56, x: 6.0, y: 80.0, curve: ease },
+                    KeyframeVec2 { time: 0.80, x: 13.0, y: 63.0, curve: inc },
                     KeyframeVec2 { time: 1.02, x: 0.0, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 1.80, x: 0.0, y: 0.0, curve: ease },
                 ],
                 ..Default::default()
             },
-            //左脚略早离地，腾空时收得更高。
             BoneTrack {
                 bone_index: 19,
                 translate: vec![
-                    KeyframeVec2 { time: 0.00, x: 0.0, y: 0.0, curve: ease },
+                    KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
                     KeyframeVec2 { time: 0.30, x: 0.0, y: 0.0, curve: out },
-                    KeyframeVec2 { time: 0.56, x: -3.0, y: 89.0, curve: ease },
-                    KeyframeVec2 { time: 0.80, x: -12.0, y: 74.0, curve: inc },
+                    KeyframeVec2 { time: 0.56, x: -12.0, y: 94.0, curve: ease },
+                    KeyframeVec2 { time: 0.80, x: -13.0, y: 76.0, curve: inc },
                     KeyframeVec2 { time: 1.04, x: 0.0, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 1.80, x: 0.0, y: 0.0, curve: ease },
                 ],
                 ..Default::default()
             },
-            // 后臂保持平衡张开
-            BoneTrack {
-                bone_index: 12,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: -16.0, curve: out },
-                    KeyframeF32 { time: 0.56, value: 26.0, curve: ease },
-                    KeyframeF32 { time: 0.78, value: -36.0, curve: ease },
-                    KeyframeF32 { time: 1.08, value: -10.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 13,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.56, value: 24.0, curve: ease },
-                    KeyframeF32 { time: 0.78, value: 12.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            //上臂先抬起，前臂伸展后手腕完成下挥。
-            BoneTrack {
-                bone_index: 14,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: 8.0, curve: out },
-                    KeyframeF32 { time: 0.50, value: 141.0, curve: Curve::Linear },
-                    KeyframeF32 { time: 0.60, value: 99.0, curve: out },
-                    KeyframeF32 { time: 0.72, value: 68.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: 22.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 15,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: -6.0, curve: out },
-                    KeyframeF32 { time: 0.50, value: -46.0, curve: Curve::Linear },
-                    KeyframeF32 { time: 0.60, value: -49.0, curve: out },
-                    KeyframeF32 { time: 0.72, value: -51.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: -29.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 16,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.50, value: 3.0, curve: Curve::Linear },
-                    KeyframeF32 { time: 0.60, value: -4.0, curve: out },
-                    KeyframeF32 { time: 0.72, value: -37.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: -15.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            // 披风根部随跳跃与挥斩飞扬
-            BoneTrack {
-                bone_index: 9,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.28, value: -12.0, curve: out },
-                    KeyframeF32 { time: 0.60, value: 28.0, curve: ease },
-                    KeyframeF32 { time: 1.06, value: -16.0, curve: ease },
-                    KeyframeF32 { time: 1.8, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
+            //后臂展开保持平衡，前臂在高点伸直后再转腕。
+            turn(12, &[(0.0, 0.0), (0.28, 4.0), (0.54, -54.0), (0.79, -43.0), (1.08, 10.0), (1.8, 0.0)]),
+            turn(13, &[(0.0, 0.0), (0.28, 18.0), (0.53, -13.0), (0.78, -7.0), (1.06, 11.0), (1.8, 0.0)]),
+            turn(14, &[(0.0, 0.0), (0.28, 16.0), (0.50, 112.0), (0.58, 108.0), (0.75, 74.0), (1.06, 35.0), (1.8, 0.0)]),
+            turn(15, &[(0.0, 0.0), (0.28, -11.0), (0.50, -61.0), (0.59, -69.0), (0.75, -61.0), (1.06, -26.0), (1.8, 0.0)]),
+            turn(16, &[(0.0, 0.0), (0.28, -22.0), (0.51, 32.0), (0.59, 24.0), (0.75, -63.0), (1.06, -27.0), (1.8, 0.0)]),
+            turn(9, &[(0.0, 0.0), (0.28, 12.0), (0.50, 7.0), (0.80, -24.0), (1.04, -28.0), (1.37, 6.0), (1.8, 0.0)]),
             // 剑气弧光随挥斩瞬间放大扫过
             BoneTrack {
                 bone_index: 17,
@@ -490,7 +411,7 @@ fn anim_jump_slash() -> Animation {
             string_value: "dust".to_string(),
         },
     ];
-    //腕部晚于肩肘发力，触地时发羽和腰穗仍有惯性。
+    //手腕晚于肩肘转动，落地后配件继续摆动。
     a.bone_tracks.extend([
         turn(20, &[(0.0, 0.0), (0.32, 11.0), (0.59, -13.0), (0.86, 9.0), (1.2, -5.0), (1.8, 0.0)]),
         turn(21, &[(0.0, 0.0), (0.32, -11.0), (0.54, 9.0), (0.71, -14.0), (0.87, 4.0), (1.13, -4.0), (1.8, 0.0)]),
@@ -505,98 +426,23 @@ fn anim_jump_slash() -> Animation {
 
 //呼吸时双脚保持着地，胸口、头部和手腕依次跟随重心。
 fn anim_idle() -> Animation {
-    let ease = Curve::EASE_IN_OUT;
     let mut a = empty_anim(
         "待机呼吸",
         2.0,
         vec![
+            travel(1, &[(0.0, 0.0, 0.0), (0.95, -0.6, -2.3), (2.0, 0.0, 0.0)]),
             BoneTrack {
-                bone_index: 1,
-                translate: vec![
-                    KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 1.0, x: 0.0, y: -2.8, curve: ease },
-                    KeyframeVec2 { time: 2.0, x: 0.0, y: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
+                translate: travel(2, &[(0.0, 0.0, 0.0), (1.07, -0.8, 0.0), (2.0, 0.0, 0.0)]).translate,
+                ..turn(2, &[(0.0, 0.0), (1.04, -1.8), (2.0, 0.0)])
             },
-            BoneTrack {
-                bone_index: 2,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 1.0, value: -2.6, curve: ease },
-                    KeyframeF32 { time: 2.0, value: 0.0, curve: Curve::Linear },
-                ],
-                translate: vec![
-                    KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 1.0, x: 0.8, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 2.0, x: 0.0, y: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 3,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 1.2, curve: ease },
-                    KeyframeF32 { time: 0.25, value: 2.5, curve: ease },
-                    KeyframeF32 { time: 1.25, value: -2.2, curve: ease },
-                    KeyframeF32 { time: 2.0, value: 1.2, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 4,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: Curve::Linear },
-                    KeyframeF32 { time: 2.0, value: 360.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 9,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: -4.0, curve: ease },
-                    KeyframeF32 { time: 1.0, value: 6.0, curve: ease },
-                    KeyframeF32 { time: 2.0, value: -4.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 12,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 1.0, value: -5.5, curve: ease },
-                    KeyframeF32 { time: 2.0, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 14,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 1.0, value: 6.0, curve: ease },
-                    KeyframeF32 { time: 2.0, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 15,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.2, value: -2.0, curve: ease },
-                    KeyframeF32 { time: 1.2, value: 5.0, curve: ease },
-                    KeyframeF32 { time: 2.0, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 16,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 1.0, value: -4.5, curve: ease },
-                    KeyframeF32 { time: 2.0, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
+            turn(3, &[(0.0, 0.0), (0.31, 0.4), (1.23, -0.7), (2.0, 0.0)]),
+            halo(2.0),
+            turn(9, &[(0.0, -2.0), (1.11, 4.0), (2.0, -2.0)]),
+            turn(12, &[(0.0, 0.0), (1.1, -3.0), (2.0, 0.0)]),
+            turn(13, &[(0.0, 0.0), (1.23, 5.0), (2.0, 0.0)]),
+            turn(14, &[(0.0, 0.0), (1.08, 4.0), (2.0, 0.0)]),
+            turn(15, &[(0.0, 0.0), (0.22, 1.0), (1.24, -4.0), (2.0, 0.0)]),
+            turn(16, &[(0.0, 0.0), (1.32, -2.5), (2.0, 0.0)]),
         ],
     );
     a.slot_tracks.push(SlotTrack {
@@ -621,105 +467,36 @@ fn anim_idle() -> Animation {
 //腾空回旋时逐渐释放双脚 IK，落地前恢复。
 fn anim_spin_dance() -> Animation {
     let ease = Curve::EASE_IN_OUT;
-    let out = Curve::EASE_OUT;
-
+    //头盔和脚掌只继承位移，使用与骨盆相同的翻转曲线。
+    let flip = [(0.0, 0.0), (0.22, -5.0), (1.18, -360.0), (1.50, -360.0)];
     let mut a = empty_anim(
         "流光旋舞",
         1.5,
         vec![
             BoneTrack {
-                bone_index: 1,
                 translate: vec![
                     KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
-                    KeyframeVec2 { time: 0.20, x: 0.0, y: -14.0, curve: out },
-                    KeyframeVec2 { time: 0.72, x: 0.0, y: 50.0, curve: ease },
-                    KeyframeVec2 { time: 1.22, x: 0.0, y: -12.0, curve: ease },
-                    KeyframeVec2 { time: 1.50, x: 0.0, y: 0.0, curve: Curve::Linear },
+                    KeyframeVec2 { time: 0.20, x: -3.0, y: -15.0, curve: Curve::EASE_OUT },
+                    KeyframeVec2 { time: 0.70, x: 4.0, y: 58.0, curve: Curve::Bezier { cx1: 0.42, cy1: 0.0, cx2: 1.0, cy2: 1.0 } },
+                    KeyframeVec2 { time: 1.22, x: 2.0, y: -12.0, curve: ease },
+                    KeyframeVec2 { time: 1.50, x: 0.0, y: 0.0, curve: ease },
                 ],
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.22, value: -12.0, curve: ease },
-                    KeyframeF32 { time: 1.18, value: -360.0, curve: ease },
-                    KeyframeF32 { time: 1.50, value: -360.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
+                ..turn(1, &flip)
             },
-            // 空中双膝微收，与腰胯同步旋转呈漂亮凌空卷身姿态
-            BoneTrack {
-                bone_index: 5,
-                rotate: vec![
-                    KeyframeF32 { time: 0.20, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: 26.0, curve: ease },
-                    KeyframeF32 { time: 1.22, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 6,
-                rotate: vec![
-                    KeyframeF32 { time: 0.20, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -44.0, curve: ease },
-                    KeyframeF32 { time: 1.22, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 7,
-                rotate: vec![
-                    KeyframeF32 { time: 0.20, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: 18.0, curve: ease },
-                    KeyframeF32 { time: 1.22, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 8,
-                rotate: vec![
-                    KeyframeF32 { time: 0.20, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -38.0, curve: ease },
-                    KeyframeF32 { time: 1.22, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            // 持剑臂展平划出完整 360° 光环刀光
-            BoneTrack {
-                bone_index: 14,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.24, value: 42.0, curve: ease },
-                    KeyframeF32 { time: 1.16, value: 42.0, curve: ease },
-                    KeyframeF32 { time: 1.50, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 15,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.24, value: -63.0, curve: ease },
-                    KeyframeF32 { time: 1.16, value: -63.0, curve: ease },
-                    KeyframeF32 { time: 1.50, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 12,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                    KeyframeF32 { time: 0.24, value: -55.0, curve: ease },
-                    KeyframeF32 { time: 1.16, value: -55.0, curve: ease },
-                    KeyframeF32 { time: 1.50, value: 0.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 4,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 0.0, curve: Curve::Linear },
-                    KeyframeF32 { time: 1.50, value: 360.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
+            turn(2, &[(0.0, 0.0), (0.2, -6.0), (0.51, 0.0), (1.12, 0.0), (1.23, -7.0), (1.5, 0.0)]),
+            turn(3, &flip),
+            halo(1.5),
+            //两膝错开收拢，落地前伸展。
+            turn(5, &[(0.2, 0.0), (0.61, 39.0), (0.87, 34.0), (1.2, 0.0)]),
+            turn(6, &[(0.2, 0.0), (0.66, -58.0), (0.91, -49.0), (1.2, 0.0)]),
+            turn(7, &[(0.2, 0.0), (0.58, 24.0), (0.85, 17.0), (1.2, 0.0)]),
+            turn(8, &[(0.2, 0.0), (0.64, -45.0), (0.92, -39.0), (1.2, 0.0)]),
+            turn(9, &[(0.0, 0.0), (0.25, -16.0), (0.72, -40.0), (1.11, -25.0), (1.29, 8.0), (1.5, 0.0)]),
+            turn(12, &[(0.0, 0.0), (0.33, -75.0), (1.08, -70.0), (1.5, 0.0)]),
+            turn(13, &[(0.0, 0.0), (0.36, -17.0), (1.08, -18.0), (1.5, 0.0)]),
+            turn(14, &[(0.0, 0.0), (0.32, 103.0), (1.04, 103.0), (1.5, 0.0)]),
+            turn(15, &[(0.0, 0.0), (0.33, -79.0), (1.07, -79.0), (1.5, 0.0)]),
+            turn(16, &[(0.0, 0.0), (0.35, -56.0), (1.09, -56.0), (1.5, 0.0)]),
         ],
     );
 
@@ -750,8 +527,6 @@ fn anim_spin_dance() -> Animation {
             KeyframeF32 { time: 1.14, value: 0.0, curve: Curve::Step },
         ],
     });
-    //脚掌不继承小腿角度，腾空时与腰胯同步翻转。
-    let flip = [(0.0, 0.0), (0.22, -12.0), (1.18, -360.0), (1.50, -360.0)];
     a.bone_tracks.extend([
         turn(20, &[(0.0, 0.0), (0.3, -15.0), (1.10, 11.0), (1.5, 0.0)]),
         turn(21, &[(0.0, 0.0), (0.32, -10.0), (0.95, 8.0), (1.26, -6.0), (1.5, 0.0)]),
@@ -765,109 +540,27 @@ fn anim_spin_dance() -> Animation {
 
 //跑动时重心略向前倾，披风和流苏滞后回摆。
 fn anim_run() -> Animation {
-    let ease = Curve::EASE_IN_OUT;
-    let out = Curve::EASE_OUT;
-
     let mut a = empty_anim(
         "疾风奔跑",
         0.72,
         vec![
             BoneTrack {
-                bone_index: 1,
-                translate: vec![
-                    KeyframeVec2 { time: 0.00, x: 0.0, y: -7.0, curve: ease },
-                    KeyframeVec2 { time: 0.07, x: 0.0, y: -11.0, curve: ease },
-                    KeyframeVec2 { time: 0.18, x: 0.0, y: -3.0, curve: out },
-                    KeyframeVec2 { time: 0.27, x: 0.0, y: 3.0, curve: ease },
-                    KeyframeVec2 { time: 0.36, x: 0.0, y: -7.0, curve: ease },
-                    KeyframeVec2 { time: 0.43, x: 0.0, y: -11.0, curve: ease },
-                    KeyframeVec2 { time: 0.54, x: 0.0, y: -3.0, curve: out },
-                    KeyframeVec2 { time: 0.63, x: 0.0, y: 3.0, curve: ease },
-                    KeyframeVec2 { time: 0.72, x: 0.0, y: -7.0, curve: ease },
-                ],
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: -12.0, curve: ease },
-                    KeyframeF32 { time: 0.18, value: -9.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: -12.0, curve: ease },
-                    KeyframeF32 { time: 0.54, value: -9.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -12.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
+                translate: travel(1, &[
+                    (0.0, 0.0, -5.0), (0.07, 0.0, -9.0), (0.18, 0.0, -3.0), (0.27, 0.0, 2.5),
+                    (0.36, 0.0, -5.0), (0.43, 0.0, -9.0), (0.54, 0.0, -3.0), (0.63, 0.0, 2.5),
+                    (0.72, 0.0, -5.0),
+                ]).translate,
+                ..turn(1, &[(0.0, -6.0), (0.18, -3.0), (0.36, -6.0), (0.54, -3.0), (0.72, -6.0)])
             },
-            BoneTrack {
-                bone_index: 2,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: -8.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: -5.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -8.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 3,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 14.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: 11.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: 14.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            // 后臂前后有力摆动
-            BoneTrack {
-                bone_index: 12,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 30.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: -34.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: 30.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 13,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 26.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: 12.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: 26.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            // 持剑臂向后微压曳剑冲刺
-            BoneTrack {
-                bone_index: 14,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: -34.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: -18.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -34.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 15,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: -16.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: -6.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -16.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 16,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: -12.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: -6.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: -12.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
-            BoneTrack {
-                bone_index: 9,
-                rotate: vec![
-                    KeyframeF32 { time: 0.0, value: 22.0, curve: ease },
-                    KeyframeF32 { time: 0.36, value: 32.0, curve: ease },
-                    KeyframeF32 { time: 0.72, value: 22.0, curve: Curve::Linear },
-                ],
-                ..Default::default()
-            },
+            turn(2, &[(0.0, -10.0), (0.18, -9.0), (0.36, -10.0), (0.54, -9.0), (0.72, -10.0)]),
+            turn(3, &[(0.0, -1.0), (0.08, -2.0), (0.27, -0.5), (0.44, -2.0), (0.63, -0.5), (0.72, -1.0)]),
+            //后臂与同侧腿反向摆动，近侧手腕收在腰部附近。
+            turn(12, &[(0.0, -43.0), (0.36, 39.0), (0.72, -43.0)]),
+            turn(13, &[(0.0, 7.0), (0.39, 43.0), (0.72, 7.0)]),
+            turn(14, &[(0.0, 45.0), (0.36, -10.0), (0.72, 45.0)]),
+            turn(15, &[(0.0, -15.0), (0.36, 19.0), (0.72, -15.0)]),
+            turn(16, &[(0.0, -38.0), (0.36, -12.0), (0.72, -38.0)]),
+            turn(9, &[(0.0, -24.0), (0.18, -33.0), (0.36, -24.0), (0.54, -33.0), (0.72, -24.0)]),
         ],
     );
     a.slot_tracks.push(SlotTrack {
@@ -879,7 +572,7 @@ fn anim_run() -> Animation {
         slot_index: 17,
         active: vec![KeyframeF32 { time: 0.0, value: 0.0, curve: Curve::Step }],
     });
-    a.bone_tracks.extend(super::motion::run_stride(18, 22, 29.0, [-29.0, 26.0]));
+    a.bone_tracks.extend(super::motion::run_stride(18, 22, 28.0, [-25.0, 24.0]));
     a.bone_tracks.extend([
         turn(20, &[(0.0, -7.0), (0.08, -10.0), (0.44, 12.0), (0.72, -7.0)]),
         turn(21, &[(0.0, 3.0), (0.08, 5.0), (0.44, -6.0), (0.72, 3.0)]),

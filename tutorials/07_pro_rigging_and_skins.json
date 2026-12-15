@@ -11,7 +11,7 @@
       "order": 70,
       "icon": "skin",
       "title": "第 7 课：碰撞框、挂点与皮肤叠加",
-      "summary": "给角色添加碰撞框和挂点，叠穿两套皮肤，再用控制骨带动头部。",
+      "summary": "给机器人添加碰撞框和挂点，叠加天线和红色外壳，再用控制骨调整头部角度。",
       "sandbox": "pro_studio",
       "complete_cheer": "进阶装配练习完成。",
       "steps": [
@@ -58,8 +58,8 @@
         },
         {
           "id": "s5_stack_skins",
-          "title": "叠穿礼帽和礼装",
-          "instruction": "在右侧「约束」页签顶部的「皮肤叠加与专属装配」卡片里，勾选「金冠礼帽」或「绯红礼装」复选框。",
+          "title": "装上天线，换上红色外壳",
+          "instruction": "在右侧「约束」页签的「皮肤叠加与专属装配」中，勾选「天线」或「红色外壳」。两项可以同时勾选。",
           "hint": "两套皮肤作用于同一插槽时，后加入的皮肤优先。",
           "highlight_target": "properties_rail",
           "demo": "click_target",
@@ -69,7 +69,7 @@
         {
           "id": "s6_linked_and_driver_overview",
           "title": "试用控制骨",
-          "instruction": "先在右侧大纲点选控制骨 ctrl_mood（或在画布直接点选），再点左侧移动图标（或按 {ToolMove}）拖动它观察头部随动旋转；披风高光使用链接网格，共用源网格拓扑与权重。体验完点卡片「知道了，下一步」。",
+          "instruction": "在大纲或画布选中 ctrl_mood，点左侧移动工具或按 {ToolMove}。左右拖动它，让机器人点头。披风高光通过链接网格共用原网格的拓扑和权重。点「知道了，下一步」。",
           "hint": "在「约束」页签可查看驱动源、输入范围和目标属性。",
           "highlight_target": "viewport_canvas",
           "demo": "drag_move",

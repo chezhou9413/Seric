@@ -49,7 +49,7 @@ pub(super) fn far(mut slot: SlotData, mirror: bool) -> SlotData {
     slot
 }
 
-//用平滑的关节过渡连接整片袖子、裤腿或披风，避免关节转动时露出断面。
+//用平滑的关节过渡连接手臂、腿或披风，避免关节转动时露出断面。
 pub(super) fn strip(
     s: &SkeletonData, name: &str, chain: &[usize], tex: &TextureAsset, padding: [f32; 2],
 ) -> Attachment {

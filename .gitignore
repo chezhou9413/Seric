@@ -190,6 +190,9 @@
 !/site/assets/character/*.webp
 !/site/assets/covers/
 !/site/assets/covers/*.webp
+!/site/assets/video/
+!/site/assets/video/seric-robot.mp4
+!/site/assets/video/seric-robot.webp
 !/site/assets/demos/
 !/site/assets/demos/*/
 !/site/assets/demos/*/*.srb

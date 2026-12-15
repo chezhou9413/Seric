@@ -11,7 +11,7 @@
       "order": 160,
       "icon": "retarget",
       "title": "第 16 课：跨骨架动作重定向",
-      "summary": "从场景里的剑士只复制「跃起挥斩」，保留自动骨骼映射和身高比例，在目标双足角色上回放。",
+      "summary": "只复制练习机器人的「跃起挥斩」。保留自动骨骼映射和身高比例，在双足人偶上回放。",
       "sandbox": "retarget_lab",
       "complete_cheer": "已把一条选定动作迁移到目标骨架并播放。",
       "steps": [
@@ -19,7 +19,7 @@
           "id": "s1_open_retarget",
           "title": "分清动作来源和接收角色",
           "instruction": "点「工具 → 跨骨架动作重定向...」。浮窗顶部的来源应为「场景对照 · 跃起挥斩」。当前编辑的双足角色接收动作。",
-          "hint": "本课已经放好两个角色，来源下拉框可选回场景里的剑士。",
+          "hint": "场景里已有两个角色。如果换过来源，请在下拉框重新选择「场景对照 · 跃起挥斩」。",
           "highlight_target": "btn_open_retarget",
           "demo": "click_target",
           "goal": { "type": "open_popup", "popup": "retarget" },

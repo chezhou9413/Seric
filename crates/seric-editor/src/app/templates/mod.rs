@@ -141,60 +141,41 @@ pub(super) fn empty_anim(name: &str, duration: f32, bone_tracks: Vec<BoneTrack>)
     }
 }
 
-//小锦鲤的起步画布用于练习平移、旋转和缩放。
+//小机器人用独立的机身和头盔演示父子骨骼的变换。
 fn build_blank(lang: Language) -> SkeletonData {
-    let ease = Curve::EASE_IN_OUT;
-    let idle = empty_anim(
-        "Idle",
-        1.6,
-        vec![BoneTrack {
-            bone_index: 1,
-            translate: vec![
-                KeyframeVec2 { time: 0.0, x: 0.0, y: 0.0, curve: ease },
-                KeyframeVec2 { time: 0.4, x: 0.0, y: -3.0, curve: ease },
-                KeyframeVec2 { time: 0.9, x: 0.0, y: 6.5, curve: ease },
-                KeyframeVec2 { time: 1.6, x: 0.0, y: 0.0, curve: Curve::Linear },
-            ],
-            rotate: vec![
-                KeyframeF32 { time: 0.0, value: 0.0, curve: ease },
-                KeyframeF32 { time: 0.4, value: -3.5, curve: ease },
-                KeyframeF32 { time: 1.0, value: 3.5, curve: ease },
-                KeyframeF32 { time: 1.6, value: 0.0, curve: Curve::Linear },
-            ],
+    //用机腹的灯环作旋转中心，头盔只随颈座移动。像素尺寸按 1:4 映射到画布。
+    let mut head = bone("head", Some(1), 52.0, 7.5, 0.0, 90.0);
+    head.inherit = InheritMode::OnlyTranslation;
+    let body_texture = ensure_texture_asset(1, BuiltinSprite::BlankBody);
+    let head_texture = ensure_texture_asset(2, BuiltinSprite::BlankHead);
+    let idle = empty_anim("Idle", 1.6, vec![
+        BoneTrack {
+            rotate: motion::turn(1, &[(0.0, 0.0), (0.35, -4.0), (1.09, 3.5), (1.6, 0.0)]).rotate,
             scale: vec![
-                KeyframeVec2 { time: 0.0, x: 1.0, y: 1.0, curve: ease },
-                KeyframeVec2 { time: 0.4, x: 0.96, y: 1.045, curve: ease },
-                KeyframeVec2 { time: 0.9, x: 1.045, y: 0.965, curve: ease },
+                KeyframeVec2 { time: 0.0, x: 1.0, y: 1.0, curve: Curve::EASE_IN_OUT },
+                KeyframeVec2 { time: 0.36, x: 0.98, y: 0.98, curve: Curve::EASE_IN_OUT },
+                KeyframeVec2 { time: 0.96, x: 1.02, y: 1.02, curve: Curve::EASE_IN_OUT },
                 KeyframeVec2 { time: 1.6, x: 1.0, y: 1.0, curve: Curve::Linear },
             ],
-            ..Default::default()
-        }],
-    );
-
-    let texture = ensure_texture_asset(1, BuiltinSprite::BlankMascot);
+            ..motion::travel(1, &[(0.0, 0.0, 0.0), (0.36, 1.5, -3.5), (0.96, -1.5, 5.0), (1.6, 0.0, 0.0)])
+        },
+        motion::travel(2, &[(0.0, 0.0, 0.0), (0.42, -0.8, 0.0), (1.08, 0.6, 0.0), (1.6, 0.0, 0.0)]),
+    ]);
     let mut s = SkeletonData {
         name: lang.text("基础变换", "Basic Transforms").to_string(),
         bones: vec![
-            bone("root", None, 40.0, 0.0, -40.0, 0.0),
-            bone("body", Some(0), 70.0, 0.0, 0.0, 90.0),
+            bone("root", None, 21.0, 0.0, -40.0, 0.0),
+            bone("body", Some(0), 7.5, 0.0, 21.0, 90.0),
+            head,
         ],
-        slots: vec![tex_slot(
-            "body_block",
-            1,
-            46.0,
-            0.0,
-            -90.0,
-            100.0 * texture.width as f32 / texture.height as f32,
-            100.0,
-            Color::WHITE,
-            1,
-            [0.0, 0.0, 1.0, 1.0],
-            BlendMode::Normal,
-        )],
+        slots: vec![
+            assembly::layer(1, assembly::fitted(&body_texture, "body_block", 65.25, -90.0, [0.5, 140.0 / 261.0])),
+            assembly::layer(2, assembly::fitted(&head_texture, "helmet", 65.0, -90.0, [0.5, 243.0 / 260.0])),
+        ],
         skins: Vec::new(),
         constraints: Vec::new(),
         animations: vec![idle],
-        textures: vec![texture],
+        textures: vec![body_texture, head_texture],
         draw_order_groups: Vec::new(),
         hierarchy_groups: Vec::new(),
         control_pins: Vec::new(),
@@ -209,7 +190,7 @@ fn build_blank(lang: Language) -> SkeletonData {
     s
 }
 
-//鲤鱼旗的三节骨链从旗口连到旗尾，刷权重课程从未绑定状态开始。
+//风向袋的三节骨链从袋口连到末端，刷权重课程从未绑定状态开始。
 fn build_mesh_practice(lang: Language, bound: bool) -> SkeletonData {
     let bones = vec![
         bone("root", None, 28.0, -108.0, 0.0, 0.0),
@@ -270,7 +251,7 @@ fn build_mesh_practice(lang: Language, bound: bool) -> SkeletonData {
     );
 
     let mut s = SkeletonData {
-        name: lang.text("鲤鱼旗蒙皮", "Koi Flag Skinning").to_string(),
+        name: lang.text("风向袋蒙皮", "Windsock Skinning").to_string(),
         bones,
         slots: vec![SlotData {
             name: "soft_ribbon".to_string(),
@@ -303,7 +284,7 @@ fn build_mesh_practice(lang: Language, bound: bool) -> SkeletonData {
     inst.evaluate_at(&s, 0.0);
     let bone_lengths: Vec<f32> = s.bones.iter().map(|b| b.length).collect();
     if bound {
-        //阵风先吹动旗口，尾部晚半拍反向回弹。
+        //阵风先吹动袋口，尾部晚半拍反向回弹。
         s.animations.push(empty_anim("Gust", 2.4, vec![
             motion::turn(1, &[(0.0, -6.0), (0.38, 11.0), (0.92, -5.0), (1.32, 4.0), (2.4, -6.0)]),
             motion::turn(2, &[(0.0, 4.0), (0.20, -13.0), (0.64, 16.0), (1.16, -12.0), (1.67, 8.0), (2.4, 4.0)]),

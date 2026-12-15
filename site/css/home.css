@@ -54,6 +54,8 @@
 .hero-actions .btn-primary { box-shadow: 0 5px 13px #194aaf24; }
 .platforms { margin-top: 16px; color: var(--muted); font-size: 13px; }
 .platforms span { margin-left: 14px; padding-left: 14px; border-left: 1px solid #acc1dc; }
+.platforms a { display: inline-block; margin-left: 16px; color: var(--blue); }
+.platforms a:hover { text-decoration: underline; }
 .portrait { position: absolute; inset: 0; pointer-events: none; }
 #hero-canvas {
   position: absolute;
@@ -106,6 +108,47 @@
 .composer button { display: grid; place-items: center; width: 34px; height: 34px; background: var(--blue); color: white; border-radius: 50%; }
 .composer button:hover { background: var(--pressed); }
 .composer svg { width: 18px; margin-left: 2px; }
+
+/* 宣传片与章节共用同一个播放器。 */
+.trailer {
+  display: grid;
+  grid-template-columns: minmax(0, 2.45fr) minmax(276px, 1fr);
+  align-items: center;
+  gap: clamp(26px, 4vw, 64px);
+  padding-top: clamp(32px, 4.6vw, 72px);
+}
+.trailer video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #102535;
+  border-radius: var(--radius);
+}
+.trailer .section-heading { margin-bottom: 14px; }
+.trailer .section-heading span, .chapters time { color: var(--muted); font: 500 13px var(--mono); }
+.chapters { display: grid; }
+.chapters button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 18px;
+  min-height: clamp(39px, 3.2vw, 47px);
+  font-size: 15px;
+  border-top: 1px solid var(--line);
+}
+.chapters button:is(:hover, :focus-visible, [aria-current]) { color: var(--blue); background: var(--mist); }
+.chapters button:is(:hover, :focus-visible, [aria-current]) time { color: inherit; }
+@media (max-width: 1050px) {
+  .trailer { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .chapters { grid-template-columns: repeat(3, 1fr); column-gap: 14px; }
+  .chapters button { min-height: 44px; gap: 10px; font-size: 14px; }
+}
+@media (max-width: 760px) {
+  .chapters { grid-template-columns: repeat(2, 1fr); }
+  .chapters button { gap: 7px; }
+  .chapters time { font-size: 12px; }
+}
 
 /* 统一封面裁框，不改变原画宽高比。 */
 .gallery { padding-block: clamp(40px, 4vw, 66px) 76px; }

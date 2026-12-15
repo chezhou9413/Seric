@@ -40,6 +40,8 @@ pub fn pack(output: &Path) {
     sheet(output, "festival", &[
         ("soft_ribbon", 2, 74, 1534, 421),
         ("blank_mascot", 2, 512, 418, 906),
+        ("blank_body", 2, 1032, 418, 1293),
+        ("blank_head", 430, 1032, 762, 1292),
         ("portrait_koi", 419, 527, 1185, 915),
         ("pro_star", 1191, 478, 1534, 931),
     ]);
@@ -65,10 +67,10 @@ pub fn pack(output: &Path) {
     ]);
     sheet(output, "mage", &[
         ("pro_art", 0, 0, 1024, 1536),
-        ("pro_head", 187, 0, 482, 234),
+        ("pro_head", 228, 0, 523, 234),
     ]);
     sheet(output, "mage_blink", &[
-        ("pro_blink", 273, 112, 391, 175),
+        ("pro_blink", 316, 112, 434, 175),
     ]);
     sheet(output, "mage_crimson", &[
         ("pro_crimson", 0, 0, 1024, 1536),
